@@ -130,7 +130,7 @@ static void trim(ie_undo *u) {
     }
 }
 
-void ie_undo_end(ie_undo *u) {
+static void end_with(ie_undo *u, uint64_t id) {
     assert(u->in_txn);
     u->in_txn = false;
     if (u->open.count == 0) { txn_free(&u->open); return; }
@@ -143,15 +143,18 @@ void ie_undo_end(ie_undo *u) {
         txn *s = (txn *)realloc(u->steps, cap * sizeof(txn));
         if (s) { u->steps = s; u->cap = cap; }
         else if (u->count) drop_oldest(u);            /* reuse the oldest slot */
-        else { u->base_id = ++u->next_id; txn_free(&u->open); return; }
+        else { u->base_id = id; txn_free(&u->open); return; }
     }
-    u->open.id = ++u->next_id;
+    u->open.id = id;
     u->open.bytes = txn_bytes(&u->open);
     u->steps[u->count++] = u->open;
     u->done = u->count;
     memset(&u->open, 0, sizeof u->open);
     trim(u);
 }
+
+void ie_undo_end(ie_undo *u)         { end_with(u, ++u->next_id); }
+void ie_undo_end_neutral(ie_undo *u) { end_with(u, ie_undo_state_id(u)); }
 
 void ie_undo_set_budget(ie_undo *u, size_t max_bytes) {
     u->max_bytes = max_bytes;

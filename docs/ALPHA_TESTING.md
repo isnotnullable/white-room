@@ -26,12 +26,36 @@ If the picture area looks wrong, start with `--renderer software`.
    merge, hide.
 5. Save as `.ora` to keep layers, reopen it, and export a PNG or JPEG.
 6. Use a pen tablet if you have one: pressure can drive size and opacity.
-7. Try a very large image. The limit is 16384 pixels on a side and 134
+7. Select with the rectangle (R), ellipse (O), lasso (L) or wand (W). Shift adds,
+   Ctrl removes. Then paint, fill, move (V), copy and paste. The Select menu can
+   grow, shrink, feather and invert.
+8. Resize and turn a layer or a selection with Transform (T). Enter applies,
+   Esc goes back.
+9. Crop (C), and try Image size, Canvas size and the turns in the Image menu.
+10. Draw a gradient (D), clone from another spot (S, Alt+click sets the spot),
+   and write text (X). Click a text again to change it.
+11. Add an adjustment layer (curves, levels, hue and others) with Adjust. With a
+   selection it starts out limited to that area.
+12. Add a mask and paint: light colours show the layer, dark ones hide it. The M
+   in the layer list switches between painting the layer and its mask. Put layers in a group with Ctrl+G.
+13. Save all of that as `.ora` and reopen it.
+14. Try a very large image. The limit is 16384 pixels on a side and 134
    megapixels in total.
 
 ## Known limits
 
-- No selections, move, crop, resize, text or filters yet.
+- No filters such as blur or sharpen yet.
+- Text runs left to right, one glyph per character. Arabic, Indic scripts and
+  ligatures are not shaped, and a character missing from the font has no
+  replacement from another font. If the font of a text is not installed, editing
+  it uses another one.
+- Turning, stretching or painting on a text needs pixels: the editor turns it
+  into pixels or asks you to.
+- Clone reads the active layer only.
+- Copy and paste work inside the editor, not with other programs.
+- While you transform a layer, it is shown on top of the layers above it. The
+  applied result is in the right order.
+- Selections are not saved in the project file.
 - The infinite canvas, AI models and the shader workspace are not in the app.
 - 8 bits per channel. Colour profiles and photo metadata are dropped on save.
 - Saving a large image blocks the window for some seconds.
@@ -39,8 +63,10 @@ If the picture area looks wrong, start with `--renderer software`.
 - There is no autosave.
 - Colours mix in linear light, so half-transparent paint looks lighter than in
   editors that mix in sRGB.
-- Projects from other programs open with groups flattened and unknown blend
-  modes shown as Normal. Saving then asks for a new file name.
+- Other programs open the `.ora` files, but ignore masks, adjustment layers and
+  editable text (the text shows as pixels).
+- Unknown blend modes in projects from other programs are shown as Normal.
+  Saving then asks for a new file name.
 - Two layers cannot be merged when their blend modes would change the picture.
 
 ## Report a problem
