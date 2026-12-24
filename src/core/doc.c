@@ -25,7 +25,16 @@ static layer_px *layer_px_new(void) {
 }
 
 static void layer_px_unref(layer_px *l) {
-    if (l && --l->refs == 0) { ie_tile_store_free(l->store); free(l); }
+    if (l && --l->refs == 0) { ie_tile_store_free(l->store); free(l->recipe); free(l); }
+}
+
+static bool set_recipe(layer_px *l, const char *text) {
+    const size_t n = text ? strlen(text) : 0;
+    char *copy = n > 0 && n < IE_RECIPE_MAX ? (char *)malloc(n + 1) : NULL;
+    if (copy) memcpy(copy, text, n + 1);
+    free(l->recipe);
+    l->recipe = copy;
+    return n == 0 || copy;
 }
 
 static bool list_copy(layer_list *dst, const layer_list *src) {
@@ -454,6 +463,7 @@ bool ie_doc_duplicate_layer(ie_doc *d, int i) {
     layer_px *px = layer_px_new();
     if (!px) return false;
     ie_tile_store_foreach(d->list.items[i].px->store, share_visit, px->store);
+    set_recipe(px, d->list.items[i].px->recipe);
     ie_layer_props p = d->list.items[i].props;
     const char suffix[] = " copy";
     if (strlen(p.name) + sizeof suffix <= sizeof p.name) strcat(p.name, suffix);
@@ -623,6 +633,29 @@ void ie_doc_commit_preview(ie_doc *d, const char *label) {
     list_free(&after);
 }
 
+/* ---- layers made by a model ---- */
+
+bool ie_doc_add_generated(ie_doc *d, const ie_generated *g, int count, bool hide_others, const char *label) {
+    if (count < 1 || d->list.count + count > IE_DOC_MAX_LAYERS || !edit_begin(d, label)) return false;
+    if (hide_others) for (int i = 0; i < d->list.count; i++) d->list.items[i].props.visible = false;
+    for (int i = 0; i < count; i++) {
+        layer_px *px = layer_px_new();
+        if (!px) return edit_abort(d);
+        ie_layer_props p = default_props(g[i].name);
+        p.visible = !g[i].hidden;
+        if (!fill_store(d, px, g[i].x, g[i].y, g[i].w, g[i].h, g[i].rgba) || !set_recipe(px, g[i].recipe) ||
+            !list_insert(&d->list, d->list.active + 1, px, &p)) { layer_px_unref(px); return edit_abort(d); }
+        d->list.active++;
+    }
+    invalidate_all(d);
+    return edit_commit(d);
+}
+
+const char *ie_doc_layer_recipe(const ie_doc *d, int i) { return valid_index(d, i) ? d->list.items[i].px->recipe : NULL; }
+bool ie_doc_load_recipe(ie_doc *d, int i, const char *recipe) { return valid_index(d, i) && set_recipe(d->list.items[i].px, recipe); }
+bool ie_doc_local_only(const ie_doc *d) { return d->local_only; }
+void ie_doc_set_local_only(ie_doc *d, bool on) { d->local_only = on; }
+
 /* ---- history ---- */
 
 bool ie_doc_undo(ie_doc *d) {
@@ -642,13 +675,16 @@ bool ie_doc_can_redo(const ie_doc *d) { return !d->preview_open && ie_undo_redo_
 const char *ie_doc_undo_label(const ie_doc *d) { return ie_undo_label(d->undo); }
 
 bool ie_doc_modified(const ie_doc *d) {
-    return d->stroke || d->preview_open || ie_undo_state_id(d->undo) != d->saved_id;
+    return d->stroke || d->preview_open || ie_undo_state_id(d->undo) != d->saved_id || d->local_only != d->saved_local_only;
 }
 
 void ie_doc_mark_saved(ie_doc *d) {
     ie_doc_commit_preview(d, NULL);
     d->saved_id = ie_undo_state_id(d->undo);
+    d->saved_local_only = d->local_only;
 }
+
+void ie_doc_mark_unsaved(ie_doc *d) { d->saved_id = UINT64_MAX; }
 
 void ie_doc_set_undo_budget(ie_doc *d, size_t bytes) { ie_undo_set_budget(d->undo, bytes); }
 

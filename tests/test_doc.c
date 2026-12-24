@@ -353,7 +353,34 @@ static void test_what_files_keep(void) {
     CHECK(ie_io_decode(bmp, sizeof bmp, NULL, NULL, err, sizeof err) == NULL);
 }
 
+static void test_generated(void) {
+    ie_doc *d = doc_white(300, 300);
+    uint8_t px[4 * 4 * 4];
+    for (int i = 0; i < 16; i++) memcpy(px + i * 4, RED, 4);
+    const char *recipe = "{\"prompt\":\"a <b> & 'c' \\\"d\\\"\"}";
+    const ie_generated g[2] = { { "One", recipe, false, 10, 10, 4, 4, px }, { "Two", NULL, true, 298, 298, 4, 4, px } };
+    CHECK(ie_doc_add_generated(d, g, 2, true, "Test"));
+    CHECK(ie_doc_layer_count(d) == 3 && ie_doc_active(d) == 2 && !ie_doc_layer(d, 0)->visible && ie_doc_layer(d, 1)->visible && !ie_doc_layer(d, 2)->visible);
+    CHECK(px_is(d, 11, 11, RED, 0) && px_is(d, 100, 100, CLEAR, 0));
+    ie_doc_mark_saved(d);
+    ie_doc_set_local_only(d, true);
+    CHECK(ie_doc_modified(d));
+    ie_buf b;
+    memset(&b, 0, sizeof b);
+    bool whole = false, simplified = true;
+    CHECK(ie_io_encode(d, IE_FILE_ORA, &b, &whole, NULL, 0) && whole);
+    ie_doc *e = ie_io_decode(b.data, b.len, NULL, &simplified, NULL, 0);
+    CHECK(e && !simplified && ie_doc_local_only(e) && !ie_doc_modified(e));
+    CHECK(e && ie_doc_layer_recipe(e, 1) && strcmp(ie_doc_layer_recipe(e, 1), recipe) == 0 && !ie_doc_layer_recipe(e, 0));
+    ie_doc_free(e);
+    ie_buf_free(&b);
+    CHECK(ie_doc_duplicate_layer(d, 1) && strcmp(ie_doc_layer_recipe(d, 2), recipe) == 0);
+    CHECK(ie_doc_undo(d) && ie_doc_undo(d) && ie_doc_layer_count(d) == 1 && px_is(d, 100, 100, WHITE, 0) && !ie_doc_can_undo(d));
+    ie_doc_free(d);
+}
+
 int main(void) {
+    test_generated();
     test_tables();
     test_stroke();
     test_layers();

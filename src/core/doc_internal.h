@@ -8,6 +8,7 @@
 typedef struct layer_px {       /* pixels, shared between list snapshots */
     int            refs;
     ie_tile_store *store;
+    char          *recipe;      /* how a model made these pixels, or NULL */
 } layer_px;
 
 typedef struct layer_item {
@@ -40,6 +41,7 @@ struct ie_doc {
     layer_list     preview_before;
     bool           preview_open;
     stroke        *stroke;
+    bool           local_only, saved_local_only;
 };
 
 void doc_invalidate_tile(ie_doc *d, int64_t tx, int64_t ty);
