@@ -15,6 +15,10 @@ Work on copies of your files. This is an early test version.
 You can also drop an image on the window or pass a file on the command line.
 If the picture area looks wrong, start with `--renderer software`.
 
+Help > Shortcuts and version shows how long the last start took. Point at the
+time to see each step. To write it to a file instead, start with
+`--startup-time times.txt`. The program then closes by itself.
+
 ## What to try
 
 1. Open a photo (PNG, JPEG, WebP, TIFF, PSD, GIF, BMP, TGA, SVG or a raw photo),

@@ -15,7 +15,9 @@
 #include "edit_tools.h"
 #include "files.h"
 #include "font_list.h"
+#include "gpu_warm.h"
 #include "material_ws.h"
+#include "startup.h"
 #include "theme.h"
 #include "titlebar.h"
 #include "print_ui.h"
@@ -1035,6 +1037,8 @@ static void popups(App *a) {
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_ABOUT], NULL, fl)) {
         ImGui::Text("%s %s   (graphics: %s)", APP_NAME, IE_VERSION, SDL_GetRendererName(a->ren));
+        ImGui::Text("Started in %.2f seconds", startup_total() / 1000.0);
+        ImGui::SetItemTooltip("%s", startup_report());
         ImGui::TextUnformatted("MIT licence. Uses SDL3, Dear ImGui, stb, cgltf, ufbx, MikkTSpace and yyjson.");
         ImGui::SeparatorText("Shortcuts");
         static const char *const KEYS[][2] = {
@@ -1212,13 +1216,18 @@ static int fatal(const char *what) {
 int main(int argc, char **argv) {
     /* Models run in a second process of this program, see src/infer/host.c. */
     if (argc > 1 && !SDL_strcmp(argv[1], "--ai-host")) return ie_host_main();
+    startup_step("program loaded");
+    const char *time_to = NULL;
     const char *file = NULL, *driver = NULL;
     for (int i = 1; i < argc; i++) {
         if (!SDL_strcmp(argv[i], "--renderer") && i + 1 < argc) driver = argv[++i];
+        else if (!SDL_strcmp(argv[i], "--startup-time") && i + 1 < argc) time_to = argv[++i];
         else file = argv[i];
     }
     SDL_SetAppMetadata(APP_NAME, IE_VERSION, NULL);
+    if (!driver) gpu_warm_start();          /* so --renderer direct3d11 shows the time without it */
     if (!SDL_Init(SDL_INIT_VIDEO)) return fatal("Could not start the graphics system.");
+    startup_step("SDL");
 
     static App app;
     App *a = &app;
@@ -1237,11 +1246,14 @@ int main(int argc, char **argv) {
     }
     SDL_SetWindowMinimumSize(a->win, SDL_min((int)(720 * scale), room.w), SDL_min((int)(480 * scale), room.h));
     titlebar_init(a->win);
+    startup_step("window");
     a->ren = SDL_CreateRenderer(a->win, driver);
     if (!a->ren) a->ren = SDL_CreateRenderer(a->win, "software");
+    gpu_warm_end();
     if (!a->ren) return fatal("Could not draw in the window.");
     SDL_SetRenderVSync(a->ren, 1);
     SDL_Log("%s %s, renderer %s", APP_NAME, IE_VERSION, SDL_GetRendererName(a->ren));
+    startup_step("renderer");
 
     a->view = canvas_new(a->ren);
     a->material = matws_new(a->win, a->ren);
@@ -1267,6 +1279,7 @@ int main(int argc, char **argv) {
     a->ed = ed_new(&host);
     if (!a->ed) return fatal("Out of memory.");
     ai_ui_init(a->ren);
+    startup_step("editor");
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -1275,9 +1288,20 @@ int main(int argc, char **argv) {
     apply_scale(a);
     ImGui_ImplSDL3_InitForSDLRenderer(a->win, a->ren);
     ImGui_ImplSDLRenderer3_Init(a->ren);
+    startup_step("interface");
     SDL_ShowWindow(a->win);
+    startup_step("show window");
     SDL_AddEventWatch(while_resizing, a);
-    if (file) open_path(a, file);
+    if (file) {
+        /* Something to look at while a large file loads. */
+        set_status(a, "Opening %s...", app_basename(file));
+        frame(a);
+        startup_step("empty window");
+        a->status[0] = 0;
+        a->fit_wanted = true;
+        open_path(a, file);
+        startup_step("open the file");
+    }
 
     int frames = 5;                        /* frames to draw before sleeping */
     while (a->running) {
@@ -1290,6 +1314,15 @@ int main(int argc, char **argv) {
         }
         if (!a->running) break;
         if (frame(a)) frames = 3; else frames--;
+        if (!(startup_total() > 0)) {
+            startup_step("first picture");
+            startup_done();
+            if (time_to) {                 /* write how long it took, then end */
+                const char *text = startup_report();
+                if (!SDL_SaveFile(time_to, text, SDL_strlen(text))) SDL_Log("%s", SDL_GetError());
+                break;
+            }
+        }
         if (a->save_path) { write_now(a); frames = 3; }
         if (print_ui_ready()) {
             char said[400];
