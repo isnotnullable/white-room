@@ -50,14 +50,16 @@ void canvas_reset(canvas *c) {
     SDL_zeroa(c->hash);
 }
 
-void canvas_rebuild(canvas *c) {
+void canvas_rebuild(canvas *c, SDL_Renderer *r) {
     for (int i = 0; i < CACHE_SLOTS; i++) {
         if (c->slots[i].tex) SDL_DestroyTexture(c->slots[i].tex);
         SDL_zero(c->slots[i]);
     }
     SDL_zeroa(c->hash);
     if (c->checker) SDL_DestroyTexture(c->checker);
-    make_checker(c);
+    c->checker = NULL;
+    c->r = r;
+    if (r) make_checker(c);
 }
 
 void canvas_free(canvas *c) {

@@ -21,6 +21,9 @@ restart, or start once with `--renderer software`.
 Help > Shortcuts and version shows how long the last start took. Point at the
 time to see each step. To write it to a file instead, start with
 `--startup-time times.txt`. The program then closes by itself.
+On Windows the first pictures are drawn without the graphics card, because its
+driver takes longer to load than the rest of the program. The last lines of the
+list show when the graphics card took over.
 
 ## What to try
 

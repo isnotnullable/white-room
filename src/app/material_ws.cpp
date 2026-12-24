@@ -211,7 +211,8 @@ static void free_detail(matws *m) {
     m->detail_name[0] = 0;
 }
 
-void matws_textures_lost(matws *m) {
+void matws_textures_lost(matws *m, SDL_Renderer *r) {
+    m->ren = r;
     if (m->tex) SDL_DestroyTexture(m->tex);
     if (m->image_tex) SDL_DestroyTexture(m->image_tex);
     m->tex = m->image_tex = NULL;
@@ -222,7 +223,7 @@ void matws_free(matws *m) {
     if (!m) return;
     bake_job_free(m->bake);
     stop_3d(m);
-    matws_textures_lost(m);
+    matws_textures_lost(m, NULL);
     free_model(m);
     free_detail(m);
     ie_shader_free(m->shader);

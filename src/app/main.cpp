@@ -585,6 +585,18 @@ static void key_down(App *a, const SDL_KeyboardEvent *e) {
     }
 }
 
+/* Forget every texture and draw with this renderer from now on. NULL: with none
+ * for the moment. */
+static void use_renderer(App *a, SDL_Renderer *ren) {
+    a->ren = ren;
+    canvas_rebuild(a->view, ren);
+    matws_textures_lost(a->material, ren);
+    print_ui_textures_lost(ren);
+    ai_ui_textures_lost(ren);
+    ed_host(a->ed)->ren = ren;
+    font_list_forget();
+}
+
 static void handle_event(App *a, const SDL_Event *e) {
     if (e->type == a->ev_dialog) {
         dialog_result(a, (char *)e->user.data1, e->user.code, e->user.data2 != NULL);
@@ -661,10 +673,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     case SDL_EVENT_RENDER_TARGETS_RESET:
     case SDL_EVENT_RENDER_DEVICE_RESET:
-        canvas_rebuild(a->view);
-        matws_textures_lost(a->material);
-        print_ui_textures_lost();
-        font_list_forget();
+        use_renderer(a, a->ren);
         ImGui_ImplSDLRenderer3_DestroyDeviceObjects();
         break;
     default: break;
@@ -1220,6 +1229,23 @@ static void apply_scale(App *a) {
     ImGui::GetStyle() = st;
 }
 
+/* From the first renderer, which needs no driver, to the graphics card. */
+static bool switch_renderer(App *a) {
+    a->drawing = true;                      /* nothing to draw with in between */
+    SDL_Renderer *old = a->ren;
+    ImGui_ImplSDLRenderer3_Shutdown();
+    use_renderer(a, NULL);
+    SDL_DestroyRenderer(old);
+    SDL_Renderer *ren = gfx_open(a->win, NULL);
+    if (!ren) return false;
+    SDL_Log("Now with renderer %s", SDL_GetRendererName(ren));
+    SDL_SetRenderVSync(ren, 1);
+    use_renderer(a, ren);
+    ImGui_ImplSDLRenderer3_Init(a->ren);
+    a->drawing = false;
+    return true;
+}
+
 static int fatal(const char *what) {
     char msg[512];
     SDL_snprintf(msg, sizeof msg, "%s\n\n%s", what, SDL_GetError());
@@ -1241,7 +1267,7 @@ int main(int argc, char **argv) {
         else file = argv[i];
     }
     SDL_SetAppMetadata(APP_NAME, IE_VERSION, APP_ID);
-    if (!driver && gfx_is_automatic()) gpu_warm_start();          /* so --renderer direct3d11 shows the time without it */
+    bool waiting = !driver && gfx_is_automatic() && gpu_warm_start();       /* for the graphics driver */
     if (!SDL_Init(SDL_INIT_VIDEO)) return fatal("Could not start the graphics system.");
     startup_step("SDL");
 
@@ -1263,10 +1289,11 @@ int main(int argc, char **argv) {
     SDL_SetWindowMinimumSize(a->win, SDL_min((int)(720 * scale), room.w), SDL_min((int)(480 * scale), room.h));
     titlebar_init(a->win);
     startup_step("window");
-    a->ren = gfx_open(a->win, driver);
-    gpu_warm_end();
+    /* While the driver loads, draw without the graphics card. */
+    a->ren = waiting ? SDL_CreateRenderer(a->win, "software") : NULL;
+    if (!a->ren) { a->ren = gfx_open(a->win, driver); waiting = false; gpu_warm_end(); }
     if (!a->ren) return fatal("Could not draw in the window.");
-    SDL_SetRenderVSync(a->ren, 1);
+    if (!waiting) SDL_SetRenderVSync(a->ren, 1);
     SDL_Log("%s %s, renderer %s", APP_NAME, IE_VERSION, SDL_GetRendererName(a->ren));
     startup_step("renderer");
 
@@ -1333,11 +1360,21 @@ int main(int argc, char **argv) {
         if (!(startup_total() > 0)) {
             startup_step("first picture");
             startup_done();
-            if (time_to) {                 /* write how long it took, then end */
-                const char *text = startup_report();
-                if (!SDL_SaveFile(time_to, text, SDL_strlen(text))) SDL_Log("%s", SDL_GetError());
-                break;
-            }
+        }
+        if (waiting && gpu_warm_ready() && !ed_has_texture(a->ed) && !ie_doc_in_stroke(a->doc)) {
+            waiting = false;
+            startup_step("graphics driver, in the background");
+            const bool ok = switch_renderer(a);
+            gpu_warm_end();
+            if (!ok) return fatal("Could not draw in the window.");
+            frame(a);
+            frames = 3;
+            startup_step("switch to the graphics card");
+        }
+        if (time_to && !waiting) {         /* write how long it took, then end */
+            const char *text = startup_report();
+            if (!SDL_SaveFile(time_to, text, SDL_strlen(text))) SDL_Log("%s", SDL_GetError());
+            break;
         }
         if (a->save_path) { write_now(a); frames = 3; }
         if (print_ui_ready()) {

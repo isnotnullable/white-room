@@ -12,9 +12,10 @@ typedef struct canvas canvas;
 
 canvas *canvas_new(SDL_Renderer *r);
 void    canvas_free(canvas *c);
-/* Forget all textures: another document, or a lost graphics device. */
+/* Another document: draw everything again. */
 void    canvas_reset(canvas *c);
-void    canvas_rebuild(canvas *c);
+/* Destroy all textures and go on with this renderer. With NULL nothing is made. */
+void    canvas_rebuild(canvas *c, SDL_Renderer *r);
 
 void    canvas_set_area(canvas *c, ie_doc *d, SDL_FRect area);      /* where it may draw */
 /* Screen pixels per document pixel. In an infinite document that is per pixel

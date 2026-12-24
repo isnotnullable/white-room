@@ -404,6 +404,7 @@ void ed_settle(Editor *e) {
     let_go(e);
 }
 
+bool ed_has_texture(const Editor *e) { return e->s.tex != NULL; }
 bool ed_pending(const Editor *e) { return e->drag != DRAG_NONE || e->text_on || (e->s.on && session_changed(&e->s)); }
 
 bool ed_abort(Editor *e) {

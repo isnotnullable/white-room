@@ -1278,6 +1278,16 @@ void ai_ui_shutdown(void) {
     SDL_zero(g);
 }
 
+void ai_ui_textures_lost(SDL_Renderer *r) {
+    g.ren = r;
+    if (g.overlay) SDL_DestroyTexture(g.overlay);
+    g.overlay = NULL;
+    for (int i = 0; i < g.rows; i++) {
+        if (g.row[i].thumb) SDL_DestroyTexture(g.row[i].thumb);
+        g.row[i].thumb = NULL;
+    }
+}
+
 void ai_ui_doc_replaced(void) { g.doc_serial++; g.note[0] = 0; mask_drop(); if (g.ready) refresh(); }
 
 void ai_ui_menu(ie_doc *d) {

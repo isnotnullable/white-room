@@ -17,6 +17,7 @@ void ai_ui_menu(ie_doc *d);                       /* inside the main menu bar */
  * `settle` applies it when a job starts. */
 void ai_ui_windows(ie_doc *d, bool idle, bool editing, void (*settle)(void *), void *user);
 bool ai_ui_covers(float x, float y);              /* one of the windows is there */
+void ai_ui_textures_lost(SDL_Renderer *r);        /* go on with this renderer */
 void ai_ui_doc_replaced(void);                    /* call after the document was swapped */
 /* A text for the status bar, once, or NULL. */
 const char *ai_ui_status(void);
