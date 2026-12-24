@@ -21,7 +21,8 @@ If the picture area looks wrong, start with `--renderer software`.
    scroll to zoom, hold Space and drag to move. What each type can hold is in
    [FILE_FORMATS.md](FILE_FORMATS.md).
 2. Paint with the brush (B), change size with `[` and `]`, erase (E), fill
-   (G), pick a colour (Alt+click).
+   (G), pick a colour (Alt+click). Choose colours on the wheel: the ring sets the
+   hue, the triangle how pure, light or dark it is.
 3. Undo and redo a long run of edits (Ctrl+Z, Ctrl+Y).
 4. Add layers. Change opacity and blend mode, reorder, rename (double-click),
    merge, hide.

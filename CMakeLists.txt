@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(img_edit_modern VERSION 0.8.0 LANGUAGES C CXX)
+project(img_edit_modern VERSION 0.10.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
@@ -54,6 +54,7 @@ add_library(ie_core STATIC
   src/core/svg.cpp
   src/core/tiff.c
   src/core/webp.c
+  src/core/wheel.c
   src/core/material.c
   src/core/mesh.c
   src/core/mesh_io.c
@@ -129,8 +130,12 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_print_tests PRIVATE ie_core)
   target_compile_options(ie_print_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME paper_and_printing COMMAND ie_print_tests)
+  add_executable(ie_wheel_tests tests/test_wheel.c)
+  target_link_libraries(ie_wheel_tests PRIVATE ie_core)
+  target_compile_options(ie_wheel_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME colour_wheel COMMAND ie_wheel_tests)
   if(MINGW)                                # the SVG reader is C++
-    foreach(t ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_format_tests ie_print_tests ie_ai_tests)
+    foreach(t ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_format_tests ie_print_tests ie_wheel_tests ie_ai_tests)
       target_link_options(${t} PRIVATE -static)
     endforeach()
   endif()
@@ -183,7 +188,8 @@ if(IE_BUILD_APP)
       set_tests_properties(render3d PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 
-    add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/theme.cpp src/app/files.c src/app/canvas.c
+    add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c
+      src/app/colour_panel.cpp src/app/theme.cpp
       src/app/edit_tools.cpp src/app/fonts.c src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
       src/app/print_ui.cpp src/app/print_job.c)
