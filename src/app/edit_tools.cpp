@@ -1100,12 +1100,10 @@ void ed_options(Editor *e) {
         ImGui::Combo("Shape", &e->grad_shape, "Linear\0Radial\0Mirrored\0");
         ImGui::ColorEdit4("End colour", e->grad_to, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf);
         ImGui::SetItemTooltip("It starts with the colour above. Alpha 0 fades out.");
-        percent("Opacity", &b->opacity);
         break;
     case ED_CLONE:
         ImGui::SliderFloat("Size", &b->size, 1.0f, 1000.0f, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
         percent("Hardness", &b->hardness);
-        percent("Opacity", &b->opacity);
         ImGui::Checkbox("Keep the distance", &e->clone_fixed);
         ImGui::SetItemTooltip("Otherwise each stroke starts again at the source");
         if (!e->clone_set) ImGui::TextWrapped("Alt+click the place to copy from.");

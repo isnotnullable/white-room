@@ -11,6 +11,7 @@
 
 #include "ai_ui.h"
 #include "canvas.h"
+#include "colour_panel.h"
 #include "edit_tools.h"
 #include "files.h"
 #include "material_ws.h"
@@ -67,6 +68,9 @@ struct App {
     Tool     tool;
     ie_brush brush;
     float    colour[3];            /* sRGB 0..1 */
+    ColourPanel colours;
+    bool     sampling;             /* the picker goes back to sample_back after one pick */
+    Tool     sample_back;
     int      fill_tolerance;
 
     SDL_FRect area;                /* canvas, in window coordinates */
@@ -150,6 +154,7 @@ static void pick_tool(App *a, Tool t) {
     if (ie_doc_in_stroke(a->doc)) return;
     if (const char *why = tool_problem(a, t)) { set_status(a, "%s", why); return; }
     a->tool = t;
+    a->sampling = false;
     ed_set_tool(a->ed, edit_tool(t));
 }
 
@@ -633,7 +638,9 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     }
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (e->button.button == SDL_BUTTON_LEFT) { ie_doc_stroke_end(a->doc); if (ed_dragging(a->ed)) ed_release(a->ed); a->picking = a->masking = false; }
+        if (e->button.button == SDL_BUTTON_LEFT) { ie_doc_stroke_end(a->doc); if (ed_dragging(a->ed)) ed_release(a->ed);
+            if (a->picking && a->sampling) pick_tool(a, a->sample_back);
+            a->picking = a->masking = false; }
         if (e->button.button == SDL_BUTTON_LEFT || e->button.button == SDL_BUTTON_MIDDLE) a->panning = false;
         break;
     case SDL_EVENT_MOUSE_WHEEL:
@@ -747,9 +754,17 @@ static bool percent_slider(const char *label, float *v, float lo) {
 
 static void colour_and_brush(App *a) {
     ImGui::SeparatorText("Colour");
-    ImGui::SetNextItemWidth(SDL_min(ImGui::GetContentRegionAvail().x, ImGui::GetMainViewport()->Size.y * 0.35f));
-    ImGui::ColorPicker3("##colour", a->colour, ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoLabel |
-                        ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_DisplayHex);
+    const Tool shown = a->sampling ? a->sample_back : a->tool;
+    const EditTool et = edit_tool(shown);
+    const bool opacity_used = shown == TOOL_BRUSH || shown == TOOL_ERASER || shown == TOOL_FILL || et == ED_GRADIENT || et == ED_CLONE;
+    if (colour_panel(&a->colours, a->colour, &a->brush.opacity, opacity_used, a->tool == TOOL_PICKER)) {
+        if (a->tool == TOOL_PICKER) { if (a->sampling) pick_tool(a, a->sample_back); }
+        else {
+            const Tool back = a->tool;
+            pick_tool(a, TOOL_PICKER);
+            if (a->tool == TOOL_PICKER) { a->sampling = true; a->sample_back = back; }
+        }
+    }
     ImGui::SeparatorText(TOOLS[a->tool].name);
     ImGui::PushItemWidth(ImGui::GetFontSize() * 9.0f);
     switch (a->tool) {
@@ -757,13 +772,11 @@ static void colour_and_brush(App *a) {
     case TOOL_ERASER:
         ImGui::SliderFloat("Size", &a->brush.size, 1.0f, 1000.0f, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
         percent_slider("Hardness", &a->brush.hardness, 0.0f);
-        percent_slider("Opacity", &a->brush.opacity, 1.0f);
         ImGui::Checkbox("Pen pressure: size", &a->brush.pressure_size);
         ImGui::Checkbox("Pen pressure: opacity", &a->brush.pressure_opacity);
         break;
     case TOOL_FILL:
         ImGui::SliderInt("Tolerance", &a->fill_tolerance, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp);
-        percent_slider("Opacity", &a->brush.opacity, 1.0f);
         break;
     case TOOL_PICKER: ImGui::TextWrapped("Click the image to take a colour."); break;
     case TOOL_PAN: ImGui::TextWrapped("Drag to move. Scroll to zoom."); break;
@@ -1189,6 +1202,7 @@ int main(int argc, char **argv) {
     if (!a->view || !a->doc || !a->material) return fatal("Out of memory.");
     matws_document_changed(a->material, a->doc);
     a->canvas_share = 1;
+    colour_panel_init(&a->colours);
     a->colour[0] = 0.10f; a->colour[1] = 0.35f; a->colour[2] = 0.85f;
     a->brush.size = 24; a->brush.hardness = 0.8f; a->brush.opacity = 1;
     a->brush.pressure_size = true;
