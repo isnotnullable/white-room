@@ -20,6 +20,12 @@ typedef struct layer_list {
     int         count, cap, active;
 } layer_list;
 
+struct extra_blob;
+typedef struct extra_list {     /* small files that travel with the document */
+    struct { char name[40]; struct extra_blob *blob; } items[IE_DOC_MAX_ATTACHMENTS];
+    int count;
+} extra_list;
+
 typedef struct view_level {
     int       nx, ny;           /* size in tiles */
     uint8_t  *valid;
@@ -40,6 +46,11 @@ struct ie_doc {
     layer_list     preview_before;
     bool           preview_open;
     stroke        *stroke;
+    ie_channel     channel;     /* what the view shows */
+    extra_list     extra;
+    uint32_t       extra_version;
+    ie_stroke_target also[IE_CH_COUNT];     /* for the next stroke */
+    int            nalso;
 };
 
 void doc_invalidate_tile(ie_doc *d, int64_t tx, int64_t ty);

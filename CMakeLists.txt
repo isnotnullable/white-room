@@ -35,13 +35,23 @@ add_library(ie_core STATIC
   src/core/doc.c
   src/core/paint.c
   src/core/io.c
+  src/core/material.c
+  src/core/mesh.c
+  src/core/mesh_io.c
+  src/core/mesh_paint.c
+  src/core/bake.c
   src/platform/dynlib.c)
 target_include_directories(ie_core PUBLIC include PRIVATE src/core)
 target_compile_options(ie_core PRIVATE ${IE_WARNINGS})
 
-# ---- vendored image codecs, kept apart so our warnings do not apply ----
-add_library(ie_stb STATIC src/core/stb_impl.c src/core/deflate.c)
+# ---- vendored codecs and model readers, kept apart so our warnings do not apply ----
+add_library(ie_stb STATIC src/core/stb_impl.c src/core/deflate.c src/core/mesh_vendor.c
+  third_party/ufbx/ufbx.c third_party/mikktspace/mikktspace.c)
 target_include_directories(ie_stb SYSTEM PUBLIC third_party)
+if(NOT MSVC)
+  # Its random number generator shifts by 32 bits, which compilers rotate as meant.
+  set_source_files_properties(third_party/mikktspace/mikktspace.c PROPERTIES COMPILE_OPTIONS "-fno-sanitize=shift")
+endif()
 target_link_libraries(ie_core PRIVATE ie_stb)
 if(UNIX)
   target_link_libraries(ie_core PUBLIC m ${CMAKE_DL_LIBS})
@@ -69,6 +79,11 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_doc_tests PRIVATE ie_core)
   target_compile_options(ie_doc_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME documents_and_files COMMAND ie_doc_tests)
+
+  add_executable(ie_material_tests tests/test_material.c)
+  target_link_libraries(ie_material_tests PRIVATE ie_core)
+  target_compile_options(ie_material_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME materials_and_models COMMAND ie_material_tests)
 endif()
 
 # ---- app ----

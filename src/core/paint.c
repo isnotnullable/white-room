@@ -13,10 +13,20 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct touched {        /* one per document tile */
+typedef struct before {         /* one per document tile and painted layer */
     ie_tile *base;              /* pixels before the stroke, NULL = empty */
-    ie_tile *cover;             /* A16 coverage */
     bool     used;              /* recorded in the undo transaction */
+} before;
+
+typedef struct target {         /* a layer the stroke paints on */
+    ie_tile_store *store;
+    ie_channel     channel;
+    uint8_t        rgb[3];
+    before        *tiles;
+} target;
+
+typedef struct touched {        /* one per document tile */
+    ie_tile *cover;             /* A16 coverage */
     int      x0, y0, x1, y1;    /* dirty rectangle in the tile; x0 >= x1 = clean */
 } touched;
 
@@ -24,7 +34,9 @@ typedef struct pt { double x, y; float p; } pt;
 
 struct stroke {
     ie_brush       brush;
-    ie_tile_store *store;
+    target         on[IE_CH_COUNT + 1];
+    int            count;       /* layers in on[] */
+    bool           covered;     /* the caller supplies the coverage */
     touched       *tiles;
     pt             prev, mid;   /* last input point, end of the drawn curve */
     pt             last_dab;
@@ -35,6 +47,14 @@ struct stroke {
 static float clamp01(float v) { return v >= 0.0f ? (v > 1.0f ? 1.0f : v) : 0.0f; }
 
 bool ie_doc_in_stroke(const ie_doc *d) { return d->stroke != NULL; }
+
+static void grow(touched *t, int x0, int y0, int x1, int y1) {
+    if (t->x0 >= t->x1) { t->x0 = x0; t->y0 = y0; t->x1 = x1; t->y1 = y1; return; }
+    if (x0 < t->x0) t->x0 = x0;
+    if (y0 < t->y0) t->y0 = y0;
+    if (x1 > t->x1) t->x1 = x1;
+    if (y1 > t->y1) t->y1 = y1;
+}
 
 static void stamp(ie_doc *d, stroke *s, pt c) {
     const float pr = clamp01(c.p);
@@ -82,69 +102,68 @@ static void stamp(ie_doc *d, stroke *s, pt c) {
                     if (v > row[x]) row[x] = v;
                 }
             }
-            if (t->x0 >= t->x1) { t->x0 = ax; t->y0 = ay; t->x1 = bx; t->y1 = by; }
-            else {
-                if (ax < t->x0) t->x0 = ax;
-                if (ay < t->y0) t->y0 = ay;
-                if (bx > t->x1) t->x1 = bx;
-                if (by > t->y1) t->y1 = by;
-            }
+            grow(t, ax, ay, bx, by);
         }
     }
 }
 
-/* Recompute the layer inside each dirty rectangle. */
-static void resolve(ie_doc *d, stroke *s) {
-    const float *lin = ie_srgb8_to_linear_table();
-    const uint8_t *enc = ie_linear_to_srgb8_table();
-    const float cr = lin[s->brush.rgb[0]], cg = lin[s->brush.rgb[1]], cb = lin[s->brush.rgb[2]];
+/* Recompute one layer inside a dirty rectangle of one tile. */
+static void resolve_tile(ie_doc *d, const stroke *s, target *on, const touched *t, int tx, int ty) {
+    const float *lin = ie_channel_decode_table(on->channel);
+    const uint8_t *enc = ie_channel_encode_table(on->channel);
+    const float cr = lin[on->rgb[0]], cg = lin[on->rgb[1]], cb = lin[on->rgb[2]];
     const float scale = s->brush.opacity / 65535.0f;
+    const ie_tile_key k = ie_key(0, tx, ty);
+    const uint16_t *cov = (const uint16_t *)ie_tile_data(t->cover);
+    before *was = &on->tiles[(size_t)ty * (size_t)d->nx + (size_t)tx];
+    if (!was->used) {
+        const ie_tile *cur = ie_tile_store_get(on->store, k);
+        bool any = false;
+        for (int y = t->y0; y < t->y1 && !any; y++)
+            for (int x = t->x0; x < t->x1 && !any; x++) any = cov[y * IE_TILE_SIZE + x] != 0;
+        if (!any || (!cur && s->brush.erase)) return;    /* nothing changes here */
+        ie_tile *base = ie_tile_ref((ie_tile *)(uintptr_t)cur);
+        if (!ie_undo_write_tile(d->undo, on->store, k)) { ie_tile_unref(base); return; }
+        was->base = base;
+        was->used = true;
+    }
+    uint8_t *out = (uint8_t *)ie_tile_store_write(on->store, k);
+    if (!out) return;
+    const uint8_t *base = was->base ? (const uint8_t *)ie_tile_data(was->base) : NULL;
+    for (int y = t->y0; y < t->y1; y++) {
+        for (int x = t->x0; x < t->x1; x++) {
+            const size_t i = (size_t)y * IE_TILE_SIZE + (size_t)x;
+            if (cov[i] == 0) continue;
+            const float a = (float)cov[i] * scale;
+            uint8_t *o = out + i * 4;
+            uint8_t b[4] = { 0, 0, 0, 0 };
+            if (base) memcpy(b, base + i * 4, 4);
+            const float ab = (float)b[3] / 255.0f;
+            if (s->brush.erase) {
+                o[3] = (uint8_t)lrintf((float)b[3] * (1.0f - a));
+                if (o[3]) memcpy(o, b, 3); else memset(o, 0, 3);
+                continue;
+            }
+            const float kb = ab * (1.0f - a), ao = a + kb;
+            const uint8_t oa = (uint8_t)lrintf(ao * 255.0f);
+            if (oa == 0) { memcpy(o, b, 4); continue; }
+            const float inv = 65535.0f / ao;
+            o[0] = enc[(int)fminf((cr * a + lin[b[0]] * kb) * inv + 0.5f, 65535.0f)];
+            o[1] = enc[(int)fminf((cg * a + lin[b[1]] * kb) * inv + 0.5f, 65535.0f)];
+            o[2] = enc[(int)fminf((cb * a + lin[b[2]] * kb) * inv + 0.5f, 65535.0f)];
+            o[3] = oa;
+        }
+    }
+}
+
+/* Recompute every painted layer inside each dirty rectangle. */
+static void resolve(ie_doc *d, stroke *s) {
     for (int ty = 0; ty < d->ny; ty++) {
         for (int tx = 0; tx < d->nx; tx++) {
             touched *t = &s->tiles[(size_t)ty * (size_t)d->nx + (size_t)tx];
             if (t->x0 >= t->x1) continue;
-            const ie_tile_key k = ie_key(0, tx, ty);
-            const int x0 = t->x0, y0 = t->y0, x1 = t->x1, y1 = t->y1;
+            for (int i = 0; i < s->count; i++) resolve_tile(d, s, &s->on[i], t, tx, ty);
             t->x0 = t->x1 = 0;
-            const uint16_t *cov = (const uint16_t *)ie_tile_data(t->cover);
-            if (!t->used) {
-                const ie_tile *cur = ie_tile_store_get(s->store, k);
-                bool any = false;
-                for (int y = y0; y < y1 && !any; y++)
-                    for (int x = x0; x < x1 && !any; x++) any = cov[y * IE_TILE_SIZE + x] != 0;
-                if (!any || (!cur && s->brush.erase)) continue;    /* nothing changes here */
-                ie_tile *base = ie_tile_ref((ie_tile *)(uintptr_t)cur);
-                if (!ie_undo_write_tile(d->undo, s->store, k)) { ie_tile_unref(base); continue; }
-                t->base = base;
-                t->used = true;
-            }
-            uint8_t *out = (uint8_t *)ie_tile_store_write(s->store, k);
-            if (!out) continue;
-            const uint8_t *base = t->base ? (const uint8_t *)ie_tile_data(t->base) : NULL;
-            for (int y = y0; y < y1; y++) {
-                for (int x = x0; x < x1; x++) {
-                    const size_t i = (size_t)y * IE_TILE_SIZE + (size_t)x;
-                    if (cov[i] == 0) continue;
-                    const float a = (float)cov[i] * scale;
-                    uint8_t *o = out + i * 4;
-                    uint8_t b[4] = { 0, 0, 0, 0 };
-                    if (base) memcpy(b, base + i * 4, 4);
-                    const float ab = (float)b[3] / 255.0f;
-                    if (s->brush.erase) {
-                        o[3] = (uint8_t)lrintf((float)b[3] * (1.0f - a));
-                        if (o[3]) memcpy(o, b, 3); else memset(o, 0, 3);
-                        continue;
-                    }
-                    const float kb = ab * (1.0f - a), ao = a + kb;
-                    const uint8_t oa = (uint8_t)lrintf(ao * 255.0f);
-                    if (oa == 0) { memcpy(o, b, 4); continue; }
-                    const float inv = 65535.0f / ao;
-                    o[0] = enc[(int)fminf((cr * a + lin[b[0]] * kb) * inv + 0.5f, 65535.0f)];
-                    o[1] = enc[(int)fminf((cg * a + lin[b[1]] * kb) * inv + 0.5f, 65535.0f)];
-                    o[2] = enc[(int)fminf((cb * a + lin[b[2]] * kb) * inv + 0.5f, 65535.0f)];
-                    o[3] = oa;
-                }
-            }
             doc_invalidate_tile(d, tx, ty);
         }
     }
@@ -201,30 +220,97 @@ static pt limit(const ie_doc *d, const stroke *s, double x, double y, float p) {
     return c;
 }
 
-bool ie_doc_stroke_begin(ie_doc *d, const ie_brush *b, double x, double y, float pressure) {
+static void free_stroke(ie_doc *d, stroke *s) {
+    const size_t n = (size_t)d->nx * (size_t)d->ny;
+    for (int l = 0; l < s->count; l++) {
+        for (size_t i = 0; i < n; i++) ie_tile_unref(s->on[l].tiles[i].base);
+        free(s->on[l].tiles);
+    }
+    for (size_t i = 0; s->tiles && i < n; i++) ie_tile_unref(s->tiles[i].cover);
+    free(s->tiles);
+    free(s);
+}
+
+static bool add_target(ie_doc *d, stroke *s, int layer, const uint8_t rgb[3]) {
+    layer_item *it = &d->list.items[layer];
+    for (int i = 0; i < s->count; i++) if (s->on[i].store == it->px->store) return true;
+    target *on = &s->on[s->count];
+    on->tiles = (before *)calloc((size_t)d->nx * (size_t)d->ny, sizeof(before));
+    if (!on->tiles) return false;
+    on->store = it->px->store;
+    on->channel = ie_channel_of_layer(it->props.name);
+    memcpy(on->rgb, rgb, 3);
+    s->count++;
+    return true;
+}
+
+static bool open_stroke(ie_doc *d, const ie_brush *b, const char *label) {
+    const int also = d->nalso;
+    d->nalso = 0;
     if (d->stroke || d->list.active < 0) return false;
     ie_doc_commit_preview(d, NULL);
     stroke *s = (stroke *)calloc(1, sizeof *s);
     if (!s) return false;
-    s->tiles = (touched *)calloc((size_t)d->nx * (size_t)d->ny, sizeof(touched));
-    if (!s->tiles) { free(s); return false; }
     s->brush = *b;
     s->brush.size = b->size >= 1.0f ? (b->size > 4096.0f ? 4096.0f : b->size) : 1.0f;
     s->brush.hardness = clamp01(b->hardness);
     s->brush.opacity = clamp01(b->opacity);
-    s->store = d->list.items[d->list.active].px->store;
+    s->tiles = (touched *)calloc((size_t)d->nx * (size_t)d->ny, sizeof(touched));
+    bool ok = s->tiles && add_target(d, s, d->list.active, b->rgb);
+    for (int i = 0; ok && i < also; i++)
+        if (d->also[i].layer >= 0 && d->also[i].layer < d->list.count) ok = add_target(d, s, d->also[i].layer, d->also[i].rgb);
+    if (!ok) { free_stroke(d, s); return false; }
+    d->stroke = s;
+    ie_undo_begin(d->undo, label);
+    return true;
+}
+
+void ie_doc_stroke_also(ie_doc *d, const ie_stroke_target *t, int count) {
+    if (count < 0) count = 0;
+    if (count > IE_CH_COUNT) count = IE_CH_COUNT;
+    if (count) memcpy(d->also, t, (size_t)count * sizeof *t);
+    d->nalso = count;
+}
+
+bool ie_doc_stroke_begin(ie_doc *d, const ie_brush *b, double x, double y, float pressure) {
+    if (!open_stroke(d, b, b->erase ? "Erase" : "Brush stroke")) return false;
+    stroke *s = d->stroke;
     s->prev = s->mid = s->last_dab = limit(d, s, x, y, pressure);
     s->points = 1;
-    d->stroke = s;
-    ie_undo_begin(d->undo, b->erase ? "Erase" : "Brush stroke");
     stamp(d, s, s->prev);
     resolve(d, s);
     return true;
 }
 
+bool ie_doc_cover_begin(ie_doc *d, const ie_brush *b, const char *label) {
+    if (!open_stroke(d, b, label)) return false;
+    d->stroke->covered = true;
+    return true;
+}
+
+void ie_doc_cover_span(ie_doc *d, int x, int y, int n, const uint16_t *cover) {
+    stroke *s = d->stroke;
+    if (!s || !s->covered || y < 0 || y >= d->h) return;
+    if (x < 0) { cover -= x; n += x; x = 0; }
+    if (n > d->w - x) n = d->w - x;
+    while (n > 0) {
+        const int tx = x / IE_TILE_SIZE, ty = y / IE_TILE_SIZE, lx = x % IE_TILE_SIZE, ly = y % IE_TILE_SIZE;
+        const int run = n < IE_TILE_SIZE - lx ? n : IE_TILE_SIZE - lx;
+        touched *t = &s->tiles[(size_t)ty * (size_t)d->nx + (size_t)tx];
+        if (t->cover || (t->cover = ie_tile_new(IE_FMT_A16))) {
+            uint16_t *row = (uint16_t *)(uintptr_t)ie_tile_data(t->cover) + (size_t)ly * IE_TILE_SIZE + (size_t)lx;
+            for (int i = 0; i < run; i++) if (cover[i] > row[i]) row[i] = cover[i];
+            grow(t, lx, ly, lx + run, ly + 1);
+        }
+        x += run; cover += run; n -= run;
+    }
+}
+
+void ie_doc_cover_flush(ie_doc *d) { if (d->stroke && d->stroke->covered) resolve(d, d->stroke); }
+
 void ie_doc_stroke_to(ie_doc *d, double x, double y, float pressure) {
     stroke *s = d->stroke;
-    if (!s) return;
+    if (!s || s->covered) return;
     const pt c = limit(d, s, x, y, pressure);
     if (c.x == s->prev.x && c.y == s->prev.y) return;
     const pt m = { (s->prev.x + c.x) * 0.5, (s->prev.y + c.y) * 0.5, (s->prev.p + c.p) * 0.5f };
@@ -236,20 +322,14 @@ void ie_doc_stroke_to(ie_doc *d, double x, double y, float pressure) {
 }
 
 void doc_stroke_free(ie_doc *d) {
-    stroke *s = d->stroke;
-    if (!s) return;
-    for (size_t i = 0; i < (size_t)d->nx * (size_t)d->ny; i++) {
-        ie_tile_unref(s->tiles[i].base);
-        ie_tile_unref(s->tiles[i].cover);
-    }
-    free(s->tiles);
-    free(s);
+    if (d->stroke) free_stroke(d, d->stroke);
     d->stroke = NULL;
 }
 
 void ie_doc_stroke_end(ie_doc *d) {
     stroke *s = d->stroke;
     if (!s) return;
+    if (s->covered) resolve(d, s);
     if (s->points > 1) {
         walk(d, s, s->mid, s->prev);
         stamp(d, s, s->prev);
@@ -291,6 +371,7 @@ bool ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) 
     if (rgba[3] == 0) return true;
     ie_doc_commit_preview(d, NULL);
     ie_tile_store *store = d->list.items[d->list.active].px->store;
+    const ie_channel ch = ie_channel_of_layer(d->list.items[d->list.active].props.name);
     const size_t W = (size_t)d->w;
     uint8_t *img = (uint8_t *)malloc(W * (size_t)d->h * 4);
     uint8_t *hit = (uint8_t *)calloc(W, (size_t)d->h);
@@ -341,10 +422,10 @@ bool ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) 
                         if (rgba[3] == 255) memcpy(o, rgba, 4);
                         else {
                             float dst[4], src[4];
-                            ie_rgba8_to_f32(dst, o, 1);
-                            ie_rgba8_to_f32(src, rgba, 1);
+                            ie_channel_to_f32(ch, dst, o, 1);
+                            ie_channel_to_f32(ch, src, rgba, 1);
                             ie_composite_span(dst, src, 1, IE_BLEND_NORMAL, 1.0f);
-                            ie_f32_to_rgba8(o, dst, 1);
+                            ie_channel_from_f32(ch, o, dst, 1);
                         }
                     }
                 }

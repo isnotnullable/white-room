@@ -127,6 +127,11 @@ static void on_undo_tile(ie_tile_store *s, ie_tile_key k, void *user) {
     doc_invalidate_tile((ie_doc *)user, k.tx, k.ty);
 }
 
+/* The view shows one texture channel at a time, normally the colour. */
+static bool layer_shown(const ie_doc *d, const layer_item *it) {
+    return it->props.visible && it->props.opacity > 0.0f && ie_channel_of_layer(it->props.name) == d->channel;
+}
+
 static bool composite_tile(ie_doc *d, int tx, int ty) {
     const ie_tile_key k = ie_key(0, tx, ty);
     const ie_tile *only = NULL;
@@ -135,7 +140,7 @@ static bool composite_tile(ie_doc *d, int tx, int ty) {
     for (int i = 0; i < d->list.count; i++) {
         const layer_item *it = &d->list.items[i];
         const ie_tile *t = ie_tile_store_get(it->px->store, k);
-        if (!t || !it->props.visible || it->props.opacity <= 0.0f) continue;
+        if (!t || !layer_shown(d, it)) continue;
         n++;
         only = t;
         plain = it->props.opacity >= 1.0f;
@@ -159,11 +164,11 @@ static bool composite_tile(ie_doc *d, int tx, int ty) {
         for (int i = 0; i < d->list.count; i++) {
             const layer_item *it = &d->list.items[i];
             const ie_tile *t = ie_tile_store_get(it->px->store, k);
-            if (!t || !it->props.visible || it->props.opacity <= 0.0f) continue;
-            ie_rgba8_to_f32(src, (const uint8_t *)ie_tile_data(t) + row, IE_TILE_SIZE);
+            if (!t || !layer_shown(d, it)) continue;
+            ie_channel_to_f32(d->channel, src, (const uint8_t *)ie_tile_data(t) + row, IE_TILE_SIZE);
             ie_composite_span(acc, src, IE_TILE_SIZE, it->props.blend, it->props.opacity);
         }
-        ie_f32_to_rgba8(out + row, acc, IE_TILE_SIZE);
+        ie_channel_from_f32(d->channel, out + row, acc, IE_TILE_SIZE);
     }
     return true;
 }
@@ -221,6 +226,101 @@ uint32_t ie_doc_view_version(const ie_doc *d, int level, int tx, int ty) {
     return v->version[(size_t)ty * (size_t)v->nx + (size_t)tx];
 }
 
+void ie_doc_set_view_channel(ie_doc *d, ie_channel ch) {
+    if (ch == d->channel || (int)ch < 0 || ch >= IE_CH_COUNT) return;
+    d->channel = ch;
+    invalidate_all(d);
+}
+ie_channel ie_doc_view_channel(const ie_doc *d) { return d->channel; }
+
+/* ---- attachments ---- */
+
+typedef struct extra_blob { int refs; size_t len; uint8_t data[]; } extra_blob;
+
+static void extra_free(extra_list *l) {
+    for (int i = 0; i < l->count; i++) if (--l->items[i].blob->refs == 0) free(l->items[i].blob);
+    memset(l, 0, sizeof *l);
+}
+
+static int extra_find(const extra_list *l, const char *name) {
+    for (int i = 0; i < l->count; i++) if (!strcmp(l->items[i].name, name)) return i;
+    return -1;
+}
+
+/* Copy src with one entry replaced, added or (data NULL) removed. */
+static bool extra_with(extra_list *dst, const extra_list *src, const char *name, const void *data, size_t len) {
+    if (!name[0] || strlen(name) >= sizeof src->items[0].name) return false;
+    const int at = extra_find(src, name);
+    if (data && at < 0 && src->count == IE_DOC_MAX_ATTACHMENTS) return false;
+    extra_blob *b = NULL;
+    if (data) {
+        b = (extra_blob *)malloc(sizeof *b + len + 1);
+        if (!b) return false;
+        b->refs = 1; b->len = len;
+        if (len) memcpy(b->data, data, len);
+        b->data[len] = 0;
+    }
+    memset(dst, 0, sizeof *dst);
+    for (int i = 0; i < src->count; i++) {
+        if (i == at) continue;
+        dst->items[dst->count] = src->items[i];
+        dst->items[dst->count++].blob->refs++;
+    }
+    if (b) {
+        memcpy(dst->items[dst->count].name, name, strlen(name) + 1);
+        dst->items[dst->count++].blob = b;
+    }
+    return true;
+}
+
+typedef struct extra_cmd { ie_doc *doc; extra_list other; } extra_cmd;
+static void extra_cmd_swap(void *p) {
+    extra_cmd *c = (extra_cmd *)p;
+    const extra_list t = c->doc->extra;
+    c->doc->extra = c->other;
+    c->other = t;
+    c->doc->extra_version++;
+}
+static void extra_cmd_free(void *p) { extra_free(&((extra_cmd *)p)->other); free(p); }
+static const ie_undo_command EXTRA_CMD = { extra_cmd_swap, extra_cmd_swap, extra_cmd_free };
+
+bool ie_doc_load_attachment(ie_doc *d, const char *name, const void *data, size_t len) {
+    extra_list next;
+    if (!extra_with(&next, &d->extra, name, data, len)) return false;
+    extra_free(&d->extra);
+    d->extra = next;
+    d->extra_version++;
+    return true;
+}
+
+bool ie_doc_set_attachment(ie_doc *d, const char *name, const void *data, size_t len, const char *label) {
+    if (d->stroke) return false;
+    size_t have = 0;
+    const void *cur = ie_doc_attachment(d, name, &have);
+    if (cur ? data && have == len && !memcmp(cur, data, len) : !data) return true;    /* no change */
+    ie_doc_commit_preview(d, NULL);
+    extra_cmd *c = (extra_cmd *)calloc(1, sizeof *c);
+    if (!c) return false;
+    c->doc = d;
+    if (!extra_with(&c->other, &d->extra, name, data, len)) { free(c); return false; }
+    ie_undo_begin(d->undo, label);
+    if (!ie_undo_record_command(d->undo, &EXTRA_CMD, c)) { ie_undo_end(d->undo); return false; }
+    extra_cmd_swap(c);
+    ie_undo_end(d->undo);
+    return true;
+}
+
+const void *ie_doc_attachment(const ie_doc *d, const char *name, size_t *len) {
+    const int i = extra_find(&d->extra, name);
+    if (len) *len = i < 0 ? 0 : d->extra.items[i].blob->len;
+    return i < 0 ? NULL : d->extra.items[i].blob->data;
+}
+int ie_doc_attachment_count(const ie_doc *d) { return d->extra.count; }
+const char *ie_doc_attachment_name(const ie_doc *d, int i) {
+    return i >= 0 && i < d->extra.count ? d->extra.items[i].name : NULL;
+}
+uint32_t ie_doc_attachment_version(const ie_doc *d) { return d->extra_version; }
+
 /* ---- document ---- */
 
 bool ie_doc_size_ok(int64_t w, int64_t h) {
@@ -265,6 +365,7 @@ void ie_doc_free(ie_doc *d) {
     list_free(&d->list);
     if (d->preview_open) list_free(&d->preview_before);
     ie_tile_store_free(d->view);
+    extra_free(&d->extra);
     for (int l = 0; l < d->nlevels; l++) { free(d->levels[l].valid); free(d->levels[l].version); }
     free(d);
 }
@@ -273,8 +374,9 @@ int ie_doc_width(const ie_doc *d)  { return d->w; }
 int ie_doc_height(const ie_doc *d) { return d->h; }
 int ie_doc_layer_count(const ie_doc *d) { return d->list.count; }
 bool ie_doc_is_flat(const ie_doc *d) {
-    if (d->list.count != 1) return false;
+    if (d->list.count != 1 || d->extra.count > 0) return false;
     const ie_layer_props *p = &d->list.items[0].props;
+    if (ie_channel_of_layer(p->name) != d->channel) return false;
     return p->visible && p->opacity >= 1.0f && p->blend == IE_BLEND_NORMAL;
 }
 int ie_doc_active(const ie_doc *d) { return d->list.active; }
@@ -497,19 +599,20 @@ static void merge_visit(ie_tile_key k, const ie_tile *lower, void *user) {
     uint8_t *out = (uint8_t *)ie_tile_store_write(m->out, k);
     if (!out) { m->ok = false; return; }
     const ie_tile *lt = lower;
+    const ie_channel ch = ie_channel_of_layer(m->lo.name);
     float acc[IE_TILE_SIZE * 4], src[IE_TILE_SIZE * 4];
     for (size_t y = 0; y < IE_TILE_SIZE; y++) {
         const size_t row = y * IE_TILE_SIZE * 4;
         memset(acc, 0, sizeof acc);
         if (lt) {
-            ie_rgba8_to_f32(src, (const uint8_t *)ie_tile_data(lt) + row, IE_TILE_SIZE);
+            ie_channel_to_f32(ch, src, (const uint8_t *)ie_tile_data(lt) + row, IE_TILE_SIZE);
             ie_composite_span(acc, src, IE_TILE_SIZE, IE_BLEND_NORMAL, m->lo.opacity);
         }
         if (upper) {
-            ie_rgba8_to_f32(src, (const uint8_t *)ie_tile_data(upper) + row, IE_TILE_SIZE);
+            ie_channel_to_f32(ch, src, (const uint8_t *)ie_tile_data(upper) + row, IE_TILE_SIZE);
             ie_composite_span(acc, src, IE_TILE_SIZE, m->up.blend, m->up.opacity);
         }
-        ie_f32_to_rgba8(out + row, acc, IE_TILE_SIZE);
+        ie_channel_from_f32(ch, out + row, acc, IE_TILE_SIZE);
     }
 }
 
@@ -535,6 +638,7 @@ bool ie_doc_can_merge_down(const ie_doc *d, int i) {
     if (!valid_index(d, i) || i < 1) return false;
     const layer_item *up = &d->list.items[i], *lo = &d->list.items[i - 1];
     if (!lo->props.visible) return false;
+    if (ie_channel_of_layer(up->props.name) != ie_channel_of_layer(lo->props.name)) return false;
     if (i == 1 || !up->props.visible) return true;     /* nothing below, or nothing to add */
     if (lo->props.blend != IE_BLEND_NORMAL) return false;
     if (up->props.blend == IE_BLEND_NORMAL) return true;
@@ -574,7 +678,8 @@ static bool props_equal(const ie_layer_props *a, const ie_layer_props *b) {
 
 static void apply_props(ie_doc *d, int i, const ie_layer_props *p) {
     ie_layer_props *cur = &d->list.items[i].props;
-    if (cur->opacity != p->opacity || cur->visible != p->visible || cur->blend != p->blend)
+    if (cur->opacity != p->opacity || cur->visible != p->visible || cur->blend != p->blend ||
+        ie_channel_of_layer(cur->name) != ie_channel_of_layer(p->name))
         ie_tile_store_foreach(d->list.items[i].px->store, invalidate_visit, d);
     *cur = *p;
 }

@@ -1,0 +1,411 @@
+/* SPDX-License-Identifier: MIT */
+/* Texture channels, attachments, model files, painting on models and bakes. */
+#include "ie/ie_bake.h"
+#include "ie/ie_doc.h"
+#include "ie/ie_io.h"
+#include "ie/ie_mesh.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_failed = 0, g_checks = 0;
+#define CHECK(cond) do { g_checks++; if (!(cond)) { g_failed++; \
+    fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+static const uint8_t WHITE[4] = { 255, 255, 255, 255 };
+
+static ie_doc *doc_white(int w, int h) {
+    ie_doc *d = ie_doc_new(w, h);
+    CHECK(d && ie_doc_load_solid_layer(d, "Background", WHITE));
+    ie_doc_mark_saved(d);
+    return d;
+}
+static ie_brush hard(float size, uint8_t r, uint8_t g, uint8_t b) {
+    ie_brush q;
+    memset(&q, 0, sizeof q);
+    q.size = size; q.hardness = 1; q.opacity = 1; q.rgb[0] = r; q.rgb[1] = g; q.rgb[2] = b;
+    return q;
+}
+static const uint8_t *layer_px(const ie_doc *d, int layer, int x, int y) {
+    static const uint8_t none[4];
+    const ie_tile *t = ie_tile_store_get(ie_doc_layer_store(d, layer), ie_key(0, x / 256, y / 256));
+    return t ? (const uint8_t *)ie_tile_data(t) + ((y % 256) * 256 + x % 256) * 4 : none;
+}
+static bool rgb_is(const uint8_t *p, int r, int g, int b, int tol) {
+    return abs(p[0] - r) <= tol && abs(p[1] - g) <= tol && abs(p[2] - b) <= tol;
+}
+
+static void test_channel_names(void) {
+    char s[128];
+    CHECK(ie_channel_of_layer("Background") == IE_CH_COLOUR);
+    CHECK(ie_channel_of_layer("[normal] Scratches") == IE_CH_NORMAL);
+    CHECK(ie_channel_of_layer("[Normal]") == IE_CH_NORMAL);
+    CHECK(ie_channel_of_layer("[nonsense] x") == IE_CH_COLOUR);
+    CHECK(ie_channel_of_layer("[normal") == IE_CH_COLOUR && ie_channel_of_layer("") == IE_CH_COLOUR);
+    CHECK(!strcmp(ie_channel_plain_name("[ao] Dirt"), "Dirt"));
+    CHECK(!strcmp(ie_channel_plain_name("[draft] Dirt"), "[draft] Dirt"));
+    ie_channel_layer_name(s, sizeof s, IE_CH_ROUGHNESS, "[ao] Dirt");
+    CHECK(!strcmp(s, "[roughness] Dirt"));
+    char t[128];
+    ie_channel_layer_name(t, sizeof t, IE_CH_COLOUR, s);
+    CHECK(!strcmp(t, "Dirt"));
+    for (int c = 0; c < IE_CH_COUNT; c++) {
+        const uint8_t *enc = ie_channel_encode_table((ie_channel)c);
+        const float *dec = ie_channel_decode_table((ie_channel)c);
+        bool ok = true;
+        for (int i = 0; i < 256; i++) ok = ok && enc[(int)(dec[i] * 65535.0f + 0.5f)] == i;
+        CHECK(ok);
+    }
+}
+
+static void test_channel_view(void) {
+    ie_doc *d = doc_white(300, 300);
+    uint8_t p[4];
+    CHECK(ie_doc_add_layer(d, "[roughness] Base"));
+    ie_brush b = hard(20, 64, 64, 64);
+    CHECK(ie_doc_stroke_begin(d, &b, 100, 100, 1));
+    ie_doc_stroke_end(d);
+    /* The colour view does not show it. */
+    CHECK(ie_doc_pick(d, 100, 100, p) && rgb_is(p, 255, 255, 255, 0));
+    CHECK(!ie_doc_is_flat(d) && !ie_doc_can_merge_down(d, 1));
+    ie_doc_set_view_channel(d, IE_CH_ROUGHNESS);
+    CHECK(ie_doc_pick(d, 100, 100, p) && rgb_is(p, 64, 64, 64, 0));
+    CHECK(ie_doc_pick(d, 200, 200, p) && p[3] == 0);
+    /* Half-opaque numbers mix without a curve. */
+    b = hard(20, 192, 192, 192); b.opacity = 0.5f;
+    CHECK(ie_doc_stroke_begin(d, &b, 100, 100, 1));
+    ie_doc_stroke_end(d);
+    CHECK(rgb_is(layer_px(d, 1, 100, 100), 128, 128, 128, 1));
+    /* Moving the layer to another channel changes the view, and undo moves it back. */
+    ie_layer_props q = *ie_doc_layer(d, 1);
+    ie_channel_layer_name(q.name, sizeof q.name, IE_CH_COLOUR, "Base");
+    CHECK(ie_doc_set_props(d, 1, &q, "Channel"));
+    CHECK(ie_doc_pick(d, 100, 100, p) && p[3] == 0);
+    CHECK(ie_doc_undo(d));
+    CHECK(ie_doc_pick(d, 100, 100, p) && p[3] == 255);
+    ie_doc_free(d);
+}
+
+static void test_material(void) {
+    ie_doc *d = doc_white(600, 300);
+    ie_material *m = ie_material_new(d, 4096);
+    ie_mat_rect r;
+    CHECK(m && ie_material_width(m) == 600 && ie_material_height(m) == 300);
+    while (ie_material_update(m, d, 2)) {}
+    CHECK(ie_material_pixels(m, IE_CH_COLOUR) && !ie_material_pixels(m, IE_CH_NORMAL));
+    CHECK(ie_material_take_dirty(m, IE_CH_COLOUR, &r) && r.w == 600 && r.h == 300);
+    CHECK(!ie_material_take_dirty(m, IE_CH_COLOUR, &r));
+    ie_brush b = hard(10, 255, 0, 0);
+    CHECK(ie_doc_stroke_begin(d, &b, 520, 280, 1));
+    CHECK(!ie_material_update(m, d, 100));
+    CHECK(ie_material_take_dirty(m, IE_CH_COLOUR, &r) && r.x == 512 && r.y == 256 && r.w == 88 && r.h == 44);
+    CHECK(rgb_is(ie_material_pixels(m, IE_CH_COLOUR) + (280 * 600 + 520) * 4, 255, 0, 0, 0));
+    ie_doc_stroke_cancel(d);
+    ie_material_update(m, d, 100);
+    CHECK(rgb_is(ie_material_pixels(m, IE_CH_COLOUR) + (280 * 600 + 520) * 4, 255, 255, 255, 0));
+    CHECK(ie_doc_add_layer(d, "[normal] Empty"));
+    ie_material_update(m, d, 100);
+    CHECK(rgb_is(ie_material_pixels(m, IE_CH_NORMAL), 128, 128, 255, 0));
+    CHECK(ie_doc_undo(d));
+    ie_material_update(m, d, 100);
+    CHECK(!ie_material_pixels(m, IE_CH_NORMAL));
+    ie_material_free(m);
+
+    /* Halved until it fits. */
+    m = ie_material_new(d, 256);
+    CHECK(m && ie_material_width(m) == 150 && ie_material_height(m) == 75);
+    ie_material_update(m, d, 100);
+    CHECK(rgb_is(ie_material_pixels(m, IE_CH_COLOUR) + (74 * 150 + 149) * 4, 255, 255, 255, 0));
+    ie_material_free(m);
+    ie_doc_free(d);
+}
+
+static void test_multi_stroke(void) {
+    const int64_t live = ie_tile_live_count();
+    ie_doc *d = doc_white(300, 300);
+    CHECK(ie_doc_add_layer(d, "[roughness] R") && ie_doc_add_layer(d, "[height] H"));
+    ie_doc_set_active(d, 0);
+    const ie_stroke_target also[4] = { { 1, { 40, 40, 40 } }, { 2, { 200, 200, 200 } }, { 9, { 0, 0, 0 } }, { 0, { 9, 9, 9 } } };
+    ie_doc_stroke_also(d, also, 4);
+    ie_brush b = hard(30, 0, 0, 255);
+    CHECK(ie_doc_stroke_begin(d, &b, 255, 150, 1));
+    ie_doc_stroke_to(d, 270, 150, 1);
+    ie_doc_stroke_end(d);
+    CHECK(rgb_is(layer_px(d, 0, 260, 150), 0, 0, 255, 0));
+    CHECK(rgb_is(layer_px(d, 1, 260, 150), 40, 40, 40, 0) && rgb_is(layer_px(d, 2, 250, 150), 200, 200, 200, 0));
+    CHECK(ie_doc_undo(d));                                      /* one step for all three */
+    CHECK(rgb_is(layer_px(d, 0, 260, 150), 255, 255, 255, 0) && layer_px(d, 1, 260, 150)[3] == 0 && layer_px(d, 2, 260, 150)[3] == 0);
+    CHECK(ie_doc_redo(d) && layer_px(d, 2, 260, 150)[3] == 255);
+    /* The extra layers are for one stroke only. */
+    CHECK(ie_doc_stroke_begin(d, &b, 50, 50, 1));
+    ie_doc_stroke_end(d);
+    CHECK(layer_px(d, 1, 50, 50)[3] == 0);
+    ie_doc_free(d);
+    CHECK(ie_tile_live_count() == live);
+}
+
+static void test_attachments(void) {
+    ie_doc *d = doc_white(64, 64);
+    size_t n = 0;
+    CHECK(ie_doc_is_flat(d) && !ie_doc_attachment(d, "shader.hlsl", &n));
+    CHECK(ie_doc_set_attachment(d, "shader.hlsl", "one", 3, "Shader"));
+    CHECK(ie_doc_modified(d) && !ie_doc_is_flat(d));            /* a PNG would lose it */
+    const uint32_t v = ie_doc_attachment_version(d);
+    CHECK(ie_doc_set_attachment(d, "shader.hlsl", "one", 3, "Shader") && ie_doc_attachment_version(d) == v);
+    CHECK(ie_doc_set_attachment(d, "shader.hlsl", "three", 5, "Shader"));
+    CHECK(ie_doc_set_attachment(d, "model.glb", "\0\1\2", 3, "Model"));
+    CHECK(ie_doc_undo(d) && ie_doc_undo(d));
+    CHECK(!strcmp((const char *)ie_doc_attachment(d, "shader.hlsl", &n), "one") && n == 3 && ie_doc_attachment_count(d) == 1);
+    CHECK(ie_doc_redo(d) && ie_doc_redo(d) && ie_doc_attachment_count(d) == 2);
+    CHECK(!ie_doc_set_attachment(d, "a name that is much too long to be stored in a project", "x", 1, "x"));
+
+    ie_buf out;
+    memset(&out, 0, sizeof out);
+    char err[200] = "";
+    bool complete = false, simplified = true;
+    CHECK(ie_doc_add_layer(d, "[normal] N"));
+    CHECK(ie_io_encode(d, IE_FILE_ORA, &out, &complete, err, sizeof err) && complete);
+    ie_doc *e = ie_io_decode(out.data, out.len, "x", &simplified, err, sizeof err);
+    CHECK(e && !simplified && !ie_doc_modified(e));
+    if (e) {
+        const void *p = ie_doc_attachment(e, "model.glb", &n);
+        CHECK(p && n == 3 && !memcmp(p, "\0\1\2", 3));
+        p = ie_doc_attachment(e, "shader.hlsl", &n);
+        CHECK(p && n == 5 && !memcmp(p, "three", 5));
+        CHECK(ie_channel_of_layer(ie_doc_layer(e, 1)->name) == IE_CH_NORMAL);
+    }
+    ie_doc_free(e);
+    CHECK(ie_doc_set_attachment(d, "model.glb", NULL, 0, "Remove") && ie_doc_attachment_count(d) == 1);
+    ie_buf_free(&out);
+    ie_doc_free(d);
+}
+
+/* ---- models ---- */
+
+static float dot(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+/* Winding, unit normals, and tangents that follow the texture. */
+static void check_mesh(const ie_mesh *m) {
+    CHECK(m && m->index_count > 0 && m->index_count % 3 == 0);
+    if (!m) return;
+    uint32_t bad = 0, total = 0;
+    for (uint32_t i = 0; i < m->index_count; i += 3) {
+        const ie_vertex *v[3];
+        float e1[3], e2[3], n[3];
+        for (int k = 0; k < 3; k++) { CHECK(m->indices[i + (uint32_t)k] < m->vert_count); v[k] = &m->verts[m->indices[i + (uint32_t)k]]; }
+        for (int k = 0; k < 3; k++) { e1[k] = v[1]->pos[k] - v[0]->pos[k]; e2[k] = v[2]->pos[k] - v[0]->pos[k]; }
+        n[0] = e1[1] * e2[2] - e1[2] * e2[1]; n[1] = e1[2] * e2[0] - e1[0] * e2[2]; n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+        for (int k = 0; k < 3; k++) {
+            total++;
+            if (dot(n, v[k]->normal) <= 0 || fabsf(dot(v[k]->normal, v[k]->normal) - 1) > 1e-3f) { bad++; continue; }
+            /* Moving along +u must follow the tangent, along -v the bitangent. */
+            const float *N = v[k]->normal, *T = v[k]->tangent;
+            const float B[3] = { (N[1] * T[2] - N[2] * T[1]) * T[3], (N[2] * T[0] - N[0] * T[2]) * T[3], (N[0] * T[1] - N[1] * T[0]) * T[3] };
+            const float u1 = v[1]->uv[0] - v[0]->uv[0], u2 = v[2]->uv[0] - v[0]->uv[0];
+            const float v1 = v[1]->uv[1] - v[0]->uv[1], v2 = v[2]->uv[1] - v[0]->uv[1], det = u1 * v2 - u2 * v1;
+            if (fabsf(det) < 1e-12f) continue;
+            float du[3], dv[3];
+            for (int c = 0; c < 3; c++) { du[c] = (e1[c] * v2 - e2[c] * v1) / det; dv[c] = (e2[c] * u1 - e1[c] * u2) / det; }
+            if (dot(du, T) <= 0 || dot(dv, B) >= 0) bad++;
+        }
+    }
+    CHECK(bad * 50 <= total);                    /* poles have a few odd corners */
+}
+
+static ie_mesh *round_trip(const ie_mesh *m) {
+    ie_buf b;
+    char err[200] = "";
+    memset(&b, 0, sizeof b);
+    CHECK(ie_mesh_save_glb(m, NULL, &b));
+    ie_mesh *r = ie_mesh_load(b.data, b.len, NULL, NULL, err, sizeof err);
+    if (!r) fprintf(stderr, "%s\n", err);
+    ie_buf_free(&b);
+    return r;
+}
+
+static const char OBJ[] =
+    "mtllib none.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 -1\nv 0 1 -1\n"
+    "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
+    "usemtl front\nf 1/1 2/2 3/3 4/4\nusemtl side\nf 5/1 1/2 4/3 6/4\n";
+
+static void test_models(void) {
+    char err[200] = "";
+    for (int s = 0; s < IE_SHAPE_COUNT; s++) {
+        ie_mesh *m = ie_mesh_shape((ie_shape)s);
+        check_mesh(m);
+        ie_mesh *r = round_trip(m);
+        check_mesh(r);
+        CHECK(m && r && r->vert_count == m->vert_count && r->index_count == m->index_count && r->has_uv);
+        ie_mesh_free(m); ie_mesh_free(r);
+    }
+    ie_mesh *o = ie_mesh_load(OBJ, sizeof OBJ - 1, NULL, NULL, err, sizeof err);
+    if (!o) fprintf(stderr, "%s\n", err);
+    check_mesh(o);
+    CHECK(o && o->part_count == 2 && o->index_count == 12 && !strcmp(o->parts[0].name, "front"));
+    if (o) for (uint32_t i = 0; i < o->vert_count; i++)       /* V flipped to start at the top */
+        if (o->verts[i].normal[2] > 0.5f) CHECK(fabsf(o->verts[i].uv[1] - (1 - o->verts[i].pos[1])) < 1e-6f);
+    ie_mesh_free(o);
+
+    /* Damaged files must fail cleanly. */
+    CHECK(!ie_mesh_load("hello", 5, NULL, NULL, err, sizeof err) && err[0]);
+    CHECK(!ie_mesh_load("{\"asset\":{}}", 12, NULL, NULL, err, sizeof err));
+    ie_mesh *c = ie_mesh_shape(IE_SHAPE_PLANE);
+    ie_buf b;
+    memset(&b, 0, sizeof b);
+    CHECK(ie_mesh_save_glb(c, NULL, &b));
+    for (size_t cut = 0; cut < b.len; cut += b.len / 97 + 1) {
+        uint8_t *part = (uint8_t *)malloc(cut + 1);           /* exact size, for the address sanitizer */
+        memcpy(part, b.data, cut);
+        ie_mesh_free(ie_mesh_load(part, cut, NULL, NULL, err, sizeof err));
+        free(part);
+    }
+    for (uint32_t i = 0; i < 400; i++) {                       /* flipped bytes in the header and JSON */
+        const size_t at = (i * 7919u) % 1500;
+        const uint8_t was = b.data[at];
+        b.data[at] = (uint8_t)(i * 31 + 7);
+        ie_mesh_free(ie_mesh_load(b.data, b.len, NULL, NULL, err, sizeof err));
+        b.data[at] = was;
+    }
+    ie_buf_free(&b);
+    ie_mesh_free(c);
+}
+
+static void test_rays(void) {
+    ie_mesh *m = ie_mesh_shape(IE_SHAPE_SPHERE);
+    ie_bvh *b = ie_bvh_new(m);
+    CHECK(b != NULL);
+    ie_hit h;
+    unsigned seed = 1;
+    int wrong = 0;
+    for (int i = 0; i < 2000; i++) {
+        float o[3], d[3];
+        for (int k = 0; k < 3; k++) { seed = seed * 1103515245u + 12345u; o[k] = (float)(seed >> 16 & 1023) / 256.0f - 2.0f; }
+        for (int k = 0; k < 3; k++) { seed = seed * 1103515245u + 12345u; d[k] = (float)(seed >> 16 & 1023) / 512.0f - 1.0f; }
+        const float A = dot(d, d), B = dot(o, d), C = dot(o, o) - 1.0f, D = B * B - A * C;
+        const bool hit = ie_bvh_ray(b, o, d, 0, 1e9f, &h);
+        if (fabsf(D) < 0.02f * A || fabsf(C) < 0.02f) continue;     /* near misses depend on the facets */
+        const float t0 = D > 0 ? (-B - sqrtf(D)) / A : -1, t1 = D > 0 ? (-B + sqrtf(D)) / A : -1;
+        const float t = t0 > 0 ? t0 : t1;
+        if (hit != (t > 0) || (hit && fabsf(h.t - t) * sqrtf(A) > 0.03f)) wrong++;
+    }
+    CHECK(wrong == 0);
+    ie_bvh_free(b);
+    ie_mesh_free(m);
+}
+
+static void test_mesh_paint(void) {
+    /* The sphere's texture seam runs down the back (u = 0 and 1). */
+    ie_mesh *m = ie_mesh_shape(IE_SHAPE_SPHERE);
+    ie_bvh *b = ie_bvh_new(m);
+    ie_doc *d = doc_white(512, 256);
+    ie_uvmap *u = ie_uvmap_new(m, 512, 256);
+    ie_hit h;
+    const float o[3] = { 0.0f, 0.0f, -3.0f }, dir[3] = { 0.0001f, 0, 1 };
+    CHECK(ie_bvh_ray(b, o, dir, 0, 10, &h) && fabsf(h.t - 2.0f) < 0.01f);
+    const float px = ie_mesh_pixel_size(m, h.tri, 512, 256);
+    CHECK(px > 0.005f && px < 0.03f);
+    ie_brush br = hard(20, 255, 0, 0);
+    CHECK(ie_doc_cover_begin(d, &br, "Paint on model"));
+    ie_doc_stroke_to(d, 300, 100, 1);                         /* must not draw a line */
+    ie_mesh_dab(d, m, b, u, &h, 0.2f, 0.9f, 1.0f);
+    ie_doc_cover_flush(d);
+    ie_doc_stroke_end(d);
+    CHECK(rgb_is(layer_px(d, 0, 2, 128), 255, 0, 0, 2) && rgb_is(layer_px(d, 0, 509, 128), 255, 0, 0, 2));
+    CHECK(rgb_is(layer_px(d, 0, 256, 128), 255, 255, 255, 0) && rgb_is(layer_px(d, 0, 300, 100), 255, 255, 255, 0));
+    CHECK(rgb_is(layer_px(d, 0, 40, 128), 255, 255, 255, 0));
+    CHECK(ie_doc_undo(d) && rgb_is(layer_px(d, 0, 2, 128), 255, 255, 255, 0));
+    ie_uvmap_free(u); ie_bvh_free(b); ie_mesh_free(m);
+    ie_doc_free(d);
+
+    /* An island in the corner of the texture: paint bleeds a little past it. */
+    static const char TRI[] = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0.25 0.25\nvt 0.75 0.25\nvt 0.75 0.75\nvt 0.25 0.75\nf 1/1 2/2 3/3 4/4\n";
+    char err[200];
+    m = ie_mesh_load(TRI, sizeof TRI - 1, NULL, NULL, err, sizeof err);
+    b = ie_bvh_new(m);
+    d = doc_white(400, 400);
+    u = ie_uvmap_new(m, 400, 400);
+    CHECK(ie_uvmap_used(u, 101, 200) && !ie_uvmap_used(u, 98, 200));
+    const float o2[3] = { 0.0f, 0.5f, 1.0f }, dir2[3] = { 0.001f, 0, -1 };
+    CHECK(ie_bvh_ray(b, o2, dir2, 0, 10, &h));
+    CHECK(ie_doc_cover_begin(d, &br, "Paint on model"));
+    ie_mesh_dab(d, m, b, u, &h, 0.1f, 1.0f, 1.0f);
+    ie_doc_stroke_end(d);
+    CHECK(rgb_is(layer_px(d, 0, 101, 200), 255, 0, 0, 0) && rgb_is(layer_px(d, 0, 98, 200), 255, 0, 0, 0));
+    CHECK(rgb_is(layer_px(d, 0, 94, 200), 255, 255, 255, 0) && rgb_is(layer_px(d, 0, 125, 200), 255, 255, 255, 0));
+    ie_uvmap_free(u); ie_bvh_free(b); ie_mesh_free(m);
+    ie_doc_free(d);
+}
+
+static void test_height_normals(void) {
+    enum { N = 32 };
+    uint8_t in[N * N * 4], out[N * N * 4];
+    for (int i = 0; i < N * N; i++) { memset(in + i * 4, 100, 3); in[i * 4 + 3] = 255; }
+    ie_bake_normal_from_height(in, N, N, 4, false, out);
+    CHECK(rgb_is(out, 128, 128, 255, 0));
+    for (int i = 0; i < N * N; i++) memset(in + i * 4, (i % N) * 8, 3);       /* rises to the right */
+    ie_bake_normal_from_height(in, N, N, 8, false, out);
+    CHECK(out[(16 * N + 16) * 4] < 110 && abs(out[(16 * N + 16) * 4 + 1] - 128) <= 1);
+    for (int i = 0; i < N * N; i++) memset(in + i * 4, (i / N) * 8, 3);       /* rises downwards */
+    ie_bake_normal_from_height(in, N, N, 8, false, out);
+    CHECK(out[(16 * N + 16) * 4 + 1] > 146);                                  /* so it leans up: green */
+    ie_bake_normal_from_height(in, N, N, 8, true, out);
+    CHECK(out[1] < 128);                                                      /* the wrap is a cliff */
+}
+
+static void test_bakes(void) {
+    ie_mesh *m = ie_mesh_shape(IE_SHAPE_SPHERE), *t = ie_mesh_shape(IE_SHAPE_TORUS);
+    ie_bvh *b = ie_bvh_new(m), *tb = ie_bvh_new(t);
+    ie_bake_desc q;
+    memset(&q, 0, sizeof q);
+    q.kind = IE_BAKE_NORMAL; q.low = q.high = m; q.low_bvh = q.high_bvh = b;
+    q.width = 128; q.height = 64; q.distance = 0.02f; q.reach = 1; q.samples = 64;
+    ie_bake *k = ie_bake_new(&q);
+    CHECK(k != NULL);
+    ie_bake_rows(k, 32, 64); ie_bake_rows(k, 0, 32);
+    const uint8_t *p = ie_bake_finish(k);
+    int off = 0;
+    for (int y = 8; y < 56; y++) for (int x = 0; x < 128; x++) if (!rgb_is(p + (y * 128 + x) * 4, 128, 128, 255, 3)) off++;
+    CHECK(off == 0);                             /* a model baked onto itself is flat */
+    ie_bake_free(k);
+
+    q.kind = IE_BAKE_AO; q.high = NULL;
+    k = ie_bake_new(&q);
+    ie_bake_rows(k, 0, 64);
+    p = ie_bake_finish(k);
+    CHECK(p[(32 * 128 + 64) * 4] > 245);         /* nothing hides a ball */
+    ie_bake_free(k);
+    q.low = t; q.low_bvh = tb;
+    k = ie_bake_new(&q);
+    ie_bake_rows(k, 0, 64);
+    p = ie_bake_finish(k);
+    const int inside = p[(1 * 128 + 64) * 4], rim = p[(32 * 128 + 64) * 4];
+    CHECK(rim > 245 && inside < 210);            /* the hole is darker than the rim */
+    ie_bake_free(k);
+
+    q.kind = IE_BAKE_CURVATURE;
+    k = ie_bake_new(&q);
+    ie_bake_rows(k, 0, 64);
+    p = ie_bake_finish(k);
+    CHECK(p[(32 * 128 + 64) * 4] > p[(1 * 128 + 64) * 4]);
+    ie_bake_free(k);
+    q.kind = IE_BAKE_NORMAL;
+    CHECK(!ie_bake_new(&q));                     /* no detailed model */
+    ie_bvh_free(b); ie_bvh_free(tb); ie_mesh_free(m); ie_mesh_free(t);
+}
+
+int main(void) {
+    test_channel_names();
+    test_channel_view();
+    test_material();
+    test_multi_stroke();
+    test_attachments();
+    test_models();
+    test_rays();
+    test_mesh_paint();
+    test_height_normals();
+    test_bakes();
+    printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

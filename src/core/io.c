@@ -290,6 +290,35 @@ static uint8_t *zip_read(const uint8_t *z, size_t n, const char *name, size_t *o
     return NULL;
 }
 
+/* Our own files inside a project. Other programs ignore them. */
+#define EXTRA_DIR "img_edit_modern/"
+
+static bool load_extras(ie_doc *d, const uint8_t *z, size_t n) {
+    if (n < 22) return true;
+    size_t e = n - 22;
+    const size_t stop = n > 22 + 65535 ? n - 22 - 65535 : 0;
+    while (rd32(z + e) != 0x06054b50) { if (e == stop) return true; e--; }
+    const size_t dl = sizeof EXTRA_DIR - 1;
+    size_t p = rd32(z + e + 16);
+    for (unsigned i = 0, count = rd16(z + e + 10); i < count; i++) {
+        if (p > n || n - p < 46 || rd32(z + p) != 0x02014b50) break;
+        const size_t nl = rd16(z + p + 28);
+        if (n - p - 46 < nl) break;
+        char name[128];
+        if (nl > dl && nl < sizeof name && !memcmp(z + p + 46, EXTRA_DIR, dl)) {
+            memcpy(name, z + p + 46, nl);
+            name[nl] = 0;
+            size_t len = 0;
+            uint8_t *data = zip_read(z, n, name, &len);
+            const bool ok = data && ie_doc_load_attachment(d, name + dl, data, len);
+            free(data);
+            if (!ok) return false;
+        }
+        p += 46 + nl + rd16(z + p + 30) + rd16(z + p + 32);
+    }
+    return true;
+}
+
 /* ---- the small part of XML that stack.xml uses ---- */
 
 typedef struct tag {
@@ -479,6 +508,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         stbi_image_free(px);
         if (!ok) { set_err(err, errlen, "Out of memory."); goto fail; }
     }
+    if (!load_extras(d, data, len)) *simplified = true;
     ie_doc_mark_saved(d);
     free(refs);
     free(xml);
@@ -655,6 +685,13 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     }
     buf_str(&xml, " </stack>\n</image>\n");
     if (ok && !xml.failed) zip_add(&z, "stack.xml", xml.data, xml.len);
+    for (int i = 0; ok && i < ie_doc_attachment_count(d); i++) {
+        size_t n = 0;
+        const char *name = ie_doc_attachment_name(d, i);
+        const void *data = ie_doc_attachment(d, name, &n);
+        snprintf(file, sizeof file, EXTRA_DIR "%s", name);
+        zip_add(&z, file, (const uint8_t *)data, n);
+    }
     zip_finish(&z);
     ok = ok && !xml.failed && !out->failed;
     ie_buf_free(&xml);
@@ -666,7 +703,12 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     const size_t n = (size_t)w * (size_t)h;
     uint8_t *px = (uint8_t *)malloc(n * 4);
-    if (!px || !ie_doc_flatten(d, px)) { free(px); set_err(err, errlen, "Out of memory."); return false; }
+    /* The preview inside a project always shows the colour channel. */
+    const ie_channel shown = ie_doc_view_channel(d);
+    if (kind == IE_FILE_ORA) ie_doc_set_view_channel(d, IE_CH_COLOUR);
+    const bool flat = px && ie_doc_flatten(d, px);
+    ie_doc_set_view_channel(d, shown);
+    if (!flat) { free(px); set_err(err, errlen, "Out of memory."); return false; }
     bool ok = false, whole = kind == IE_FILE_ORA || ie_doc_is_flat(d);
     switch (kind) {
     case IE_FILE_ORA: ok = encode_ora(d, px, out); px = NULL; break;

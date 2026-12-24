@@ -3,6 +3,7 @@
 #define IE_DOC_H
 
 #include "ie_composite.h"
+#include "ie_material.h"
 #include "ie_tile.h"
 #include "ie_undo.h"
 
@@ -17,8 +18,6 @@ extern "C" {
 #define IE_DOC_MAX_PIXELS (128 * 1024 * 1024)
 #define IE_DOC_MAX_LAYERS 256
 #define IE_LAYER_NAME_MAX 128
-
-typedef struct ie_doc ie_doc;
 
 typedef struct ie_layer_props {
     char     name[IE_LAYER_NAME_MAX];  /* UTF-8, NUL-terminated */
@@ -83,6 +82,19 @@ void        ie_doc_stroke_end(ie_doc *d);
 void        ie_doc_stroke_cancel(ie_doc *d);
 bool        ie_doc_in_stroke(const ie_doc *d);
 
+/* Paint more layers with the same stroke, each with its own colour, such as
+ * the roughness and height of a material. Used by the next stroke only, which
+ * stays one undo step. Targets that do not exist are left out. */
+typedef struct ie_stroke_target { int layer; uint8_t rgb[3]; } ie_stroke_target;
+void        ie_doc_stroke_also(ie_doc *d, const ie_stroke_target *t, int count);
+
+/* A stroke whose coverage the caller works out, for painting on a 3D model.
+ * cover_span raises the coverage of n pixels, cover_flush updates the layer.
+ * End or cancel it like any stroke. */
+bool        ie_doc_cover_begin(ie_doc *d, const ie_brush *b, const char *label);
+void        ie_doc_cover_span(ie_doc *d, int x, int y, int n, const uint16_t *cover);
+void        ie_doc_cover_flush(ie_doc *d);
+
 /* Fill the connected area around (x, y) whose pixels differ from the pixel
  * there by at most `tolerance` (0..255) in every channel. */
 bool        ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance);
@@ -109,6 +121,24 @@ bool           ie_doc_view_prepare(ie_doc *d, int level, int tx, int ty, int *bu
 /* The tile as RGBA8 straight alpha, NULL when fully transparent. Valid only
  * after prepare returned true and until the next edit. */
 const uint8_t *ie_doc_view_tile(const ie_doc *d, int level, int tx, int ty);
+
+/* Which texture channel the composite shows: layers of other channels are left
+ * out of the view, of flat exports and of ie_doc_pick. Starts as colour. */
+void           ie_doc_set_view_channel(ie_doc *d, ie_channel ch);
+ie_channel     ie_doc_view_channel(const ie_doc *d);
+
+/* ---- attachments ---- */
+/* Named blocks of bytes saved inside a project file, such as a 3D model or a
+ * shader. Names have up to 39 characters. Setting one is an undo step; NULL
+ * data removes it. The data has a
+ * NUL after its end and stays valid until the next change. */
+#define IE_DOC_MAX_ATTACHMENTS 16
+bool           ie_doc_set_attachment(ie_doc *d, const char *name, const void *data, size_t len, const char *label);
+bool           ie_doc_load_attachment(ie_doc *d, const char *name, const void *data, size_t len);   /* no history */
+const void    *ie_doc_attachment(const ie_doc *d, const char *name, size_t *len);
+int            ie_doc_attachment_count(const ie_doc *d);
+const char    *ie_doc_attachment_name(const ie_doc *d, int i);
+uint32_t       ie_doc_attachment_version(const ie_doc *d);   /* changes with any of them */
 
 bool        ie_doc_pick(ie_doc *d, int x, int y, uint8_t rgba[4]);
 bool        ie_doc_flatten(ie_doc *d, uint8_t *rgba);      /* W*H*4 bytes, straight alpha */
