@@ -29,6 +29,7 @@ struct EdHost {
 };
 
 #define ED_NEEDS_SIZE "This does not work on an infinite canvas yet."
+#define ED_NO_EDGES "An infinite canvas has no size and no edges, so there is nothing to crop, resize or turn."
 
 struct Editor;
 Editor *ed_new(const EdHost *host);

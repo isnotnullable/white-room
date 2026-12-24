@@ -136,9 +136,15 @@ static void update_title(App *a) {
 
 static EditTool edit_tool(Tool t) { return t >= TOOL_EDIT && t != TOOL_MASK ? (EditTool)(t - TOOL_EDIT) : ED_NONE; }
 
+/* Why a tool cannot be used on this document, or NULL. */
+static const char *tool_problem(const App *a, Tool t) {
+    if (!endless(a)) return NULL;
+    return t == TOOL_MASK ? ED_NEEDS_SIZE : edit_tool(t) == ED_CROP ? ED_NO_EDGES : NULL;
+}
+
 static void pick_tool(App *a, Tool t) {
     if (ie_doc_in_stroke(a->doc)) return;
-    if (t >= TOOL_EDIT && endless(a)) { set_status(a, "%s", ED_NEEDS_SIZE); return; }
+    if (const char *why = tool_problem(a, t)) { set_status(a, "%s", why); return; }
     a->tool = t;
     ed_set_tool(a->ed, edit_tool(t));
 }
@@ -156,7 +162,7 @@ static void use_doc(App *a, ie_doc *d, const char *path) {
     ai_ui_doc_replaced();
     canvas_reset(a->view);
     matws_document_changed(a->material, d);
-    if (endless(a) && a->tool >= TOOL_EDIT) pick_tool(a, TOOL_BRUSH);
+    if (tool_problem(a, a->tool)) pick_tool(a, TOOL_BRUSH);
     a->fit_wanted = !endless(a);           /* infinite documents open where they were left */
 }
 
@@ -479,12 +485,11 @@ static void toggle_wrap(App *a) {
 /* The image becomes the first thing on a canvas without limits. */
 static void make_infinite(App *a) {
     ie_doc_commit_preview(a->doc, NULL);
-    const bool plain = ie_doc_layers_plain(a->doc);
     ie_doc *d = ie_doc_to_infinite(a->doc);
     if (!d) { show_error(a, "Out of memory."); return; }
     use_doc(a, d, NULL);
     a->fit_wanted = true;
-    set_status(a, plain ? "Infinite canvas: scroll to zoom without limit" : "Infinite canvas. The groups, masks and adjustments became one layer.");
+    set_status(a, "Infinite canvas: scroll to zoom without limit");
 }
 
 static void undo(App *a) { a->rename = -1; ed_abort(a->ed); if (!ie_doc_undo(a->doc)) set_status(a, "Nothing to undo"); }
@@ -707,13 +712,13 @@ static void tool_panel(App *a) {
     for (int i = 0; i < TOOL_COUNT; i++) {
         const bool on = a->tool == i;
         if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        const bool off = i >= TOOL_EDIT && endless(a);
-        ImGui::BeginDisabled(off);
+        const char *off = tool_problem(a, (Tool)i);
+        ImGui::BeginDisabled(off != NULL);
         if (ImGui::Button(TOOLS[i].name, ImVec2(-1, ImGui::GetFrameHeight() * 1.2f)) ) pick_tool(a, (Tool)i);
         ImGui::EndDisabled();
         if (on) ImGui::PopStyleColor();
         if (!off) ImGui::SetItemTooltip("%s (%s)", TOOLS[i].help, TOOLS[i].key);
-        else if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", ED_NEEDS_SIZE);
+        else if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", off);
     }
 }
 

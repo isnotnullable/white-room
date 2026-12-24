@@ -3,7 +3,7 @@
  * 8-fold vertical antialiasing. Growing uses the exact Euclidean distance
  * (Felzenszwalb and Huttenlocher, 2012); feathering is three box blurs, which
  * come close to a Gaussian. */
-#include "doc_internal.h"
+#include "infinite.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -22,6 +22,12 @@ const uint8_t *doc_sel_tile(const ie_doc *d, int64_t tx, int64_t ty) {
 
 bool ie_doc_selection_bounds(const ie_doc *d, int *x0, int *y0, int *x1, int *y1) {
     doc_rect r;
+    if (d->space) {
+        space_rect q;
+        if (!d->sel || !space_bounds((ie_doc *)(uintptr_t)d, d->sel, &q) || !(q.x0 > -1e8 && q.y0 > -1e8 && q.x1 < 1e8 && q.y1 < 1e8)) return false;
+        *x0 = (int)floor(q.x0); *y0 = (int)floor(q.y0); *x1 = (int)ceil(q.x1); *y1 = (int)ceil(q.y1);
+        return true;
+    }
     if (!d->sel || !doc_px_bounds(d->sel, &r)) return false;
     *x0 = (int)r.x0; *y0 = (int)r.y0; *x1 = (int)r.x1; *y1 = (int)r.y1;
     return true;
@@ -31,12 +37,15 @@ bool ie_doc_selection_bounds(const ie_doc *d, int *x0, int *y0, int *x1, int *y1
 
 typedef struct sel_cmd { ie_doc *doc; layer_px *other; } sel_cmd;
 
+static void sel_mark(ie_tile_key k, const ie_tile *t, void *user) { (void)t; space_touch((ie_space *)user, (int32_t)k.tx); }
+
 static void sel_cmd_swap(void *p) {
     sel_cmd *c = (sel_cmd *)p;
     layer_px *t = c->doc->sel;
     c->doc->sel = c->other;
     c->other = t;
     c->doc->sel_version++;
+    if (c->doc->space && c->doc->sel) ie_tile_store_foreach(c->doc->sel->store, sel_mark, c->doc->space);
 }
 static void sel_cmd_free(void *p) { doc_px_unref(((sel_cmd *)p)->other); free(p); }
 
@@ -51,12 +60,9 @@ bool doc_sel_record(ie_doc *d, layer_px *sel) {
     return true;
 }
 
-/* Make these w*h bytes the selection. Frees them. */
-static bool set_selection(ie_doc *d, uint8_t *cov, const char *label) {
-    layer_px *s = cov ? doc_px_new(IE_FMT_A8) : NULL;
-    if (cov && (!s || !doc_px_fill(d, s, 0, 0, d->w, d->h, cov))) { doc_px_unref(s); free(cov); return false; }
-    free(cov);
-    if (s && ie_tile_store_count(s->store) == 0) { doc_px_unref(s); s = NULL; }
+/* Make this the selection; NULL or empty = none. Takes it over. */
+static bool put_selection(ie_doc *d, layer_px *s, const char *label) {
+    if (s && !s->outside && ie_tile_store_count(s->store) == 0) { doc_px_unref(s); s = NULL; }
     if (!s && !d->sel) return true;
     ie_undo_begin(d->undo, label);
     if (!doc_sel_record(d, s)) { ie_undo_cancel(d->undo); return false; }
@@ -64,9 +70,17 @@ static bool set_selection(ie_doc *d, uint8_t *cov, const char *label) {
     return true;
 }
 
+/* Make these w*h bytes the selection. Frees them. */
+static bool set_selection(ie_doc *d, uint8_t *cov, const char *label) {
+    layer_px *s = cov ? doc_px_new(IE_FMT_A8) : NULL;
+    if (cov && (!s || !doc_px_fill(d, s, 0, 0, d->w, d->h, cov))) { doc_px_unref(s); free(cov); return false; }
+    free(cov);
+    return put_selection(d, s, label);
+}
+
 static uint8_t *new_cover(const ie_doc *d) { return (uint8_t *)calloc((size_t)d->w, (size_t)d->h); }
 
-static void read_selection(const ie_doc *d, uint8_t *cov) {
+void doc_sel_flat(const ie_doc *d, uint8_t *cov) {
     for (int y = 0; y < d->h; y++) for (int tx = 0; tx < d->nx; tx++) {
         const uint8_t *s = doc_sel_tile(d, tx, y / IE_TILE_SIZE);
         const int ox = tx * IE_TILE_SIZE, w = d->w - ox < IE_TILE_SIZE ? d->w - ox : IE_TILE_SIZE;
@@ -83,7 +97,7 @@ static bool combine(ie_doc *d, uint8_t *cov, ie_sel_op op, const char *label) {
         const size_t n = (size_t)d->w * (size_t)d->h;
         uint8_t *old = (uint8_t *)malloc(n);
         if (!old) { free(cov); return false; }
-        read_selection(d, old);
+        doc_sel_flat(d, old);
         for (size_t i = 0; i < n; i++) {
             const uint8_t a = old[i], b = cov[i];
             cov[i] = op == IE_SEL_ADD ? (a > b ? a : b)
@@ -98,9 +112,78 @@ static bool combine(ie_doc *d, uint8_t *cov, ie_sel_op op, const char *label) {
 }
 
 static bool ready(ie_doc *d) {
-    if (doc_unfit(d)) return false;
+    if (doc_busy(d)) return false;
     ie_doc_commit_preview(d, NULL);
     return true;
+}
+
+/* ---- infinite documents ----
+ * Coverage is made in a small bounded document that covers the area in
+ * question, by the same code as everywhere else, and then put in its place. */
+
+static bool space_combine(ie_doc *d, layer_px *s, ie_sel_op op, const char *label) {
+    if (!s) return false;
+    if (op == IE_SEL_REPLACE) return put_selection(d, s, label);
+    layer_px *was = d->sel, *all = NULL;
+    if (!was) {                                      /* without a selection, everything is selected */
+        if (op != IE_SEL_SUBTRACT) return put_selection(d, s, label);
+        if (!(all = doc_px_new(IE_FMT_A8))) { doc_px_unref(s); return false; }
+        all->outside = 255;
+        was = all;
+    }
+    layer_px *r = space_join(d, was, s, op);
+    doc_px_unref(s);
+    doc_px_unref(all);
+    return r && put_selection(d, r, label);
+}
+
+/* Whole pixels around the area, or false when it is too large to work on. */
+static bool window_open(double x0, double y0, double x1, double y1, ie_doc **t, int *ox, int *oy) {
+    if (!(x0 > -1e8 && y0 > -1e8 && x1 < 1e8 && y1 < 1e8)) return false;
+    *ox = (int)floor(x0); *oy = (int)floor(y0);
+    const int w = (int)ceil(x1) - *ox, h = (int)ceil(y1) - *oy;
+    return (*t = ie_doc_new(w < 1 ? 1 : w, h < 1 ? 1 : h)) != NULL;
+}
+
+/* The selection of t at (ox, oy) in d. Frees t. */
+static layer_px *window_close(ie_doc *d, ie_doc *t, bool ok, int ox, int oy) {
+    const int w = ie_doc_width(t), h = ie_doc_height(t);
+    layer_px *s = ok ? doc_px_new(IE_FMT_A8) : NULL;
+    uint8_t *cov = s && t->sel ? (uint8_t *)malloc((size_t)w * (size_t)h) : NULL;
+    if (cov) doc_sel_flat(t, cov);
+    if (s && t->sel && (!cov || !space_fill_store(d, s, ox, oy, w, h, cov))) { doc_px_unref(s); s = NULL; }
+    free(cov);
+    ie_doc_free(t);
+    return s;
+}
+
+/* Grow (by > 0), shrink or feather (radius > 0) what is selected. Where the
+ * selection has no limit, work on what is not selected instead. */
+static bool space_reshape(ie_doc *d, int by, float radius, const char *label) {
+    const bool flip = d->sel->outside != 0;
+    layer_px *in = d->sel, *out = NULL;
+    if (flip && !(in = space_inverse(d, d->sel))) return false;
+    space_rect r;
+    ie_doc *t = NULL;
+    int ox, oy;
+    const double pad = by ? abs(by) + 2.0 : (double)radius * 2 + 4;
+    if (ie_tile_store_count(in->store) == 0) { if (flip) doc_px_unref(in); return true; }    /* all of it, without an edge */
+    if (space_bounds(d, in, &r) && window_open(r.x0 - pad, r.y0 - pad, r.x1 + pad, r.y1 + pad, &t, &ox, &oy)) {
+        const int w = ie_doc_width(t), h = ie_doc_height(t);
+        uint8_t *cov = (uint8_t *)malloc((size_t)w * (size_t)h);
+        bool ok = cov && space_read(d, in, doc_frame(d), ox, oy, w, h, cov);
+        if (ok) { ok = set_selection(t, cov, ""); cov = NULL; }
+        free(cov);
+        if (ok && t->sel) ok = by ? ie_doc_select_grow(t, flip ? -by : by) : ie_doc_select_feather(t, radius);
+        out = window_close(d, t, ok, ox, oy);
+    }
+    if (flip) {
+        layer_px *back = out ? space_inverse(d, out) : NULL;
+        doc_px_unref(out);
+        doc_px_unref(in);
+        out = back;
+    }
+    return out && put_selection(d, out, label);
 }
 
 /* ---- shapes ---- */
@@ -149,6 +232,13 @@ bool ie_doc_select_ellipse(ie_doc *d, double x0, double y0, double x1, double y1
     if (!ready(d)) return false;
     const double cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = fabs(x1 - x0) / 2, ry = fabs(y1 - y0) / 2;
     if (!(rx < 1e7 && ry < 1e7 && fabs(cx) < 1e7 && fabs(cy) < 1e7)) return false;
+    if (d->space) {
+        ie_doc *t;
+        int ox, oy;
+        if (!window_open(cx - rx, cy - ry, cx + rx, cy + ry, &t, &ox, &oy)) return false;
+        const bool ok = ie_doc_select_ellipse(t, x0 - ox, y0 - oy, x1 - ox, y1 - oy, IE_SEL_REPLACE);
+        return space_combine(d, window_close(d, t, ok, ox, oy), op, "Select ellipse");
+    }
     uint8_t *cov = new_cover(d);
     float *acc = (float *)calloc((size_t)d->w, sizeof *acc);
     if (!cov || !acc) { free(cov); free(acc); return false; }
@@ -179,6 +269,21 @@ static int by_top(const void *a, const void *b) {
 bool ie_doc_select_polygon(ie_doc *d, const double *xy, int n, ie_sel_op op) {
     if (n < 3 || !ready(d)) return false;
     for (int i = 0; i < n * 2; i++) if (!(fabs(xy[i]) < 1e7)) return false;
+    if (d->space) {
+        double b[4] = { xy[0], xy[1], xy[0], xy[1] };
+        for (int i = 1; i < n; i++) {
+            b[0] = fmin(b[0], xy[i * 2]); b[1] = fmin(b[1], xy[i * 2 + 1]);
+            b[2] = fmax(b[2], xy[i * 2]); b[3] = fmax(b[3], xy[i * 2 + 1]);
+        }
+        ie_doc *t;
+        int ox, oy;
+        if (!window_open(b[0], b[1], b[2], b[3], &t, &ox, &oy)) return false;
+        double *q = (double *)malloc((size_t)n * 2 * sizeof *q);
+        for (int i = 0; q && i < n; i++) { q[i * 2] = xy[i * 2] - ox; q[i * 2 + 1] = xy[i * 2 + 1] - oy; }
+        const bool ok = q && ie_doc_select_polygon(t, q, n, IE_SEL_REPLACE);
+        free(q);
+        return space_combine(d, window_close(d, t, ok, ox, oy), op, "Select area");
+    }
     uint8_t *cov = new_cover(d);
     float *acc = (float *)calloc((size_t)d->w, sizeof *acc);
     cross *cr = (cross *)malloc((size_t)n * sizeof *cr);
@@ -238,7 +343,34 @@ static uint8_t *picture_flat(ie_doc *d) {
     return img;
 }
 
+/* Within what is in view; the canvas has no end to stop at. */
+static bool space_similar(ie_doc *d, int x, int y, int tolerance, bool connected, bool whole_picture, ie_sel_op op) {
+    int x0, y0, w, h;
+    if (d->list.active < 0 || !ready(d) || !space_view_rect(d, &x0, &y0, &w, &h) || x < x0 || y < y0 || x >= x0 + w || y >= y0 + h) return false;
+    const size_t n = (size_t)w * (size_t)h;
+    const int32_t held = d->held;
+    d->held = 0;                                     /* x and y count from the view */
+    uint8_t *img = (uint8_t *)malloc(n * 4), *hit = (uint8_t *)calloc(n, 1);
+    layer_px *s = NULL;
+    if (img && hit && space_read(d, whole_picture ? NULL : d->list.items[d->list.active].px, d->cam.node, x0, y0, w, h, img)) {
+        bool ok = true;
+        if (connected) ok = doc_flood(w, h, img, x - x0, y - y0, tolerance, false, hit);
+        else {
+            const uint8_t *seed = img + ((size_t)(y - y0) * (size_t)w + (size_t)(x - x0)) * 4;
+            for (size_t i = 0; i < n; i++) hit[i] = doc_similar(img + i * 4, seed, tolerance);
+        }
+        for (size_t i = 0; i < n; i++) if (hit[i]) hit[i] = 255;
+        s = ok ? doc_px_new(IE_FMT_A8) : NULL;
+        if (s && !space_fill_store(d, s, x0, y0, w, h, hit)) { doc_px_unref(s); s = NULL; }
+    }
+    free(img);
+    free(hit);
+    d->held = held;
+    return space_combine(d, s, op, "Select similar");
+}
+
 bool ie_doc_select_similar(ie_doc *d, int x, int y, int tolerance, bool connected, bool whole_picture, ie_sel_op op) {
+    if (d->space) return space_similar(d, x, y, tolerance, connected, whole_picture, op);
     if (d->wrap) { x = (int)ie_floormod(x, d->w); y = (int)ie_floormod(y, d->h); }
     if (x < 0 || y < 0 || x >= d->w || y >= d->h || d->list.active < 0 || !ready(d)) return false;
     const size_t n = (size_t)d->w * (size_t)d->h;
@@ -258,6 +390,7 @@ bool ie_doc_select_similar(ie_doc *d, int x, int y, int tolerance, bool connecte
 
 bool ie_doc_select_layer(ie_doc *d, int i, ie_sel_op op) {
     if (i < 0 || i >= d->list.count || !ready(d)) return false;
+    if (d->space) return space_combine(d, space_alpha(d, d->list.items[i].px), op, "Select layer");
     uint8_t *cov = new_cover(d);
     for (int y = 0; cov && y < d->h; y++) for (int x = 0; x < d->w; x += IE_TILE_SIZE) {
         const ie_tile *t = ie_tile_store_get(d->list.items[i].px->store, ie_key(0, x / IE_TILE_SIZE, y / IE_TILE_SIZE));
@@ -270,6 +403,12 @@ bool ie_doc_select_layer(ie_doc *d, int i, ie_sel_op op) {
 /* ---- changing the selection ---- */
 
 bool ie_doc_select_all(ie_doc *d) {
+    if (d->space) {
+        layer_px *s = ready(d) ? doc_px_new(IE_FMT_A8) : NULL;
+        if (!s) return false;
+        s->outside = 255;
+        return put_selection(d, s, "Select all");
+    }
     uint8_t *cov = ready(d) ? new_cover(d) : NULL;
     if (!cov) return false;
     memset(cov, 255, (size_t)d->w * (size_t)d->h);
@@ -280,9 +419,13 @@ bool ie_doc_select_none(ie_doc *d) { return ready(d) && set_selection(d, NULL, "
 
 bool ie_doc_select_invert(ie_doc *d) {
     if (!d->sel) return ie_doc_select_all(d);
+    if (d->space) {
+        layer_px *s = ready(d) ? space_inverse(d, d->sel) : NULL;
+        return s && put_selection(d, s, "Invert selection");
+    }
     uint8_t *cov = ready(d) ? new_cover(d) : NULL;
     if (!cov) return false;
-    read_selection(d, cov);
+    doc_sel_flat(d, cov);
     const size_t n = (size_t)d->w * (size_t)d->h;
     for (size_t i = 0; i < n; i++) cov[i] = (uint8_t)(255 - cov[i]);
     return set_selection(d, cov, "Invert selection");
@@ -337,10 +480,11 @@ bool ie_doc_select_grow(ie_doc *d, int px) {
     if (!d->sel || px == 0 || !ready(d)) return false;
     const bool grow = px > 0;
     const int r = abs(px) > 2000 ? 2000 : abs(px);
+    if (d->space) return space_reshape(d, grow ? r : -r, 0, grow ? "Grow selection" : "Shrink selection");
     doc_rect b;
     uint8_t *cov = read_box(d, r + 1, &b);
     if (!cov) return false;
-    read_selection(d, cov);
+    doc_sel_flat(d, cov);
     const int w = (int)(b.x1 - b.x0), h = (int)(b.y1 - b.y0), m = (w > h ? w : h) * (d->wrap ? 3 : 1);
     float *f = (float *)malloc((size_t)w * (size_t)h * sizeof *f);
     float *in = (float *)malloc((size_t)m * sizeof *in), *out = (float *)malloc((size_t)m * sizeof *out);
@@ -397,6 +541,7 @@ static void box_line(const uint8_t *in, uint8_t *out, int n, int r, bool wrap) {
 bool ie_doc_select_feather(ie_doc *d, float radius) {
     if (!d->sel || !(radius >= 0.5f) || !ready(d)) return false;
     if (radius > 1000) radius = 1000;
+    if (d->space) return space_reshape(d, 0, radius, "Feather selection");
     /* Three boxes of half width r have variance r(r+1); sigma is half the radius. */
     const double sigma = radius * 0.5;
     int r = (int)lrint((sqrt(1 + 4 * sigma * sigma) - 1) / 2);
@@ -404,7 +549,7 @@ bool ie_doc_select_feather(ie_doc *d, float radius) {
     doc_rect b;
     uint8_t *cov = read_box(d, 3 * r + 1, &b);
     if (!cov) return false;
-    read_selection(d, cov);
+    doc_sel_flat(d, cov);
     const int w = (int)(b.x1 - b.x0), h = (int)(b.y1 - b.y0), m = w > h ? w : h;
     uint8_t *p = (uint8_t *)malloc((size_t)m), *q = (uint8_t *)malloc((size_t)m);
     if (!p || !q) { free(p); free(q); free(cov); return false; }
@@ -466,14 +611,66 @@ bool ie_doc_clear_selected(ie_doc *d) {
     ie_target target;
     layer_px *px = doc_target_px(d, &target);
     if (!px) return false;
+    if (d->space) {
+        const bool mask = target == IE_TARGET_MASK;
+        layer_px *n = mask ? space_hide(d, px, d->sel) : d->sel ? space_selected(d, px, d->sel, true) : doc_px_new(IE_FMT_RGBA8);
+        if (!n || !doc_edit_begin(d, mask ? "Hide selected" : "Clear")) { doc_px_unref(n); return false; }
+        layer_item *it = &d->list.items[d->list.active];
+        doc_invalidate_entry(d, d->list.active);
+        doc_px_unref(px);
+        *(mask ? &it->mask : &it->px) = n;
+        doc_invalidate_entry(d, d->list.active);
+        return doc_edit_commit(d);
+    }
     ie_undo_begin(d->undo, target == IE_TARGET_MASK ? "Hide selected" : "Clear");
     if (!clear_px(d, px, target == IE_TARGET_MASK)) { ie_undo_cancel(d->undo); return false; }
     ie_undo_end(d->undo);
     return true;
 }
 
+static void narrow(space_rect *r, const space_rect *q) {
+    r->x0 = fmax(r->x0, q->x0); r->y0 = fmax(r->y0, q->y0);
+    r->x1 = fmin(r->x1, q->x1); r->y1 = fmin(r->y1, q->y1);
+}
+
+/* As it looks at the view's level. Areas beyond the largest image size are cut
+ * down to what is in view. */
+static uint8_t *space_copy(ie_doc *d, bool whole_picture, int *x, int *y, int *w, int *h) {
+    space_rect r = { 1e18, 1e18, -1e18, -1e18 }, q;
+    for (int i = 0; i < d->list.count; i++) {
+        if ((!whole_picture && i != d->list.active) || !space_bounds(d, d->list.items[i].px, &q)) continue;
+        r.x0 = fmin(r.x0, q.x0); r.y0 = fmin(r.y0, q.y0); r.x1 = fmax(r.x1, q.x1); r.y1 = fmax(r.y1, q.y1);
+    }
+    if (d->sel && !d->sel->outside) { if (!space_bounds(d, d->sel, &q)) return NULL; narrow(&r, &q); }
+    if (!(r.x0 < r.x1 && r.y0 < r.y1)) return NULL;
+    if (r.x1 - r.x0 > IE_DOC_MAX_SIDE - 1 || r.y1 - r.y0 > IE_DOC_MAX_SIDE - 1 || (r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1) > IE_DOC_MAX_PIXELS) {
+        int v[4];
+        if (!space_view_rect(d, &v[0], &v[1], &v[2], &v[3])) return NULL;
+        q = (space_rect){ v[0], v[1], (double)v[0] + v[2], (double)v[1] + v[3] };
+        narrow(&r, &q);
+        if (!(r.x0 < r.x1 && r.y0 < r.y1)) return NULL;
+    }
+    if (!(r.x0 > -1e8 && r.y0 > -1e8 && r.x1 < 1e8 && r.y1 < 1e8)) return NULL;
+    *x = (int)floor(r.x0); *y = (int)floor(r.y0);
+    *w = (int)ceil(r.x1) - *x; *h = (int)ceil(r.y1) - *y;
+    const size_t n = (size_t)*w * (size_t)*h;
+    uint8_t *out = (uint8_t *)malloc(n * 4), *s = d->sel ? (uint8_t *)malloc(n) : NULL;
+    bool ok = out && space_read(d, whole_picture ? NULL : d->list.items[d->list.active].px, doc_frame(d), *x, *y, *w, *h, out) &&
+              (!d->sel || (s && space_read(d, d->sel, doc_frame(d), *x, *y, *w, *h, s)));
+    bool any = false;
+    for (size_t i = 0; ok && i < n; i++) {
+        if (s) out[i * 4 + 3] = (uint8_t)((out[i * 4 + 3] * s[i] + 127) / 255);
+        if (out[i * 4 + 3]) any = true; else memset(out + i * 4, 0, 3);
+    }
+    free(s);
+    if (any) return out;
+    free(out);
+    return NULL;
+}
+
 uint8_t *ie_doc_copy_selected(ie_doc *d, bool whole_picture, int *x, int *y, int *w, int *h) {
     if (d->list.active < 0 || !ready(d)) return NULL;
+    if (d->space) return space_copy(d, whole_picture, x, y, w, h);
     int x0 = 0, y0 = 0, x1 = d->w, y1 = d->h;
     if (d->sel && !ie_doc_selection_bounds(d, &x0, &y0, &x1, &y1)) return NULL;
     const ie_tile_store *src = d->list.items[d->list.active].px->store;
@@ -513,6 +710,25 @@ bool ie_doc_layer_from_selected(ie_doc *d, bool cut) {
     int x, y, w, h;
     const int a = d->list.active;
     if (a < 0 || (cut && d->list.items[a].kind != IE_LAYER_RASTER)) return false;
+    if (d->space) {                                  /* with all detail, not just what this level shows */
+        layer_px *from = d->list.items[a].px, *all = NULL, *rest = NULL;
+        if (!ready(d)) return false;
+        if (!d->sel) { if (!(all = doc_px_new(IE_FMT_A8))) return false; all->outside = 255; }
+        layer_px *px = space_selected(d, from, d->sel ? d->sel : all, false);
+        if (px && cut) rest = space_selected(d, from, d->sel ? d->sel : all, true);
+        doc_px_unref(all);
+        if (!px || (cut && !rest) || ie_tile_store_count(px->store) == 0 || !doc_edit_begin(d, cut ? "Cut to new layer" : "Copy to new layer")) {
+            doc_px_unref(px); doc_px_unref(rest); return false;
+        }
+        layer_item it = doc_item_new(px, IE_LAYER_RASTER, cut ? "Cut" : "Copy");
+        it.depth = d->list.items[a].depth;
+        if (cut) { doc_px_unref(from); d->list.items[a].px = rest; }
+        if (!doc_list_insert(&d->list, a + 1, &it)) { doc_px_unref(px); return doc_edit_abort(d); }
+        d->list.active = a + 1;
+        d->edit_mask = false;
+        doc_invalidate_all(d);
+        return doc_edit_commit(d);
+    }
     uint8_t *p = ie_doc_copy_selected(d, false, &x, &y, &w, &h);
     layer_px *px = p ? doc_px_new(IE_FMT_RGBA8) : NULL;
     if (!px || !doc_px_fill(d, px, x, y, w, h, p) || !doc_edit_begin(d, cut ? "Cut to new layer" : "Copy to new layer")) {

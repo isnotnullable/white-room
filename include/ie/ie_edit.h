@@ -11,9 +11,14 @@ extern "C" {
 /* Editing beyond brush strokes: the layer tree, selections, geometry,
  * gradients and text. Like everything in ie_doc.h, each function that changes
  * the document is one undo step, and returns false without changing anything
- * when the request makes no sense or memory runs out. Infinite documents
- * (ie_canvas.h) have plain layers only, and these functions refuse them. In a
- * wrapped one, selection shapes and x, y may lie in any repeat. */
+ * when the request makes no sense or memory runs out. In a wrapped document,
+ * selection shapes and x, y may lie in any repeat.
+ *
+ * Infinite documents (ie_canvas.h) work the same, with these differences:
+ * positions are pixels at the level of the frame; selecting similar pixels
+ * looks at what is in view; a gradient without a limited selection covers what
+ * is in view; copying takes the pixels as they look at the frame's level. What
+ * needs a canvas size (set_canvas, scale_image, turn_image) returns false. */
 
 /* ---- layer tree ----
  * The layer list stays flat. A group is an entry of its own that sits directly

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* The .iem file: an infinite document. All numbers are little endian.
  *
- *   8 bytes  magic, u32 format version (1), u32 CRC-32 of everything after it
+ *   8 bytes  magic, u32 format version (1 or 2), u32 CRC-32 of everything after it
  *   u32 node count, i32 level of node 0, u32 start node (level 0)
  *   u32 view node, 3 x f64 x and y of the view's middle and zoom, 4 bytes paper colour (RGBA)
  *   u32 layer count, u32 active layer
@@ -9,9 +9,18 @@
  *   per layer, bottom first: u16 name length, name (UTF-8), u32 opacity in
  *     millionths, u8 visible, u8 blend mode (ie_blend), u32 tile count
  *     per tile: u32 node, u32 size, zlib stream of 256 x 256 RGBA8 pixels
+ *     only in version 2: u8 kind (ie_layer_kind), u8 depth, u8 flags (1 has a
+ *       mask, 2 the mask is off, 4 pass through), then
+ *       adjustment: u32 type, 5 x f32, u32 point count, 8 x f32 x, 8 x f32 y
+ *       text: u32 node that x and y count from, 2 x f64 x and y, f32 size,
+ *         f32 line distance, u32 align, 3 bytes colour, u16 length and font
+ *         name, u16 length and text
+ *       mask: u8 value where there is no tile, u32 tile count, tiles as above
+ *         with 256 x 256 bytes that say how much is hidden
  *
  * Node 0 is the coarsest one. Only nodes that lead to a tile, the view or the
- * start are written. */
+ * start are written. Version 1 is written when no layer needs version 2, so
+ * that older versions of the editor can open the file. */
 #include "infinite.h"
 #include "infinite_io.h"
 #include "deflate.h"
@@ -25,7 +34,10 @@
 #include "stb/stb_image.h"
 
 static const char MAGIC[8] = { 'I', 'E', 'M', 'D', 'O', 'C', 0x1A, '\n' };
-#define TILE_BYTES (IE_TILE_PIXELS * 4)
+
+enum { HAS_MASK = 1, MASK_OFF = 2, PASS_THROUGH = 4 };
+
+static size_t tile_bytes(const ie_tile_store *s) { return IE_TILE_PIXELS * (size_t)ie_format_bpp(ie_tile_store_format(s)); }
 
 bool iem_is(const uint8_t *data, size_t len) { return len >= 16 && memcmp(data, MAGIC, 8) == 0; }
 
@@ -36,12 +48,15 @@ static void put(ie_buf *b, uint64_t v, int bytes) {
     for (int i = 0; i < bytes; i++) p[i] = (uint8_t)(v >> (8 * i));
     ie_buf_append(b, p, (size_t)bytes);
 }
+static void put_f32(ie_buf *b, float v) { uint32_t u; memcpy(&u, &v, 4); put(b, u, 4); }
+static void put_str(ie_buf *b, const char *s) { const size_t n = strlen(s); put(b, n, 2); ie_buf_append(b, s, n); }
 static void put_f64(ie_buf *b, double v) { uint64_t u; memcpy(&u, &v, 8); put(b, u, 8); }
 
 typedef struct save {
     const ie_space *sp;
     int32_t        *index;      /* 0 = not needed, else 1 + place in the file */
     ie_buf         *out;
+    size_t          bytes;      /* per tile */
     bool            ok;
 } save;
 
@@ -54,7 +69,7 @@ static void tile_visit(ie_tile_key k, const ie_tile *t, void *user) {
     save *s = (save *)user;
     int n = 0;
     if (!s->ok) return;
-    unsigned char *z = ie_zlib_compress((unsigned char *)(uintptr_t)ie_tile_data(t), TILE_BYTES, &n, 4);
+    unsigned char *z = ie_zlib_compress((unsigned char *)(uintptr_t)ie_tile_data(t), (int)s->bytes, &n, 4);
     if (!z) { s->ok = false; return; }
     put(s->out, (uint32_t)(s->index[k.tx] - 1), 4);
     put(s->out, (uint32_t)n, 4);
@@ -63,14 +78,60 @@ static void tile_visit(ie_tile_key k, const ie_tile *t, void *user) {
     s->ok = !s->out->failed;
 }
 
+static void put_tiles(save *s, const ie_tile_store *store) {
+    s->bytes = tile_bytes(store);
+    put(s->out, ie_tile_store_count(store), 4);
+    ie_tile_store_foreach(store, tile_visit, s);
+}
+
+static bool item_plain(const layer_item *it) { return it->kind == IE_LAYER_RASTER && !it->depth && !it->mask; }
+
+static void put_extra(save *s, const layer_item *it) {
+    ie_buf *b = s->out;
+    put(b, (uint32_t)it->kind, 1);
+    put(b, (uint32_t)it->depth, 1);
+    put(b, (it->mask ? HAS_MASK : 0u) | (it->props.mask_off ? MASK_OFF : 0u) | (it->props.pass_through ? PASS_THROUGH : 0u), 1);
+    if (it->kind == IE_LAYER_ADJUST) {
+        const ie_adjust *a = &it->props.adjust;
+        put(b, (uint32_t)a->type, 4);
+        for (int i = 0; i < 5; i++) put_f32(b, a->v[i]);
+        put(b, (uint32_t)a->npts, 4);
+        for (int i = 0; i < IE_CURVE_MAX; i++) put_f32(b, a->px[i]);
+        for (int i = 0; i < IE_CURVE_MAX; i++) put_f32(b, a->py[i]);
+    }
+    if (it->text) {
+        const ie_text *t = &it->text->t;
+        put(b, (uint32_t)(s->index[it->text->node] - 1), 4);
+        put_f64(b, t->x);
+        put_f64(b, t->y);
+        put_f32(b, t->size);
+        put_f32(b, t->line);
+        put(b, (uint32_t)t->align, 4);
+        ie_buf_append(b, t->rgb, 3);
+        put_str(b, t->font);
+        put_str(b, t->text);
+    }
+    if (it->mask) {
+        put(b, it->mask->outside, 1);
+        put_tiles(s, it->mask->store);
+    }
+}
+
 bool iem_encode(const ie_doc *d, ie_buf *out) {
     const ie_space *sp = d->space;
-    save s = { sp, (int32_t *)calloc((size_t)sp->n, sizeof(int32_t)), out, true };
+    save s = { sp, (int32_t *)calloc((size_t)sp->n, sizeof(int32_t)), out, 0, true };
     int32_t *order = (int32_t *)malloc((size_t)sp->n * sizeof(int32_t));
     if (!s.index || !order) { free(s.index); free(order); return false; }
     need(&s, sp->home);
     need(&s, d->cam.node);
-    for (int i = 0; i < d->list.count; i++) ie_tile_store_foreach(d->list.items[i].px->store, need_visit, &s);
+    bool plain = true;
+    for (int i = 0; i < d->list.count; i++) {
+        const layer_item *it = &d->list.items[i];
+        ie_tile_store_foreach(it->px->store, need_visit, &s);
+        if (it->mask) ie_tile_store_foreach(it->mask->store, need_visit, &s);
+        if (it->text) need(&s, it->text->node);
+        plain = plain && item_plain(it);
+    }
     /* Breadth first from the root, so that parents come before children. */
     int32_t count = 0;
     order[count++] = sp->root;
@@ -85,7 +146,7 @@ bool iem_encode(const ie_doc *d, ie_buf *out) {
 
     const size_t start = out->len;
     ie_buf_append(out, MAGIC, 8);
-    put(out, 1, 4);
+    put(out, plain ? 1 : 2, 4);
     put(out, 0, 4);                      /* CRC, filled in below */
     put(out, (uint32_t)count, 4);
     put(out, (uint32_t)sp->v[sp->root].level, 4);
@@ -103,14 +164,12 @@ bool iem_encode(const ie_doc *d, ie_buf *out) {
     }
     for (int i = 0; i < d->list.count && s.ok; i++) {
         const layer_item *it = &d->list.items[i];
-        const size_t nl = strlen(it->props.name);
-        put(out, nl, 2);
-        ie_buf_append(out, it->props.name, nl);
+        put_str(out, it->props.name);
         put(out, (uint32_t)lrintf(it->props.opacity * 1000000.0f), 4);
         put(out, it->props.visible, 1);
         put(out, (uint32_t)it->props.blend, 1);
-        put(out, ie_tile_store_count(it->px->store), 4);
-        ie_tile_store_foreach(it->px->store, tile_visit, &s);
+        put_tiles(&s, it->px->store);
+        if (!plain) put_extra(&s, it);
     }
     free(s.index);
     free(order);
@@ -136,6 +195,14 @@ static uint64_t get(reader *r, int bytes) {
     for (int i = 0; p && i < bytes; i++) v |= (uint64_t)p[i] << (8 * i);
     return v;
 }
+static float get_f32(reader *r) { const uint32_t u = (uint32_t)get(r, 4); float v; memcpy(&v, &u, 4); return v; }
+static void get_str(reader *r, char *out, size_t size) {
+    const size_t n = (size_t)get(r, 2);
+    const uint8_t *p = take(r, n);
+    const size_t keep = n < size ? n : size - 1;
+    if (p) memcpy(out, p, keep);
+    out[p ? keep : 0] = 0;
+}
 static double get_f64(reader *r) { const uint64_t u = get(r, 8); double v; memcpy(&v, &u, 8); return v; }
 
 static ie_doc *fail(ie_doc *d, char *err, size_t errlen, const char *why) {
@@ -144,10 +211,80 @@ static ie_doc *fail(ie_doc *d, char *err, size_t errlen, const char *why) {
     return NULL;
 }
 
+static const char DAMAGED[] = "The project file is damaged.", MEMORY[] = "Out of memory.";
+
+/* NULL, or what went wrong. */
+static const char *get_tiles(reader *r, const ie_space *sp, uint32_t nodes, ie_tile_store *s) {
+    const size_t bytes = tile_bytes(s);
+    const uint32_t tiles = (uint32_t)get(r, 4);
+    if (r->bad) return DAMAGED;
+    for (uint32_t k = 0; k < tiles; k++) {
+        const uint32_t n = (uint32_t)get(r, 4), size = (uint32_t)get(r, 4);
+        const uint8_t *z = take(r, size);
+        if (!z || n >= nodes || size > INT32_MAX || ie_tile_store_get(s, space_key(sp, (int32_t)n))) return DAMAGED;
+        uint8_t *px = (uint8_t *)ie_tile_store_write(s, space_key(sp, (int32_t)n));
+        if (!px) return MEMORY;
+        if (stbi_zlib_decode_buffer((char *)px, (int)bytes, (const char *)z, (int)size) != (int)bytes) return DAMAGED;
+    }
+    return NULL;
+}
+
+/* What version 2 adds to the layer that was just loaded. */
+static const char *get_extra(reader *r, ie_doc *d, uint32_t nodes) {
+    layer_item *it = &d->list.items[d->list.count - 1];
+    const uint32_t kind = (uint32_t)get(r, 1), depth = (uint32_t)get(r, 1), flags = (uint32_t)get(r, 1);
+    if (r->bad || kind > IE_LAYER_TEXT || depth > IE_DOC_MAX_DEPTH) return DAMAGED;
+    /* What is deeper than this one must be a group's children right below it. */
+    if (it > d->list.items && it[-1].depth > (int)depth && !(kind == IE_LAYER_GROUP && it[-1].depth == (int)depth + 1)) return DAMAGED;
+    if ((kind == IE_LAYER_GROUP || kind == IE_LAYER_ADJUST) && ie_tile_store_count(it->px->store)) return DAMAGED;
+    it->depth = (int)depth;
+    it->props.mask_off = (flags & MASK_OFF) != 0;
+    it->props.pass_through = (flags & PASS_THROUGH) != 0;
+    if (kind == IE_LAYER_ADJUST) {
+        ie_adjust a;
+        a.type = (int32_t)(uint32_t)get(r, 4);
+        for (int i = 0; i < 5; i++) a.v[i] = get_f32(r);
+        a.npts = (int32_t)(uint32_t)get(r, 4);
+        for (int i = 0; i < IE_CURVE_MAX; i++) a.px[i] = get_f32(r);
+        for (int i = 0; i < IE_CURVE_MAX; i++) a.py[i] = get_f32(r);
+        it->props.adjust = ie_adjust_clean(&a);
+    }
+    if (kind == IE_LAYER_TEXT) {
+        ie_text *t = (ie_text *)calloc(1, sizeof *t);
+        if (!t) return MEMORY;
+        const uint32_t node = (uint32_t)get(r, 4);
+        t->x = get_f64(r);
+        t->y = get_f64(r);
+        t->size = get_f32(r);
+        t->line = get_f32(r);
+        t->align = (int32_t)(uint32_t)get(r, 4);
+        const uint8_t *rgb = take(r, 3);
+        if (rgb) memcpy(t->rgb, rgb, 3);
+        get_str(r, t->font, sizeof t->font);
+        get_str(r, t->text, sizeof t->text);
+        const char *why = r->bad || node >= nodes ? DAMAGED : NULL;
+        if (!why) {
+            ie_doc_hold(d, (int32_t)node);
+            if (!ie_doc_load_text(d, t)) why = DAMAGED;
+            ie_doc_hold(d, -1);
+        }
+        free(t);
+        if (why) return why;
+    } else it->kind = (ie_layer_kind)kind;
+    if (flags & HAS_MASK) {
+        const uint32_t outside = (uint32_t)get(r, 1);
+        if (r->bad || (outside != 0 && outside != 255)) return DAMAGED;
+        if (!(it->mask = doc_px_new(IE_FMT_A8))) return MEMORY;
+        it->mask->outside = (uint8_t)outside;
+        return get_tiles(r, d->space, nodes, it->mask->store);
+    }
+    return r->bad ? DAMAGED : NULL;
+}
+
 ie_doc *iem_decode(const uint8_t *data, size_t len, bool *simplified, char *err, size_t errlen) {
-    static const char DAMAGED[] = "The project file is damaged.", MEMORY[] = "Out of memory.";
     reader r = { data + 8, data + len, false };
-    if (get(&r, 4) != 1) return fail(NULL, err, errlen, "This project was made by a newer version of the editor.");
+    const uint32_t version = (uint32_t)get(&r, 4);
+    if (version != 1 && version != 2) return fail(NULL, err, errlen, "This project was made by a newer version of the editor.");
     if (get(&r, 4) != ie_io_crc32(data + 16, len - 16)) return fail(NULL, err, errlen, DAMAGED);
     const uint32_t nodes = (uint32_t)get(&r, 4);
     const int32_t root_level = (int32_t)(uint32_t)get(&r, 4);
@@ -177,28 +314,21 @@ ie_doc *iem_decode(const uint8_t *data, size_t len, bool *simplified, char *err,
     for (uint32_t i = 0; i < layers; i++) {
         ie_layer_props p;
         memset(&p, 0, sizeof p);
-        const size_t nl = (size_t)get(&r, 2);
-        const uint8_t *name = take(&r, nl);
-        if (name) memcpy(p.name, name, nl < sizeof p.name ? nl : sizeof p.name - 1);
+        get_str(&r, p.name, sizeof p.name);
         p.opacity = (float)get(&r, 4) / 1000000.0f;
         p.visible = get(&r, 1) != 0;
-        const uint32_t blend = (uint32_t)get(&r, 1), tiles = (uint32_t)get(&r, 4);
+        const uint32_t blend = (uint32_t)get(&r, 1);
         if (blend < IE_BLEND_COUNT) p.blend = (ie_blend)blend;
         else *simplified = true;
         if (r.bad) return fail(d, err, errlen, DAMAGED);
         ie_tile_store *s = ie_tile_store_new(IE_FMT_RGBA8);
-        const char *why = s ? NULL : MEMORY;
-        for (uint32_t k = 0; !why && k < tiles; k++) {
-            const uint32_t n = (uint32_t)get(&r, 4), size = (uint32_t)get(&r, 4);
-            const uint8_t *z = take(&r, size);
-            if (!z || n >= nodes || size > INT32_MAX || ie_tile_store_get(s, space_key(sp, (int32_t)n))) { why = DAMAGED; break; }
-            uint8_t *px = (uint8_t *)ie_tile_store_write(s, space_key(sp, (int32_t)n));
-            if (!px) why = MEMORY;
-            else if (stbi_zlib_decode_buffer((char *)px, TILE_BYTES, (const char *)z, (int)size) != TILE_BYTES) why = DAMAGED;
-        }
+        const char *why = s ? get_tiles(&r, sp, nodes, s) : MEMORY;
         if (!why && !doc_push_layer(d, &p, s)) why = MEMORY;
         if (why) { ie_tile_store_free(s); return fail(d, err, errlen, why); }
+        if (version == 2 && (why = get_extra(&r, d, nodes)) != NULL) return fail(d, err, errlen, why);
     }
+    if (d->list.items[d->list.count - 1].depth) return fail(d, err, errlen, DAMAGED);
+    doc_invalidate_all(d);
     d->list.active = (int)active;
     ie_doc_mark_saved(d);
     return d;

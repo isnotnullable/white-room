@@ -151,10 +151,15 @@ static void invalidate_visit(ie_tile_key k, const ie_tile *t, void *user) {
     doc_invalidate_tile((ie_doc *)user, k.tx, k.ty);
 }
 
+static void invalidate_item(ie_doc *d, const layer_item *it) {
+    ie_tile_store_foreach(it->px->store, invalidate_visit, d);
+    if (d->space && it->mask) ie_tile_store_foreach(it->mask->store, invalidate_visit, d);
+}
+
 void doc_invalidate_all(ie_doc *d) {
     if (d->space)
         for (int i = 0; i < d->list.count; i++)
-            ie_tile_store_foreach(d->list.items[i].px->store, invalidate_visit, d);
+            invalidate_item(d, &d->list.items[i]);
     for (int l = 0; l < d->nlevels; l++) {
         view_level *v = &d->levels[l];
         size_t n = (size_t)v->nx * (size_t)v->ny;
@@ -166,7 +171,7 @@ void doc_invalidate_all(ie_doc *d) {
 void doc_invalidate_entry(ie_doc *d, int i) {
     const layer_item *it = &d->list.items[i];
     if (it->kind == IE_LAYER_GROUP || it->kind == IE_LAYER_ADJUST) doc_invalidate_all(d);
-    else ie_tile_store_foreach(it->px->store, invalidate_visit, d);
+    else invalidate_item(d, it);
 }
 
 static void on_undo_tile(ie_tile_store *s, ie_tile_key k, void *user) {
@@ -444,6 +449,7 @@ void ie_doc_free(ie_doc *d) {
     list_free(&d->list);
     if (d->preview_open) list_free(&d->preview_before);
     doc_px_unref(d->sel);
+    doc_px_unref(d->lift_px);
     for (int i = 0; i < ADJUST_SLOTS; i++) ie_adjust_free(d->adjust[i].prog);
     ie_tile_store_free(d->view);
     extra_free(&d->extra);
@@ -580,7 +586,7 @@ bool ie_doc_set_wrap(ie_doc *d, bool on) {
 /* ---- layer operations ---- */
 
 bool doc_px_fill(const ie_doc *d, layer_px *px, int x0, int y0, int w, int h, const uint8_t *src) {
-    if (d->space) return space_fill_store((ie_doc *)d, px->store, x0, y0, w, h, src);
+    if (d->space) return space_fill_store((ie_doc *)d, px, x0, y0, w, h, src);
     const size_t bpp = ie_format_bpp(ie_tile_store_format(px->store));
     const int64_t x1 = (int64_t)x0 + w, y1 = (int64_t)y0 + h;
     bool wide = false;
@@ -718,6 +724,7 @@ static layer_px *px_copy(const layer_px *src) {
     if (!px) return NULL;
     ie_tile_store_foreach(src->store, share_visit, px->store);
     px->wide = src->wide;
+    px->outside = src->outside;
     set_recipe(px, src->recipe);
     if (ie_tile_store_count(px->store) == ie_tile_store_count(src->store)) return px;
     doc_px_unref(px);

@@ -83,16 +83,22 @@ File > New offers three, and the Image menu changes an open image.
   painted, Ctrl+1 returns to 100%, View > Go to start returns to the first
   view. Save as `.iem` to keep it all, or as PNG or JPEG to export what the
   window shows. Paint is pixels, so it looks blocky when you zoom far into it;
-  new strokes there are sharp.
+  new strokes there are sharp. The selection and editing tools, text, groups,
+  masks and adjustment layers work at any zoom.
 
 ## Known limits
 
-- On an infinite canvas you can paint, erase, fill, pick, paste and use plain
-  layers. Selections, move and transform, text, gradients, clone, groups, masks
-  and adjustment layers need a canvas with a size.
-- On an infinite canvas, a fill covers only what is in view.
-- "Turn into infinite canvas" starts a new undo history, and an image with
-  groups, masks or adjustment layers becomes one layer. Text becomes pixels.
+- Crop, Image size, Canvas size, Crop to selection and turning the whole image
+  are off on an infinite canvas, because it has no size and no edges. Turn or
+  flip single layers instead, and use a selection or a mask to cut things out.
+- On an infinite canvas, a fill, the wand and a gradient without a selection
+  work on what is in view. Copy and paste takes the pixels as you see them at
+  the current zoom; Move and Copy to new layer keep the finer detail.
+- Very large areas can be too much to transform, grow or feather when you are
+  zoomed far in. The editor says so; zoom out and try again.
+- An `.iem` file with groups, masks, adjustment layers or text does not open in
+  version 0.5.1 or older.
+- "Turn into infinite canvas" starts a new undo history.
 - On a seamless texture, selections, fills, gradients and clone work across the
   edges. Moved, transformed or pasted pixels and text are cut off there.
 - No filters such as blur or sharpen yet.

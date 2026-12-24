@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(img_edit_modern VERSION 0.5.1 LANGUAGES C CXX)
+project(img_edit_modern VERSION 0.6.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
@@ -35,6 +35,7 @@ add_library(ie_core STATIC
   src/core/doc.c
   src/core/paint.c
   src/core/infinite.c
+  src/core/infinite_edit.c
   src/core/infinite_io.c
   src/core/adjust.c
   src/core/compose.c

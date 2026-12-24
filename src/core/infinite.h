@@ -29,32 +29,69 @@ int32_t   space_parent(ie_space *sp, int32_t n);          /* these create nodes;
 int32_t   space_child(ie_space *sp, int32_t n, int q);
 int32_t   space_step(ie_space *sp, int32_t n, int64_t dx, int64_t dy);
 void      space_touch(ie_space *sp, int32_t n);           /* a layer's tile here changed */
+void      space_mark(ie_space *sp, int32_t n);            /* some store has a tile here */
 ie_tile_key space_key(const ie_space *sp, int32_t n);
 
-/* Hooks for doc.c */
-bool space_fill_store(ie_doc *d, ie_tile_store *s, int x, int y, int w, int h, const uint8_t *rgba);
+/* ---- pixels in the tree (infinite.c) ----
+ * Layers are RGBA8; masks and selections are A8, and where they have no tile
+ * at or above a node they hold layer_px.outside. */
+
+/* What a store shows at a node: its tile, or a coarser one enlarged into buf
+ * (IE_TILE_PIXELS pixels). NULL where nothing was ever stored. */
+const uint8_t *space_tile(const ie_doc *d, const layer_px *p, int32_t node, uint8_t *buf);
+/* Bring the coarser tiles of a new store in line with these nodes, which must
+ * be sorted finest first and not lie inside one another. */
+bool space_build_up(ie_doc *d, layer_px *s, const int32_t *nodes, size_t n);
+/* w x h pixels at (x, y), counted from the corner of `node` at its level;
+ * p = NULL reads all layers. Fills the whole rectangle. */
+bool space_read(ie_doc *d, const layer_px *p, int32_t node, int64_t x, int64_t y, int w, int h, uint8_t *out);
+/* The opposite, relative to the frame, into a new store. */
+bool space_fill_store(ie_doc *d, layer_px *s, int x, int y, int w, int h, const uint8_t *px);
 bool space_merge(ie_doc *d, const layer_item *lower, const layer_item *upper, ie_tile_store *out);
 bool space_pick(ie_doc *d, int x, int y, uint8_t rgba[4]);
 
-/* Hooks for paint.c. A paint holds the coverage and the pixels from before
- * the stroke. Coverage lives at the view's level; resolve carries it to the
- * finer tiles underneath and averages the result into the coarser ones. */
+/* ---- painting (infinite.c, for paint.c) ----
+ * A paint holds the coverage and the pixels from before the stroke. Coverage
+ * lives at the view's level; resolve carries it to the finer tiles underneath
+ * and averages the result into the coarser ones. The selection limits it. */
 typedef struct space_paint space_paint;
-space_paint *space_paint_new(ie_doc *d, ie_tile_store *s);
+space_paint *space_paint_new(ie_doc *d, layer_px *px, bool clone);
 void         space_paint_free(space_paint *p);
+void         space_paint_shade(space_paint *p, doc_shade_fn shade, void *user);
 /* A16 coverage of the tile at (tx, ty) from the anchor. Marks [x0,x1) x [y0,y1) dirty. */
 uint16_t    *space_paint_cover(space_paint *p, int64_t tx, int64_t ty, int x0, int y0, int x1, int y1);
 void         space_paint_resolve(space_paint *p, const ie_brush *b);
-/* The layer's pixels in a rectangle, for the flood fill. */
-bool         space_read(ie_doc *d, const ie_tile_store *s, int64_t x, int64_t y, int w, int h, uint8_t *rgba);
 
-/* In paint.c: blend the brush colour into out[x0,x1) x [y0,y1) over `base`
- * (NULL = clear). Pixel (x, y) uses coverage pixel (cx + (x >> k), cy + (y >> k)). */
-void paint_blend(const ie_brush *b, uint8_t *out, const uint8_t *base, const uint16_t *cov,
-                 int k, int cx, int cy, int x0, int y0, int x1, int y1);
+/* In paint.c: paint out[x0,x1) x [y0,y1) over `base`, whole tiles. Pixel (x, y)
+ * uses coverage pixel (cx + (x >> k), cy + (y >> k)). */
+typedef struct paint_in {
+    const ie_brush *brush;
+    bool            mask;        /* A8, how much is hidden */
+    const uint16_t *cov;
+    int             k, cx, cy;
+    const uint8_t  *colour;      /* RGBA8 instead of the brush's colour, or NULL */
+    bool            own_colour;  /* laid out like out[], not like cov[] */
+    const uint8_t  *sel;         /* A8 like out[], or NULL for everything */
+} paint_in;
+void paint_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0, int y0, int x1, int y1);
 
 /* In doc.c: put a finished layer on top, without history. Takes over the store
  * on success. */
 bool doc_push_layer(ie_doc *d, const ie_layer_props *p, ie_tile_store *take);
+
+/* ---- editing (infinite_edit.c) ----
+ * The same operations as in select.c, layers.c and geometry.c. Positions are
+ * relative to the frame. New stores keep detail wherever a source has it. */
+typedef struct space_rect { double x0, y0, x1, y1; } space_rect;
+/* False when empty, without limit or too far away to measure from the frame. */
+bool      space_bounds(ie_doc *d, const layer_px *p, space_rect *r);
+layer_px *space_inverse(ie_doc *d, const layer_px *a8);
+layer_px *space_selected(ie_doc *d, const layer_px *px, const layer_px *sel, bool rest);
+layer_px *space_over(ie_doc *d, const layer_px *below, const layer_px *above);
+layer_px *space_hide(ie_doc *d, const layer_px *mask, const layer_px *sel);      /* sel = NULL hides all */
+layer_px *space_alpha(ie_doc *d, const layer_px *px);
+layer_px *space_join(ie_doc *d, const layer_px *a, const layer_px *b, ie_sel_op op);
+layer_px *space_transform(ie_doc *d, const layer_px *px, const double m[6], ie_filter f);
+bool      space_view_rect(const ie_doc *d, int *x, int *y, int *w, int *h);      /* what is visible, whole pixels */
 
 #endif

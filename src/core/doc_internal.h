@@ -11,10 +11,12 @@ typedef struct layer_px {       /* pixels, shared between list snapshots */
     ie_tile_store *store;
     char          *recipe;      /* how a model made these pixels, or NULL */
     bool           wide;        /* may have pixels outside the canvas */
+    uint8_t        outside;     /* infinite documents, A8 only: the value where there is no tile */
 } layer_px;
 
 typedef struct layer_text {     /* never changed once made */
     int     refs;
+    int32_t node;               /* infinite documents: t.x and t.y count from this node */
     ie_text t;
 } layer_text;
 
@@ -78,6 +80,8 @@ struct ie_doc {
     bool           wrap;        /* the edges join up */
     ie_space      *space;       /* infinite documents only; w, h and levels are 0 then */
     ie_view        cam;
+    int32_t        held;        /* 1 + the frame set with ie_doc_hold, 0 = follow the view */
+    layer_px      *lift_px;     /* infinite: the selected pixels, while lifted */
     uint8_t        paper[4];
     uint32_t       tick;        /* last tile version handed out */
     layer_px      *sel;         /* A8, or NULL when nothing is selected */
@@ -116,7 +120,7 @@ bool doc_edit_abort(ie_doc *d);                   /* returns false */
 bool doc_edit_commit(ie_doc *d);                  /* returns true */
 bool doc_preview_begin(ie_doc *d, const char *label);
 bool doc_busy(const ie_doc *d);                   /* mid-stroke or lifted */
-/* Busy, or an infinite document: those have no masks, selections, groups or size. */
+/* Busy, or an infinite document, which has no size. */
 bool doc_unfit(const ie_doc *d);
 
 bool doc_size_make(view_size *v, int w, int h);
@@ -145,12 +149,16 @@ bool doc_similar(const uint8_t *a, const uint8_t *b, int tolerance);
 typedef void (*doc_shade_fn)(void *user, int x, int y, int n, uint8_t *rgba);
 bool doc_paint(ie_doc *d, const char *label, const uint8_t *cover, doc_shade_fn shade, void *user);
 layer_px *doc_target_px(const ie_doc *d, ie_target *which);
+/* What positions count from in an infinite document. */
+static inline int32_t doc_frame(const ie_doc *d) { return d->held ? d->held - 1 : d->cam.node; }
 
 /* select.c */
 /* NULL for a tile with nothing selected. Only for documents with a selection. */
 const uint8_t *doc_sel_tile(const ie_doc *d, int64_t tx, int64_t ty);
 /* Inside an open transaction; takes over sel, which may be NULL. */
 bool doc_sel_record(ie_doc *d, layer_px *sel);
+/* The whole selection as w*h bytes. Bounded documents only. */
+void doc_sel_flat(const ie_doc *d, uint8_t *cov);
 
 /* geometry.c */
 typedef struct doc_rect { int64_t x0, y0, x1, y1; } doc_rect;
