@@ -21,7 +21,7 @@ const char *app_basename(const char *path) {
 
 bool app_file_exists(const char *path) { return SDL_GetPathInfo(path, NULL); }
 
-static void *read_file(const char *path, size_t *n, char *err, size_t errlen) {
+void *app_read_file(const char *path, size_t *n, char *err, size_t errlen) {
     SDL_PathInfo info;
     if (SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY) {
         SDL_snprintf(err, errlen, "\"%s\" is a folder.", app_basename(path));
@@ -54,7 +54,7 @@ static void name_without_ext(const char *path, char *out, size_t cap) {
 ie_doc *app_load(const char *path, bool *simplified, char *err, size_t errlen) {
     size_t n = 0;
     char name[IE_LAYER_NAME_MAX];
-    void *data = read_file(path, &n, err, errlen);
+    void *data = app_read_file(path, &n, err, errlen);
     if (!data) return NULL;
     name_without_ext(path, name, sizeof name);
     ie_doc *d = ie_io_decode((const uint8_t *)data, n, name, simplified, err, errlen);
@@ -65,7 +65,7 @@ ie_doc *app_load(const char *path, bool *simplified, char *err, size_t errlen) {
 bool app_import_layer(ie_doc *d, const char *path, char *err, size_t errlen) {
     size_t n = 0;
     char name[IE_LAYER_NAME_MAX];
-    void *data = read_file(path, &n, err, errlen);
+    void *data = app_read_file(path, &n, err, errlen);
     if (!data) return false;
     name_without_ext(path, name, sizeof name);
     const bool ok = ie_io_import_layer(d, (const uint8_t *)data, n, name, err, errlen);
@@ -73,10 +73,7 @@ bool app_import_layer(ie_doc *d, const char *path, char *err, size_t errlen) {
     return ok;
 }
 
-bool app_save(ie_doc *d, const char *path, ie_file_kind kind, bool *complete, char *err, size_t errlen) {
-    ie_buf out;
-    SDL_zero(out);
-    if (!ie_io_encode(d, kind, &out, complete, err, errlen)) { ie_buf_free(&out); return false; }
+bool app_write_file(const char *path, const void *data, size_t len, char *err, size_t errlen) {
     char *tmp = NULL;
 #if !defined(_WIN32)
     /* Follow a link instead of replacing it, and keep the file's mode. */
@@ -90,7 +87,7 @@ bool app_save(ie_doc *d, const char *path, ie_file_kind kind, bool *complete, ch
     if (SDL_asprintf(&tmp, "%s.%08x.tmp", path, (unsigned)SDL_rand_bits()) >= 0 && tmp) {
         SDL_IOStream *f = SDL_IOFromFile(tmp, "wb");
         if (f) {
-            ok = SDL_WriteIO(f, out.data, out.len) == out.len;
+            ok = SDL_WriteIO(f, data, len) == len;
             ok = SDL_FlushIO(f) && ok;
             ok = SDL_CloseIO(f) && ok;
 #if !defined(_WIN32)
@@ -104,9 +101,16 @@ bool app_save(ie_doc *d, const char *path, ie_file_kind kind, bool *complete, ch
         } else SDL_snprintf(err, errlen, "Could not save \"%s\": %s", app_basename(path), SDL_GetError());
     } else SDL_snprintf(err, errlen, "Out of memory.");
     SDL_free(tmp);
-    ie_buf_free(&out);
 #if !defined(_WIN32)
     free(real);
 #endif
+    return ok;
+}
+
+bool app_save(ie_doc *d, const char *path, ie_file_kind kind, bool *complete, char *err, size_t errlen) {
+    ie_buf out;
+    SDL_zero(out);
+    const bool ok = ie_io_encode(d, kind, &out, complete, err, errlen) && app_write_file(path, out.data, out.len, err, errlen);
+    ie_buf_free(&out);
     return ok;
 }

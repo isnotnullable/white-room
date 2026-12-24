@@ -2,8 +2,10 @@
 /* Texture channels, attachments, model files, painting on models and bakes. */
 #include "ie/ie_bake.h"
 #include "ie/ie_doc.h"
+#include "ie/ie_export.h"
 #include "ie/ie_io.h"
 #include "ie/ie_mesh.h"
+#include "ie/ie_shader.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -395,7 +397,96 @@ static void test_bakes(void) {
     ie_bvh_free(b); ie_bvh_free(tb); ie_mesh_free(m); ie_mesh_free(t);
 }
 
+static void test_shader_text(void) {
+    char err[300] = "";
+    int line = 0;
+    ie_shader *s = ie_shader_parse(
+        "// uniform float No = 1;\n"
+        "uniform float Power < label = \"Rim power\"; min = 0.5; max = 8; > = 3.5f;\n"
+        "uniform float3 Tint < type = \"color\"; >\n  = { 1, 0.5, 2.5e-1 };\n"
+        "uniform int Steps = -4; uniform bool On = true;\n"
+        "uniform float2 Both = 2;\n"
+        "float4 surface(Surface s) { return Power; }\n", "BEFORE", "AFTER", err, sizeof err, &line);
+    CHECK(s && s->param_count == 5 && s->kind == IE_SHADER_SURFACE && !s->has_vertex);
+    if (!s) { fprintf(stderr, "%d: %s\n", line, err); return; }
+    CHECK(!strcmp(s->params[0].label, "Rim power") && s->params[0].value[0] == 3.5f && s->params[0].lo == 0.5f && s->params[0].hi == 8);
+    CHECK(s->params[1].type == IE_PARAM_COLOUR && s->params[1].value[2] == 0.25f);
+    CHECK(s->params[2].value[0] == -4 && s->params[3].value[0] == 1 && s->params[4].value[1] == 2);
+    CHECK(strstr(s->code, "BEFORE") == s->code && strstr(s->code, "float Power : packoffset(c0);") && !strstr(s->code, "uniform float Power"));
+    /* Lines stay where they were. */
+    const char *body = strstr(s->code, "#line 1 \"shader\"\n");
+    int lines = 0;
+    for (const char *c = body; c && c < strstr(s->code, "float4 surface"); c++) lines += *c == '\n';
+    CHECK(lines == 7);
+    s->params[0].value[0] = 1.25f; s->params[1].value[0] = 0.75f;
+    char *t = ie_shader_write_values(s);
+    ie_shader *u = ie_shader_parse("uniform float3 Tint < type = \"colour\"; > = 0; uniform float Other = 9; uniform float Power = 0;"
+                                   "float4 surface(Surface s) { return 0; } void vertex(inout float3 p, inout float3 n, inout float2 uv) {}", "", "", err, sizeof err, &line);
+    CHECK(u && u->has_vertex);
+    if (u && t) {
+        ie_shader_read_values(u, t, strlen(t));
+        CHECK(u->params[0].value[0] == 0.75f && u->params[0].value[1] == 0.5f && u->params[1].value[0] == 9 && u->params[2].value[0] == 1.25f);
+        ie_shader_read_values(u, "Tint 1 Power 7 Tint", 19);           /* cut short */
+        CHECK(u->params[0].value[0] == 0.75f && u->params[2].value[0] == 7);
+        ie_shader_copy_values(s, u);
+        CHECK(s->params[0].value[0] == 7);
+    }
+    free(t);
+    ie_shader_free(u);
+    ie_shader_free(s);
+    static const struct { const char *text; int line; } BAD[] = {
+        { "float4 other() {}", 0 }, { "float4 surface(Surface s) {} float4 image(float2 a, float4 b) {}", 0 },
+        { "\nuniform matrix M;", 2 }, { "\n\nuniform float A = x;", 3 }, { "uniform float A", 1 }, { "uniform float3 A = { 1, 2 };", 1 },
+        { "uniform float A < min 3; >;", 1 }, { "uniform float A = 1;\nuniform float A = 1;", 2 }, { "uniform", 1 }, { "uniform float A <", 1 }, { "/* open", 0 }, { "", 0 } };
+    for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) {
+        err[0] = 0;
+        CHECK(!ie_shader_parse(BAD[i].text, "", "", err, sizeof err, &line) && err[0]);
+        if (line != BAD[i].line) { fprintf(stderr, "case %d: line %d, %s\n", (int)i, line, err); CHECK(false); }
+    }
+}
+
+static void add_solid(ie_doc *d, const char *name, int r, int g, int b) {
+    static uint8_t px[64 * 32 * 4];
+    for (int i = 0; i < 64 * 32; i++) { px[i * 4] = (uint8_t)r; px[i * 4 + 1] = (uint8_t)g; px[i * 4 + 2] = (uint8_t)b; px[i * 4 + 3] = 255; }
+    CHECK(ie_doc_add_image_layer(d, name, 0, 0, 64, 32, px));
+}
+
+static void test_export(void) {
+    ie_doc *d = doc_white(64, 32);
+    ie_export_file f[IE_CH_COUNT];
+    uint8_t px[64 * 32 * 4];
+    CHECK(ie_export_list(d, IE_EXPORT_UNITY, f, IE_CH_COUNT) == 1 && !strcmp(f[0].suffix, "_BaseMap") && f[0].colour);
+    add_solid(d, "[normal] N", 140, 200, 230);
+    add_solid(d, "[roughness] R", 50, 50, 50);
+    add_solid(d, "[metallic] M", 90, 90, 90);
+    CHECK(ie_export_list(d, IE_EXPORT_GODOT, f, IE_CH_COUNT) == 3);
+    CHECK(ie_export_pixels(d, IE_EXPORT_GODOT, "_orm", px) && px[0] == 255 && px[1] == 50 && px[2] == 90 && px[3] == 255);
+    CHECK(ie_export_pixels(d, IE_EXPORT_GODOT, "_normal", px) && px[0] == 140 && px[1] == 200 && px[2] == 230);
+    CHECK(ie_export_pixels(d, IE_EXPORT_UNREAL, "_Normal", px) && px[0] == 140 && px[1] == 56 && px[2] == 230);
+    CHECK(ie_export_pixels(d, IE_EXPORT_UNITY, "_MetallicSmoothness", px) && px[0] == 90 && px[2] == 90 && px[3] == 205);
+    CHECK(!ie_export_pixels(d, IE_EXPORT_UNITY, "_orm", px));
+
+    ie_buf b;
+    memset(&b, 0, sizeof b);
+    CHECK(ie_write_ktx2(px, 64, 32, false, false, &b));
+    const size_t levels = b.data[40], top = b.data[80] | (size_t)b.data[81] << 8;
+    CHECK(levels == 7 && b.data[20] == 64 && b.data[24] == 32 && top + 64 * 32 * 4 == b.len && !memcmp(b.data + top, px, sizeof px));
+    const size_t last = 80 + 6 * 24, at = b.data[last] | (size_t)b.data[last + 1] << 8;
+    CHECK(b.data[last + 8] == 4 && at % 4 == 0 && b.data[at] == 90 && b.data[at + 3] == 205);
+    const char *dir = getenv("IE_TEST_OUT");
+    if (dir) {
+        char path[400];
+        snprintf(path, sizeof path, "%s/test.ktx2", dir);
+        FILE *o = fopen(path, "wb");
+        if (o) { fwrite(b.data, 1, b.len, o); fclose(o); }
+    }
+    ie_buf_free(&b);
+    ie_doc_free(d);
+}
+
 int main(void) {
+    test_export();
+    test_shader_text();
     test_channel_names();
     test_channel_view();
     test_material();

@@ -11,6 +11,7 @@
 
 #include "canvas.h"
 #include "files.h"
+#include "material_ws.h"
 #include "ie/ie_doc.h"
 #include "ie/ie_io.h"
 
@@ -38,6 +39,7 @@ struct App {
     SDL_Window   *win;
     SDL_Renderer *ren;
     canvas       *view;
+    matws        *material;        /* the 3D and shader workspace */
     ie_doc       *doc;
     char         *path;            /* file the document belongs to, or NULL */
     bool          simplified;      /* that file holds more than the document does */
@@ -51,6 +53,7 @@ struct App {
     SDL_FRect area;                /* canvas, in window coordinates */
     float    mx, my;               /* mouse, in window coordinates */
     float    pen_pressure;
+    float    canvas_share;         /* the rest of the area is the material workspace */
     bool     panning, space, picking, fit_wanted, popup_open;
     int      cursor;
 
@@ -119,6 +122,7 @@ static void use_doc(App *a, ie_doc *d, const char *path) {
     a->rename = -1;
     a->picking = a->panning = false;
     canvas_reset(a->view);
+    matws_document_changed(a->material, d);
     a->fit_wanted = true;
 }
 
@@ -207,6 +211,7 @@ static void write_file(App *a, const char *path) {
     char err[400] = "";
     const ie_file_kind kind = ie_io_kind_from_path(path);
     ie_doc_commit_preview(a->doc, NULL);
+    matws_flush(a->material, a->doc);
     bool complete = false;
     if (!app_save(a->doc, path, kind, &complete, err, sizeof err)) { a->next = NEXT_NONE; a->status[0] = 0; show_error(a, err); return; }
     if (complete) {
@@ -266,6 +271,7 @@ static void request(App *a, Next n, const char *path) {
     }
     a->next = n;
     if (path) set_path(&a->next_path, path);
+    matws_flush(a->material, a->doc);
     if (ie_doc_modified(a->doc)) a->want_popup = POPUP_UNSAVED;
     else do_next(a);
 }
@@ -318,7 +324,24 @@ static void pick_at(App *a, float x, float y) {
         for (int i = 0; i < 3; i++) a->colour[i] = (float)c[i] / 255.0f;
 }
 
+static void host_status(void *user, const char *text) { set_status((App *)user, "%s", text); }
+static void host_error(void *user, const char *text) { show_error((App *)user, text); }
+
 static uint8_t to_byte(float v) { return (uint8_t)(SDL_clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
+
+static matws_host material_host(App *a) {
+    static ie_brush b;
+    b = a->brush;
+    for (int i = 0; i < 3; i++) b.rgb[i] = to_byte(a->colour[i]);
+    b.erase = a->tool == TOOL_ERASER;
+    matws_host h;
+    h.doc = a->doc; h.path = a->path; h.brush = &b;
+    h.can_paint = a->tool == TOOL_BRUSH || a->tool == TOOL_ERASER;
+    h.busy = a->dialog != DIALOG_NONE || a->save_path || a->popup_open;
+    h.pressure = a->pen_pressure;
+    h.status = host_status; h.error = host_error; h.user = a;
+    return h;
+}
 
 static void canvas_press(App *a, const SDL_MouseButtonEvent *b, float pressure) {
     /* A click that ends text entry does only that; the field keeps its text. */
@@ -345,6 +368,7 @@ static void canvas_press(App *a, const SDL_MouseButtonEvent *b, float pressure) 
     }
     for (int i = 0; i < 3; i++) a->brush.rgb[i] = to_byte(a->colour[i]);
     a->brush.erase = a->tool == TOOL_ERASER;
+    matws_before_stroke(a->material, a->doc);
     ie_doc_stroke_begin(a->doc, &a->brush, x, y, pressure);
 }
 
@@ -380,6 +404,7 @@ static void add_layer(App *a) {
 static void key_down(App *a, const SDL_KeyboardEvent *e) {
     const bool cmd = (e->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0, shift = (e->mod & SDL_KMOD_SHIFT) != 0;
     if (e->key == SDLK_ESCAPE) { ie_doc_stroke_cancel(a->doc); return; }
+    if (e->key == SDLK_F6 && !e->repeat) matws_toggle(a->material);
     if (ie_doc_in_stroke(a->doc)) return;  /* the document is busy until the button is released */
     if (cmd) {
         if (e->repeat && e->key != SDLK_Z && e->key != SDLK_Y && e->key != SDLK_EQUALS && e->key != SDLK_MINUS) return;
@@ -417,6 +442,8 @@ static void handle_event(App *a, const SDL_Event *e) {
         SDL_free(e->user.data1);
         return;
     }
+    const matws_host host = material_host(a);
+    if (matws_event(a->material, &host, e)) return;
     ImGui_ImplSDL3_ProcessEvent(e);
     const ImGuiIO &io = ImGui::GetIO();
     switch (e->type) {
@@ -431,7 +458,8 @@ static void handle_event(App *a, const SDL_Event *e) {
         a->panning = a->picking = a->space = false;
         break;
     case SDL_EVENT_DROP_FILE:
-        if (e->drop.data && !a->popup_open && a->want_popup == POPUP_NONE) request(a, NEXT_OPEN_PATH, e->drop.data);
+        if (e->drop.data && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE &&
+            !matws_drop(a->material, &host, e->drop.data)) request(a, NEXT_OPEN_PATH, e->drop.data);
         break;
     case SDL_EVENT_KEY_DOWN:
         if (!io.WantTextInput && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE) key_down(a, &e->key);
@@ -473,6 +501,7 @@ static void handle_event(App *a, const SDL_Event *e) {
     case SDL_EVENT_RENDER_TARGETS_RESET:
     case SDL_EVENT_RENDER_DEVICE_RESET:
         canvas_rebuild(a->view);
+        matws_textures_lost(a->material);
         ImGui_ImplSDLRenderer3_DestroyDeviceObjects();
         break;
     default: break;
@@ -516,6 +545,8 @@ static void menu_bar(App *a) {
         if (ImGui::MenuItem("Actual size", "Ctrl+1")) zoom_centre(a, 1.0, true);
         if (ImGui::MenuItem("Zoom in", "Ctrl++")) zoom_centre(a, 1.25, false);
         if (ImGui::MenuItem("Zoom out", "Ctrl+-")) zoom_centre(a, 0.8, false);
+        ImGui::Separator();
+        if (ImGui::MenuItem("Material and shader workspace", "F6", matws_is_open(a->material))) matws_toggle(a->material);
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
@@ -748,13 +779,13 @@ static void popups(App *a) {
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_ABOUT], NULL, fl)) {
         ImGui::Text("%s %s   (graphics: %s)", APP_NAME, IE_VERSION, SDL_GetRendererName(a->ren));
-        ImGui::TextUnformatted("MIT licence. Uses SDL3, Dear ImGui and stb.");
+        ImGui::TextUnformatted("MIT licence. Uses SDL3, Dear ImGui, stb, cgltf, ufbx and MikkTSpace.");
         ImGui::SeparatorText("Shortcuts");
         static const char *const KEYS[][2] = {
             { "B  E  G  I  H", "Brush, eraser, fill, picker, pan" }, { "[  and  ]", "Brush size" },
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
             { "Space+drag", "Move the view (also middle-mouse drag)" }, { "Ctrl+0, Ctrl+1", "Fit, actual size" },
-            { "Ctrl+Z, Ctrl+Y", "Undo, redo" }, { "Esc", "Cancel the current stroke" } };
+            { "Ctrl+Z, Ctrl+Y", "Undo, redo" }, { "F6", "Material and shader workspace" }, { "Esc", "Cancel the current stroke" } };
         for (int i = 0; i < (int)SDL_arraysize(KEYS); i++) {
             ImGui::TextUnformatted(KEYS[i][0]);
             ImGui::SameLine(em * 11.0f);
@@ -810,10 +841,18 @@ static bool frame(App *a) {
     if (ImGui::Begin("status", NULL, PANEL | ImGuiWindowFlags_NoScrollbar)) status_bar(a);
     ImGui::End();
     ImGui::PopStyleVar();
+    a->area = SDL_FRect{ o.x + lw, o.y, SDL_max(1.0f, s.x - lw - rw), SDL_max(1.0f, s.y - bar) };
+    const matws_host host = material_host(a);
+    const bool moving = matws_frame(a->material, &host, a->area);
     popups(a);
     a->popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
-    a->area = SDL_FRect{ o.x + lw, o.y, SDL_max(1.0f, s.x - lw - rw), SDL_max(1.0f, s.y - bar) };
+    const float share = matws_canvas_share(a->material);
+    if (share != a->canvas_share) { a->canvas_share = share; a->fit_wanted = true; }
+    a->area.w = SDL_max(1.0f, a->area.w * share);
+    /* The view follows the active layer: a normal layer shows the normal map. */
+    const ie_layer_props *active = ie_doc_layer(a->doc, ie_doc_active(a->doc));
+    if (active) ie_doc_set_view_channel(a->doc, ie_channel_of_layer(active->name));
     const float k = density(a);
     canvas_set_area(a->view, SDL_FRect{ SDL_roundf(a->area.x * k), SDL_roundf(a->area.y * k),
                                         SDL_roundf(a->area.w * k), SDL_roundf(a->area.h * k) });
@@ -842,7 +881,7 @@ static bool frame(App *a) {
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), a->ren);
     SDL_RenderPresent(a->ren);
     update_title(a);
-    return pending;
+    return pending || moving;
 }
 
 static void apply_scale(App *a) {
@@ -896,8 +935,11 @@ int main(int argc, char **argv) {
     SDL_Log("%s %s, renderer %s", APP_NAME, IE_VERSION, SDL_GetRendererName(a->ren));
 
     a->view = canvas_new(a->ren);
+    a->material = matws_new(a->win, a->ren);
     a->doc = make_doc(1920, 1080, false);
-    if (!a->view || !a->doc) return fatal("Out of memory.");
+    if (!a->view || !a->doc || !a->material) return fatal("Out of memory.");
+    matws_document_changed(a->material, a->doc);
+    a->canvas_share = 1;
     a->colour[0] = 0.10f; a->colour[1] = 0.35f; a->colour[2] = 0.85f;
     a->brush.size = 24; a->brush.hardness = 0.8f; a->brush.opacity = 1;
     a->brush.pressure_size = true;
@@ -938,6 +980,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    matws_free(a->material);
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();

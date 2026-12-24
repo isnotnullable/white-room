@@ -40,6 +40,8 @@ add_library(ie_core STATIC
   src/core/mesh_io.c
   src/core/mesh_paint.c
   src/core/bake.c
+  src/core/shader_src.c
+  src/core/export.c
   src/platform/dynlib.c)
 target_include_directories(ie_core PUBLIC include PRIVATE src/core)
 target_compile_options(ie_core PRIVATE ${IE_WARNINGS})
@@ -109,10 +111,35 @@ if(IE_BUILD_APP)
     target_compile_definitions(ie_imgui PUBLIC IMGUI_DISABLE_DEMO_WINDOWS IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
     target_link_libraries(ie_imgui PUBLIC SDL3::SDL3)
 
-    add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c)
+    # ---- 3D view and shader lab: SDL's GPU interface, separate from the 2D renderer ----
+    include(cmake/embed_shaders.cmake)
+    ie_embed_shaders(${CMAKE_CURRENT_BINARY_DIR}/shader_library.c)
+    add_library(ie_render3d STATIC src/render3d/render3d.c src/render3d/shader_compile.cpp
+      ${CMAKE_CURRENT_BINARY_DIR}/shader_library.c)
+    target_include_directories(ie_render3d PUBLIC src/render3d)
+    target_compile_options(ie_render3d PRIVATE ${IE_WARNINGS})
+    if(NOT MSVC)
+      # COM interfaces have no virtual destructor by design.
+      target_compile_options(ie_render3d PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wno-non-virtual-dtor>)
+    endif()
+    target_link_libraries(ie_render3d PUBLIC ie_core SDL3::SDL3)
+    if(IE_BUILD_TESTS)
+      add_executable(ie_render3d_tests tests/test_render3d.c)
+      target_link_libraries(ie_render3d_tests PRIVATE ie_render3d)
+      target_compile_options(ie_render3d_tests PRIVATE ${IE_WARNINGS})
+      if(MINGW)
+        target_link_options(ie_render3d_tests PRIVATE -static)
+      endif()
+      # Skipped where there is no graphics device or shader compiler.
+      add_test(NAME render3d COMMAND ie_render3d_tests)
+      set_tests_properties(render3d PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+
+    add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c
+      src/app/material_ws.cpp src/app/bake_job.c)
     target_compile_options(img_edit_modern PRIVATE ${IE_WARNINGS})
     target_compile_definitions(img_edit_modern PRIVATE IE_VERSION="${PROJECT_VERSION}-alpha")
-    target_link_libraries(img_edit_modern PRIVATE ie_core ie_imgui SDL3::SDL3)
+    target_link_libraries(img_edit_modern PRIVATE ie_core ie_render3d ie_imgui SDL3::SDL3)
     if(MINGW)
       target_link_options(img_edit_modern PRIVATE -static)
     endif()

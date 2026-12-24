@@ -5,6 +5,7 @@
  * for the ZIP container, the EXIF/TIFF 6.0 layout for the orientation tag.
  * PNG, JPEG, BMP, TGA and GIF go through stb_image / stb_image_write. */
 #include "ie/ie_io.h"
+#include "ie/ie_export.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -561,6 +562,8 @@ bool ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *
 static bool encode_png(const uint8_t *px, int w, int h, ie_buf *out) {
     return stbi_write_png_to_func(stb_sink, out, w, h, 4, px, w * 4) && !out->failed;
 }
+
+bool ie_write_png(const uint8_t *px, int w, int h, ie_buf *out) { return encode_png(px, w, h, out); }
 
 static void xml_escape(ie_buf *b, const char *s) {
     for (; *s; s++) {
