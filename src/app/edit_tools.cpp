@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "edit_tools.h"
+#include "theme.h"
 #include "print_ui.h"
 
 #include <stdlib.h>
@@ -963,7 +964,7 @@ void ed_popups(Editor *e) {
         else ImGui::SliderInt("Distance", &e->ask_px, 1, 500, "%d px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
         ImGui::PopItemWidth();
         ImGui::BeginDisabled(!ok);
-        if (button("OK") || (ok && ImGui::IsKeyPressed(ImGuiKey_Enter, false))) {
+        if (theme_primary("OK", ImVec2(ImGui::GetFontSize() * 7.0f, 0)) || (ok && ImGui::IsKeyPressed(ImGuiKey_Enter, false))) {
             bool done = true;
             switch (i) {
             case ASK_IMAGE_SIZE:
@@ -1013,7 +1014,7 @@ static void transform_options(Editor *e) {
     ImGui::Checkbox("Keep proportions", &e->keep_ratio);
     ImGui::SetItemTooltip("Shift does the opposite while dragging a corner");
     ImGui::Checkbox("Hard pixels", &e->nearest);
-    if (ImGui::Button("Apply")) session_end(e, true);
+    if (theme_primary("Apply", ImVec2(0, 0))) session_end(e, true);
     ImGui::SameLine();
     if (ImGui::Button("Reset")) session_end(e, false);
 }
@@ -1055,7 +1056,7 @@ static void text_options(Editor *e) {
     changed |= ImGui::Combo("Align", &e->text.align, "Left\0Centre\0Right\0");
     for (int i = 0; i < 3; i++) changed |= e->text_layer >= 0 && e->text.rgb[i] != to_byte(e->h.colour[i]);
     if (changed) text_show(e);
-    if (ImGui::Button("Done")) text_end(e);
+    if (theme_primary("Done", ImVec2(0, 0))) text_end(e);
 }
 
 void ed_options(Editor *e) {
@@ -1091,7 +1092,7 @@ void ed_options(Editor *e) {
         ImGui::Checkbox("Delete what is cut off", &e->crop_cut);
         ImGui::SetItemTooltip("Otherwise it stays in the layers, outside the canvas");
         ImGui::BeginDisabled(!e->crop_on);
-        if (ImGui::Button("Crop")) crop_apply(e);
+        if (theme_primary("Crop", ImVec2(0, 0))) crop_apply(e);
         ImGui::SameLine();
         if (ImGui::Button("Cancel")) e->crop_on = false;
         ImGui::EndDisabled();
@@ -1152,11 +1153,11 @@ static void curve_editor(ie_doc *d, int layer, ie_layer_props *p) {
     ImGui::SetItemTooltip("Click to add a point, drag to move it, right-click to remove it");
 
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(o, ImVec2(o.x + side, o.y + side), IM_COL32(25, 25, 28, 255));
+    dl->AddRectFilled(o, ImVec2(o.x + side, o.y + side), ImGui::GetColorU32(ImGuiCol_FrameBg), ImGui::GetStyle().FrameRounding);
     for (int i = 1; i < 4; i++) {
         const float t = side * (float)i / 4;
-        dl->AddLine(ImVec2(o.x + t, o.y), ImVec2(o.x + t, o.y + side), IM_COL32(70, 70, 75, 255));
-        dl->AddLine(ImVec2(o.x, o.y + t), ImVec2(o.x + side, o.y + t), IM_COL32(70, 70, 75, 255));
+        dl->AddLine(ImVec2(o.x + t, o.y), ImVec2(o.x + t, o.y + side), ImGui::GetColorU32(ImGuiCol_Separator));
+        dl->AddLine(ImVec2(o.x, o.y + t), ImVec2(o.x + side, o.y + t), ImGui::GetColorU32(ImGuiCol_Separator));
     }
     /* The drawn line comes from the real thing: run a grey ramp through it. */
     static ie_adjust shown;
@@ -1177,7 +1178,7 @@ static void curve_editor(ie_doc *d, int layer, ie_layer_props *p) {
     ImVec2 line[65];
     for (int i = 0; i <= 64; i++) line[i] = ImVec2(o.x + side * (float)i / 64, o.y + side * (1 - ramp[i]));
     dl->AddPolyline(line, 65, IM_COL32(230, 230, 230, 255), 1.5f);
-    for (int i = 0; i < a->npts; i++) dl->AddCircleFilled(ImVec2(o.x + a->px[i] * side, o.y + (1 - a->py[i]) * side), 4, IM_COL32(90, 160, 255, 255));
+    for (int i = 0; i < a->npts; i++) dl->AddCircleFilled(ImVec2(o.x + a->px[i] * side, o.y + (1 - a->py[i]) * side), 4, ImGui::GetColorU32(ImGuiCol_CheckboxSelectedBg));
 }
 
 static void adjustment_panel(Editor *e, int i) {
@@ -1250,9 +1251,9 @@ void ed_row_end(Editor *e, int i) {
     if (!mask) return;
     ImGui::SameLine(right - em * 1.3f);
     const bool on = i == ie_doc_active(d) && ie_doc_target(d) == IE_TARGET_MASK;
-    if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+    if (on) theme_push_choice(true);
     if (ImGui::SmallButton(ie_doc_layer(d, i)->mask_off ? "-" : "M")) { ed_settle(e); ie_doc_set_active(d, i); ie_doc_edit_mask(d, !on); }
-    if (on) ImGui::PopStyleColor();
+    if (on) theme_pop_choice();
     ImGui::SetItemTooltip(on ? "Painting changes the mask. Click to paint on the layer." : "Click to paint on the mask");
 }
 

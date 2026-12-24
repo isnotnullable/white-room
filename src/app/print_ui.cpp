@@ -7,6 +7,7 @@
 
 #include "ie/ie_canvas.h"
 #include "print_job.h"
+#include "theme.h"
 
 static struct {
     bool           want, open, go;
@@ -224,7 +225,7 @@ void print_ui_frame(ie_doc *doc) {
     ImGui::Spacing();
     const bool can = ready && at.sw > 0 && (print_has_dialog() || g.printers > 0);
     ImGui::BeginDisabled(!can);
-    if (ImGui::Button(print_has_dialog() ? "Print..." : "Print", ImVec2(em * 7.0f, 0))) {
+    if (theme_primary(print_has_dialog() ? "Print..." : "Print", ImVec2(em * 7.0f, 0))) {
         g.go = true;
         g.wait = 3;                    /* let the window close and the status show */
         ImGui::CloseCurrentPopup();

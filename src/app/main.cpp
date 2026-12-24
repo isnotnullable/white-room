@@ -14,6 +14,7 @@
 #include "edit_tools.h"
 #include "files.h"
 #include "material_ws.h"
+#include "theme.h"
 #include "print_ui.h"
 #include "ie/ie_doc.h"
 #include "ie/ie_io.h"
@@ -725,17 +726,24 @@ static const ImGuiWindowFlags PANEL = ImGuiWindowFlags_NoTitleBar | ImGuiWindowF
     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus;
 
 static void tool_panel(App *a) {
+    const ImGuiStyle &st = ImGui::GetStyle();
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(st.ItemSpacing.x, SDL_floorf(st.ItemSpacing.y * 0.4f)));
     for (int i = 0; i < TOOL_COUNT; i++) {
         const bool on = a->tool == i;
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        /* Painting, looking, selecting, changing, adding, AI. */
+        if (i == TOOL_PICKER || i == TOOL_EDIT || edit_tool((Tool)i) == ED_MOVE || edit_tool((Tool)i) == ED_GRADIENT || i == TOOL_MASK)
+            ImGui::Dummy(ImVec2(0, st.ItemSpacing.y));
+        theme_push_choice(on);
         const char *off = tool_problem(a, (Tool)i);
         ImGui::BeginDisabled(off != NULL);
         if (ImGui::Button(TOOLS[i].name, ImVec2(-1, ImGui::GetFrameHeight() * 1.2f)) ) pick_tool(a, (Tool)i);
         ImGui::EndDisabled();
-        if (on) ImGui::PopStyleColor();
+        theme_pop_choice();
         if (!off) ImGui::SetItemTooltip("%s (%s)", TOOLS[i].help, TOOLS[i].key);
         else if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", off);
     }
+    ImGui::PopStyleVar(2);
 }
 
 static bool percent_slider(const char *label, float *v, float lo) {
@@ -793,6 +801,7 @@ static void layer_panel(App *a) {
 
     const float gap = ImGui::GetStyle().ItemSpacing.x;
     const float bw = (ImGui::GetContentRegionAvail().x - gap * 2) / 3;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x * 0.5f, ImGui::GetStyle().FramePadding.y));
     enum { DO_NONE, DO_DUP, DO_DEL, DO_UP, DO_DOWN, DO_MERGE } act_on = DO_NONE;
     if (ImGui::Button("Add", ImVec2(bw, 0))) { add_layer(a); a->rename = -1; }
     ImGui::SameLine();
@@ -813,6 +822,7 @@ static void layer_panel(App *a) {
     if (ImGui::Button("Merge", ImVec2(bw, 0))) act_on = DO_MERGE;
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Merge the active layer into the one below, or a group into one layer");
+    ImGui::PopStyleVar();
     switch (act_on) {
     case DO_DUP:   ie_doc_duplicate_layer(d, act); break;
     case DO_DEL:   ie_doc_delete_layer(d, act); break;
@@ -826,7 +836,7 @@ static void layer_panel(App *a) {
     ed_layer_panel(a->ed);
     if (ie_doc_layer_count(d) != count) a->rename = -1;
 
-    if (ImGui::BeginChild("list", ImVec2(0, SDL_max(ImGui::GetContentRegionAvail().y, ImGui::GetFrameHeightWithSpacing() * 4.0f)), ImGuiChildFlags_Borders)) {
+    if (ImGui::BeginChild("list", ImVec2(0, SDL_max(ImGui::GetContentRegionAvail().y, ImGui::GetFrameHeightWithSpacing() * 3.0f)), ImGuiChildFlags_Borders)) {
         for (int i = ie_doc_layer_count(d) - 1; i >= 0; i--) {
             ie_layer_props q = *ie_doc_layer(d, i);
             ImGui::PushID(i);
@@ -886,6 +896,8 @@ static void status_bar(App *a) {
     ImGui::TextUnformatted(a->status);
 }
 
+/* The first button of a dialog, which does what the dialog is about. */
+static bool dialog_main(const char *label) { return theme_primary(label, ImVec2(ImGui::GetFontSize() * 7.0f, 0)); }
 static bool dialog_button(const char *label) { return ImGui::Button(label, ImVec2(ImGui::GetFontSize() * 7.0f, 0)); }
 
 static void popups(App *a) {
@@ -899,7 +911,9 @@ static void popups(App *a) {
 
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_NEW], NULL, fl)) {
-        ImGui::Combo("Canvas", &a->new_kind, "Fixed size\0Seamless texture\0Infinite\0");
+        static const char *const KINDS[] = { "Fixed size", "Seamless texture", "Infinite" }, *const PAPERS[] = { "White", "Transparent" }, *const TURNS[] = { "Portrait", "Landscape" };
+        theme_segments("##canvas", KINDS, 3, &a->new_kind, 0);
+        ImGui::Spacing();
         const bool sized = a->new_kind != 2;
         if (sized) {
             char text[96];
@@ -915,9 +929,8 @@ static void popups(App *a) {
             if (dpi_input("Resolution", &a->new_dpi)) changed = true;
             const ie_paper *p = ie_paper_at(a->new_paper);
             if (p) {
-                if (ImGui::RadioButton("Portrait", !a->new_landscape)) { a->new_landscape = false; changed = true; }
-                ImGui::SameLine();
-                if (ImGui::RadioButton("Landscape", a->new_landscape)) { a->new_landscape = true; changed = true; }
+                int turn = a->new_landscape;
+                if (theme_segments("##turn", TURNS, 2, &turn, ImGui::CalcItemWidth())) { a->new_landscape = turn == 1; changed = true; }
                 if (changed && a->new_dpi > 0) {
                     a->new_w = ie_mm_to_px(a->new_landscape ? p->h : p->w, a->new_dpi);
                     a->new_h = ie_mm_to_px(a->new_landscape ? p->w : p->h, a->new_dpi);
@@ -928,7 +941,7 @@ static void popups(App *a) {
             if (ImGui::InputInt("Height", &a->new_h, 0)) a->new_paper = -1;
             ImGui::PopItemFlag();
         } else ImGui::TextUnformatted("No size and no zoom limit.");
-        ImGui::Combo("Background", &a->new_bg, "White\0Transparent\0");
+        theme_segments("Background", PAPERS, 2, &a->new_bg, ImGui::CalcItemWidth());
         const bool ok = !sized || ie_doc_size_ok(a->new_w, a->new_h);
         if (sized && ok && a->new_dpi > 0) {
             char size[96];
@@ -938,7 +951,7 @@ static void popups(App *a) {
         if (!ok) ImGui::TextWrapped("Sizes run from 1 to %d pixels, up to %d megapixels.%s", IE_DOC_MAX_SIDE, IE_DOC_MAX_PIXELS / 1000000,
                                     a->new_paper >= 0 ? " Choose a lower resolution for this paper." : "");
         ImGui::BeginDisabled(!ok);
-        if (dialog_button("Create") || (enter && ok)) {
+        if (dialog_main("Create") || (enter && ok)) {
             ie_doc *d = sized ? make_doc(a->new_w, a->new_h, a->new_bg == 1, a->new_kind == 1) : make_endless(a->new_bg == 1);
             if (d) { if (sized) { ie_doc_set_dpi(d, a->new_dpi); ie_doc_mark_saved(d); } use_doc(a, d, NULL); set_status(a, "New image"); }
             else show_error(a, "There is not enough memory for an image of this size.");
@@ -953,7 +966,7 @@ static void popups(App *a) {
     if (ImGui::BeginPopupModal(NAMES[POPUP_UNSAVED], NULL, fl)) {
         ImGui::Text("\"%s\" has changes that are not saved.", a->path ? app_basename(a->path) : "Untitled");
         ImGui::Spacing();
-        if (dialog_button("Save")) { ImGui::CloseCurrentPopup(); save(a, false); }
+        if (dialog_main("Save")) { ImGui::CloseCurrentPopup(); save(a, false); }
         ImGui::SameLine();
         if (dialog_button("Don't save")) { ImGui::CloseCurrentPopup(); do_next(a); }
         ImGui::SameLine();
@@ -966,7 +979,7 @@ static void popups(App *a) {
         ImGui::TextUnformatted(a->message);
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
-        if (dialog_button("OK") || esc || enter) ImGui::CloseCurrentPopup();
+        if (dialog_main("OK") || esc || enter) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -977,7 +990,7 @@ static void popups(App *a) {
         ImGui::SetNextItemWidth(em * 34.0f);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         const bool go = ImGui::InputText("##path", a->path_input, sizeof a->path_input, ImGuiInputTextFlags_EnterReturnsTrue);
-        if ((dialog_button("OK") || go) && a->path_input[0]) {
+        if ((dialog_main("OK") || go) && a->path_input[0]) {
             ImGui::CloseCurrentPopup();
             char chosen[sizeof a->path_input];
             SDL_strlcpy(chosen, a->path_input, sizeof chosen);
@@ -996,7 +1009,7 @@ static void popups(App *a) {
     if (ImGui::BeginPopupModal(NAMES[POPUP_OVERWRITE], NULL, fl)) {
         ImGui::Text("\"%s\" already exists. Replace it?", a->overwrite_path ? app_basename(a->overwrite_path) : "");
         ImGui::Spacing();
-        if (dialog_button("Replace")) { ImGui::CloseCurrentPopup(); if (a->overwrite_path) save_to(a, a->overwrite_path); }
+        if (dialog_main("Replace")) { ImGui::CloseCurrentPopup(); if (a->overwrite_path) save_to(a, a->overwrite_path); }
         ImGui::SameLine();
         if (dialog_button("Cancel") || esc) { ImGui::CloseCurrentPopup(); a->next = NEXT_NONE; }
         ImGui::EndPopup();
@@ -1020,7 +1033,7 @@ static void popups(App *a) {
             ImGui::SameLine(em * 11.0f);
             ImGui::TextUnformatted(KEYS[i][1]);
         }
-        if (dialog_button("Close") || esc) ImGui::CloseCurrentPopup();
+        if (dialog_main("Close") || esc) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 }
@@ -1044,6 +1057,12 @@ static void set_cursor(App *a, bool over) {
 
 static void settle(void *user) { ed_settle(((App *)user)->ed); }
 
+/* The whole window without a rectangle. */
+static void fill(SDL_Renderer *ren, ImU32 colour, const SDL_FRect *where) {
+    SDL_SetRenderDrawColor(ren, (Uint8)(colour >> IM_COL32_R_SHIFT), (Uint8)(colour >> IM_COL32_G_SHIFT), (Uint8)(colour >> IM_COL32_B_SHIFT), 255);
+    if (where) SDL_RenderFillRect(ren, where); else SDL_RenderClear(ren);
+}
+
 /* Build and draw one frame. Returns true when another one is needed soon. */
 static bool frame(App *a) {
     ImGuiIO &io = ImGui::GetIO();
@@ -1053,14 +1072,19 @@ static bool frame(App *a) {
 
     menu_bar(a);
     const ImGuiViewport *vp = ImGui::GetMainViewport();
-    const float em = ImGui::GetFontSize(), bar = ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y;
+    const float em = ImGui::GetFontSize(), bar = SDL_ceilf(SDL_max(ImGui::GetFrameHeight() * 1.2f, ImGui::GetStyle().WindowMinSize.y)), gap = theme_gap();
     const ImVec2 o = vp->WorkPos, s = vp->WorkSize;
-    const float lw = em * 7.0f, rw = em * 19.0f;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-    ImGui::SetNextWindowPos(o); ImGui::SetNextWindowSize(ImVec2(lw, SDL_max(1.0f, s.y - bar)));
+    const float lw = SDL_roundf(em * 7.5f), rw = SDL_roundf(em * 19.0f);
+    /* Cards with gaps between them. The space for the picture is what is left. */
+    const float tall = SDL_max(1.0f, s.y - bar - gap * 3), across = SDL_max(1.0f, s.x - lw - rw - gap * 4);
+    ImGui::SetNextWindowPos(ImVec2(o.x + gap, o.y + gap)); ImGui::SetNextWindowSize(ImVec2(lw, tall));
     if (ImGui::Begin("tools", NULL, PANEL)) tool_panel(a);
     ImGui::End();
-    ImGui::SetNextWindowPos(ImVec2(o.x + s.x - rw, o.y)); ImGui::SetNextWindowSize(ImVec2(rw, SDL_max(1.0f, s.y - bar)));
+    ImGui::SetNextWindowPos(ImVec2(o.x + s.x - rw - gap, o.y + gap)); ImGui::SetNextWindowSize(ImVec2(rw, tall));
+    /* Keep room for the scroll bar: if it narrowed the panel, the colours would
+     * shrink, everything would fit again and the bar would flicker. */
+    const float side_pad = ImGui::GetStyle().WindowPadding.x;
+    ImGui::SetNextWindowContentSize(ImVec2(rw - side_pad - SDL_max(side_pad, ImGui::GetStyle().ScrollbarSize + side_pad * 0.4f), 0));
     if (ImGui::Begin("side", NULL, PANEL)) {
         ImGui::BeginDisabled(ie_doc_in_stroke(a->doc) || a->dialog != DIALOG_NONE);
         colour_and_brush(a);
@@ -1068,14 +1092,15 @@ static bool frame(App *a) {
         ImGui::EndDisabled();
     }
     ImGui::End();
-    ImGui::SetNextWindowPos(ImVec2(o.x, o.y + s.y - bar)); ImGui::SetNextWindowSize(ImVec2(s.x, bar));
+    ImGui::SetNextWindowPos(ImVec2(o.x + gap, o.y + s.y - bar - gap)); ImGui::SetNextWindowSize(ImVec2(SDL_max(1.0f, s.x - gap * 2), bar));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ImGui::GetStyle().WindowPadding.x * 1.3f, SDL_floorf((bar - em) * 0.5f)));
     if (ImGui::Begin("status", NULL, PANEL | ImGuiWindowFlags_NoScrollbar)) status_bar(a);
     ImGui::End();
     ImGui::PopStyleVar();
     const matws_host mat = material_host(a);
     if (matws_is_open(a->material) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !a->popup_open && !in_canvas(a, io.MousePos.x, io.MousePos.y) &&
-        io.MousePos.x < o.x + s.x - rw && io.MousePos.x >= o.x + lw) ed_settle(a->ed);
-    a->area = SDL_FRect{ o.x + lw, o.y, SDL_max(1.0f, s.x - lw - rw), SDL_max(1.0f, s.y - bar) };
+        io.MousePos.x < o.x + s.x - rw - gap && io.MousePos.x >= o.x + lw + gap) ed_settle(a->ed);
+    a->area = SDL_FRect{ o.x + lw + gap * 2, o.y + gap, across, tall };
     const bool moving = matws_frame(a->material, &mat, a->area);
     popups(a);
     ed_popups(a->ed);
@@ -1088,7 +1113,7 @@ static bool frame(App *a) {
 
     const float share = matws_canvas_share(a->material);
     if (share != a->canvas_share) { a->canvas_share = share; a->fit_wanted = true; }
-    a->area.w = SDL_max(1.0f, a->area.w * share);
+    a->area.w = SDL_max(1.0f, a->area.w * share - (share < 1.0f ? gap : 0));
     /* The view follows the active layer: a normal layer shows the normal map. */
     const ie_layer_props *active = ie_doc_layer(a->doc, ie_doc_active(a->doc));
     if (active) ie_doc_set_view_channel(a->doc, ie_doc_layer_channel(a->doc, ie_doc_active(a->doc)));
@@ -1116,11 +1141,13 @@ static bool frame(App *a) {
         }
         dl->PopClipRect();
     }
+    if (share > 0.0f) theme_round_corners(ImGui::GetBackgroundDrawList(), ImVec2(a->area.x, a->area.y), ImVec2(a->area.x + a->area.w, a->area.y + a->area.h));
     ImGui::Render();
 
     SDL_SetRenderScale(a->ren, 1.0f, 1.0f);
-    SDL_SetRenderDrawColor(a->ren, 43, 43, 46, 255);
-    SDL_RenderClear(a->ren);
+    fill(a->ren, theme_backdrop(), NULL);
+    const SDL_FRect picture = { SDL_roundf(a->area.x * k), SDL_roundf(a->area.y * k), SDL_roundf(a->area.w * k), SDL_roundf(a->area.h * k) };
+    if (share > 0.0f) fill(a->ren, theme_canvas(), &picture);
     const bool pending = canvas_draw(a->view, a->doc);
     ai_ui_draw(a->view, a->doc, SDL_FRect{ SDL_roundf(a->area.x * k), SDL_roundf(a->area.y * k), SDL_roundf(a->area.w * k), SDL_roundf(a->area.h * k) });
     ed_draw_selection(a->ed);
@@ -1135,7 +1162,7 @@ static void apply_scale(App *a) {
     /* Window coordinates already include the pixel density on some systems. */
     const float s = SDL_GetWindowDisplayScale(a->win) / density(a);
     ImGuiStyle st;
-    ImGui::StyleColorsDark(&st);
+    theme_apply(&st);
     st.FontSizeBase = 15.0f;
     if (s > 0.0f) { st.ScaleAllSizes(s); st.FontScaleDpi = s; }
     ImGui::GetStyle() = st;

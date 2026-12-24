@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "material_ws.h"
+#include "theme.h"
 
 #include "bake_job.h"
 #include "edit_tools.h"
@@ -106,6 +107,7 @@ struct matws {
     bool           ktx2;
     char          *export_dir;
     bool           ask_replace;
+    int            tab;
     int            replace_count;
 };
 
@@ -966,7 +968,7 @@ static void viewport(matws *m, const matws_host *h, ImVec2 size) {
     }
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const ImVec2 end(at.x + size.x, at.y + size.y);
-    if (m->tex) dl->AddImage((ImTextureID)(intptr_t)m->tex, at, end);
+    if (m->tex) dl->AddImageRounded((ImTextureID)(intptr_t)m->tex, at, end, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, ImGui::GetStyle().ImageRounding);
     ie_hit hit;
     if (hovered && m->paint_mode && h->can_paint && pick(m, mx, my, &hit)) {
         const float r = dab_radius(m, h, &hit) / (2 * SDL_tanf(s->fov * 0.5f) * hit.t / (float)s->height) / k;
@@ -1047,7 +1049,7 @@ static void tab_channels(matws *m, const matws_host *h) {
     ImGui::PopItemWidth();
     ImGui::Checkbox("Repeats at the edges", &m->normal_wrap);
     ImGui::SameLine();
-    if (ImGui::Button("Make normal layer")) make_normals(m, h);
+    if (theme_primary("Make normal layer", ImVec2(0, 0))) make_normals(m, h);
     ImGui::SetItemTooltip("From the height channel, or from the colour's brightness when there is no height");
 }
 
@@ -1225,7 +1227,7 @@ static void tab_bake(matws *m, const matws_host *h) {
     }
     const bool ready = m->mesh && m->mesh->has_uv && m->bvh && (m->bake_kind != IE_BAKE_NORMAL || m->detail_bvh);
     ImGui::BeginDisabled(!ready);
-    if (ImGui::Button("Bake to a new layer")) {
+    if (theme_primary("Bake to a new layer", ImVec2(0, 0))) {
         ie_bake_desc d;
         SDL_zero(d);
         d.kind = m->bake_kind;
@@ -1265,7 +1267,7 @@ static void tab_export(matws *m, const matws_host *h) {
     base_name(h->path, name, sizeof name);
     for (int i = 0; i < n; i++) ImGui::BulletText("%s%s.%s", name, f[i].suffix, m->ktx2 ? "ktx2" : "png");
     ImGui::BeginDisabled(n == 0);
-    if (ImGui::Button("Export textures...")) ask_file(m, h, FILE_EXPORT);
+    if (theme_primary("Export textures...", ImVec2(0, 0))) ask_file(m, h, FILE_EXPORT);
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Export model with textures (.glb)...")) ask_file(m, h, FILE_EXPORT_GLB);
@@ -1279,7 +1281,7 @@ static void popups(matws *m, const matws_host *h) {
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("Replace textures?", NULL, fl)) {
         ImGui::Text("%d of these files already exist in this folder.", m->replace_count);
-        if (ImGui::Button("Replace")) { ImGui::CloseCurrentPopup(); export_now(m, h, true); }
+        if (theme_primary("Replace", ImVec2(0, 0))) { ImGui::CloseCurrentPopup(); export_now(m, h, true); }
         ImGui::SameLine();
         if (ImGui::Button("Cancel") || esc) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -1291,7 +1293,7 @@ static void popups(matws *m, const matws_host *h) {
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 30);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         const bool enter = ImGui::InputText("##path", m->typed, sizeof m->typed, ImGuiInputTextFlags_EnterReturnsTrue);
-        if ((ImGui::Button("OK") || enter) && m->typed[0]) {
+        if ((theme_primary("OK", ImVec2(0, 0)) || enter) && m->typed[0]) {
             const int kind = m->ask_path;
             m->ask_path = FILE_NONE;
             ImGui::CloseCurrentPopup();
@@ -1325,13 +1327,12 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
     finish_bake(m, h);
     const bool more = update_3d(m, h);
 
-    const float share = matws_canvas_share(m), grip = 6;
+    const float share = matws_canvas_share(m), grip = theme_gap();
     const float x0 = area.x + area.w * share;
     const ImGuiWindowFlags fl = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     if (m->layout == 0) {                /* only a small bar, to get back */
-        ImGui::SetNextWindowPos(ImVec2(area.x + area.w, area.y), ImGuiCond_Always, ImVec2(1, 0));
+        ImGui::SetNextWindowPos(ImVec2(area.x + area.w - grip, area.y + grip), ImGuiCond_Always, ImVec2(1, 0));
         ImGui::SetNextWindowSize(ImVec2(0, 0));
     } else {
         ImGui::SetNextWindowPos(ImVec2(x0, area.y));
@@ -1339,9 +1340,10 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
     }
     if (ImGui::Begin("material", NULL, fl | (m->layout == 0 ? ImGuiWindowFlags_AlwaysAutoResize : 0))) {
         static const char *const LAYOUTS[] = { "Image", "Both", "Model" };
-        for (int i = 0; i < 3; i++) { if (i) ImGui::SameLine(); if (ImGui::RadioButton(LAYOUTS[i], m->layout == i)) m->layout = i; }
+        theme_segments("##layout", LAYOUTS, 3, &m->layout, m->layout == 0 ? ImGui::GetFontSize() * 14.0f : 0);
         if (m->layout != 0) {
             ImGui::SameLine(0, ImGui::GetFontSize() * 1.5f);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + SDL_roundf(ImGui::GetFontSize() * 0.2f));
             ImGui::Checkbox("Paint on model", &m->paint_mode);
             ImGui::SetItemTooltip("Left button paints with the current brush on the active layer.\nRight button or Alt turns the view, middle button moves it, the wheel zooms, Shift moves the light.");
             const float left = ImGui::GetContentRegionAvail().y;
@@ -1349,17 +1351,13 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
             if (ImGui::BeginChild("viewport", view, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) viewport(m, h, view);
             ImGui::EndChild();
             ImGui::BeginDisabled(ie_doc_in_stroke(h->doc) || h->busy);
-            if (ImGui::BeginTabBar("tabs")) {
-                static const struct { const char *name; void (*draw)(matws *, const matws_host *); } TABS[] = {
-                    { "Channels", tab_channels }, { "Model", tab_model }, { "Shader", tab_shader }, { "Bake", tab_bake }, { "Export", tab_export } };
-                for (int i = 0; i < (int)SDL_arraysize(TABS); i++) {
-                    if (!ImGui::BeginTabItem(TABS[i].name)) continue;
-                    if (ImGui::BeginChild("tab")) TABS[i].draw(m, h);
-                    ImGui::EndChild();
-                    ImGui::EndTabItem();
-                }
-                ImGui::EndTabBar();
-            }
+            static const char *const TABS[] = { "Channels", "Model", "Shader", "Bake", "Export" };
+            static void (*const DRAW[])(matws *, const matws_host *) = { tab_channels, tab_model, tab_shader, tab_bake, tab_export };
+            theme_segments("##tabs", TABS, (int)SDL_arraysize(TABS), &m->tab, 0);
+            ImGui::PushID(m->tab);       /* each tab keeps its own scroll position */
+            if (ImGui::BeginChild("tab")) DRAW[m->tab](m, h);
+            ImGui::EndChild();
+            ImGui::PopID();
             ImGui::EndDisabled();
         }
         popups(m, h);
@@ -1370,15 +1368,20 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
         ImGui::SetNextWindowSize(ImVec2(grip, area.h));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
         if (ImGui::Begin("grip", NULL, fl)) {
             ImGui::InvisibleButton("##grip", ImVec2(grip, SDL_max(1.0f, area.h)));
-            if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            const bool held = ImGui::IsItemHovered() || ImGui::IsItemActive();
+            if (held) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            const float my = area.y + area.h * 0.5f, half = SDL_min(area.h * 0.5f, ImGui::GetFontSize() * 1.5f), in = grip * 0.25f;
+            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x0 - grip + in, my - half), ImVec2(x0 - in, my + half),
+                ImGui::GetColorU32(held ? ImGuiCol_SeparatorActive : ImGuiCol_ScrollbarGrab), grip);
             if (ImGui::IsItemActive() && area.w > 1) m->split = SDL_clamp((ImGui::GetIO().MousePos.x - area.x) / area.w, 0.1f, 0.8f);
         }
         ImGui::End();
+        ImGui::PopStyleColor();
         ImGui::PopStyleVar(2);
     }
-    ImGui::PopStyleVar();
     /* Typing waits a moment before it compiles, so keep frames coming until then. */
     return more || m->playing || m->stroking || m->bake || (m->text_dirty && m->r) || m->mesh_new;
 }

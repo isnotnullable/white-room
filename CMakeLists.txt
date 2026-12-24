@@ -183,7 +183,7 @@ if(IE_BUILD_APP)
       set_tests_properties(render3d PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 
-    add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c
+    add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/theme.cpp src/app/files.c src/app/canvas.c
       src/app/edit_tools.cpp src/app/fonts.c src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
       src/app/print_ui.cpp src/app/print_job.c)

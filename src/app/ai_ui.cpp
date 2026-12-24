@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "ai_ui.h"
+#include "theme.h"
 
 #include <stdlib.h>
 
@@ -1002,7 +1003,7 @@ static void panel(ie_doc *d, bool idle) {
         options(d, at >= 0 ? &g.model[at] : NULL);
         ImGui::Spacing();
         ImGui::BeginDisabled(at < 0 || !idle || ie_doc_in_stroke(d));
-        if (ImGui::Button(at >= 0 && leaves(&g.model[at]) ? "Run..." : "Run", ImVec2(em * 8.0f, 0))) start(d, at);
+        if (theme_primary(at >= 0 && leaves(&g.model[at]) ? "Run..." : "Run", ImVec2(em * 8.0f, 0))) start(d, at);
         ImGui::EndDisabled();
         if (endless) ImGui::EndDisabled();
         if (ie_doc_local_only(d)) { ImGui::SameLine(); ImGui::TextDisabled("Local only"); }
@@ -1056,7 +1057,7 @@ static void ask(bool idle) {
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
     ImGui::BeginDisabled(why != NULL);
-    if (ImGui::Button("Send", ImVec2(em * 7.0f, 0))) {
+    if (theme_primary("Send", ImVec2(em * 7.0f, 0))) {
         for (int i = 0; g.remember && i < AI_MAX_CONNECTIONS; i++) if (!g.trusted[i][0]) { SDL_strlcpy(g.trusted[i], r->conn_id, sizeof g.trusted[i]); break; }
         accept(r);
         ImGui::CloseCurrentPopup();
@@ -1193,7 +1194,7 @@ static void downloads(void) {
                 ImGui::PopTextWrapPos();
                 if (!SDL_strncmp(m->license_url, "https://", 8) && ImGui::Button("Read the licence")) SDL_OpenURL(m->license_url);
                 ImGui::SameLine();
-                if (ImGui::Button("Agree and download") && !g.download) {
+                if (theme_primary("Agree and download", ImVec2(0, 0)) && !g.download) {
                     char path[1300];
                     SDL_snprintf(path, sizeof path, "%s/%s", g.set.models_dir, m->file);
                     g.download = !SDL_strncmp(m->url, "https://", 8) && SDL_strlen(m->sha256) == 64 ? ai_job_download(m->url, path, m->sha256, m->bytes, g.wake) : NULL;
