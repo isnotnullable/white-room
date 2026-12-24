@@ -5,6 +5,7 @@
 
 #include <stdlib.h>
 
+#include "font_list.h"
 #include "fonts.h"
 #include "imgui.h"
 
@@ -201,6 +202,7 @@ void ed_free(Editor *e) {
     SDL_free(e->clip);
     SDL_free(e->ants); SDL_free(e->ants_a); SDL_free(e->ants_b);
     SDL_free(e);
+    font_list_forget();
     fonts_quit();
 }
 
@@ -1035,22 +1037,7 @@ static void text_options(Editor *e) {
         return;
     }
     if (e->font == -2) e->font = fonts_default();
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo("##font", e->font >= 0 ? fonts_name(e->font) : "Built in", ImGuiComboFlags_HeightLarge)) {
-        static char filter[64];
-        if (ImGui::IsWindowAppearing()) filter[0] = 0;
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##filter", "Search fonts", filter, sizeof filter);
-        for (int i = -1; i < fonts_count(); i++) {
-            const char *name = i >= 0 ? fonts_name(i) : "Built in";
-            if (filter[0] && !SDL_strcasestr(name, filter)) continue;
-            ImGui::PushID(i);
-            if (ImGui::Selectable(name, i == e->font)) { e->font = i; changed = true; }
-            if (ImGui::IsWindowAppearing() && i == e->font) ImGui::SetScrollHereY();
-            ImGui::PopID();
-        }
-        ImGui::EndCombo();
-    }
+    changed |= font_list(e->h.ren, e->h.density, &e->font);
     changed |= ImGui::SliderFloat("Size", &e->text.size, 4, 1000, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
     changed |= ImGui::SliderFloat("Line height", &e->text.line, 0.5f, 3, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     changed |= ImGui::Combo("Align", &e->text.align, "Left\0Centre\0Right\0");

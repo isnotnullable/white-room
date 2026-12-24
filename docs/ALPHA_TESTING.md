@@ -36,7 +36,9 @@ If the picture area looks wrong, start with `--renderer software`.
    Esc goes back.
 9. Crop (C), and try Image size, Canvas size and the turns in the Image menu.
 10. Draw a gradient (D), clone from another spot (S, Alt+click sets the spot),
-   and write text (X). Click a text again to change it.
+   and write text (X). Click a text again to change it. The font list shows each
+   name in its own font. Point at one to see all its characters, and turn the
+   mouse wheel with Shift held for the next page.
 11. Add an adjustment layer (curves, levels, hue and others) with Adjust. With a
    selection it starts out limited to that area.
 12. Add a mask and paint: light colours show the layer, dark ones hide it. The M

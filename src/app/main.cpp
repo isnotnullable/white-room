@@ -14,6 +14,7 @@
 #include "colour_panel.h"
 #include "edit_tools.h"
 #include "files.h"
+#include "font_list.h"
 #include "material_ws.h"
 #include "theme.h"
 #include "print_ui.h"
@@ -656,6 +657,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         canvas_rebuild(a->view);
         matws_textures_lost(a->material);
         print_ui_textures_lost();
+        font_list_forget();
         ImGui_ImplSDLRenderer3_DestroyDeviceObjects();
         break;
     default: break;
@@ -1168,7 +1170,7 @@ static bool frame(App *a) {
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), a->ren);
     SDL_RenderPresent(a->ren);
     update_title(a);
-    return pending || moving || print_ui_waiting();
+    return pending || moving || print_ui_waiting() || font_list_busy();
 }
 
 static void apply_scale(App *a) {

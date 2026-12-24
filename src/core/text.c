@@ -2,6 +2,7 @@
 /* Text to pixels: one glyph per character, left to right, with the font's
  * kerning. No shaping, so scripts that join or reorder letters come out plain. */
 #include "doc_internal.h"
+#include "ie/ie_font.h"
 #include "truetype.h"
 
 #include <math.h>
@@ -9,23 +10,11 @@
 #include <string.h>
 
 bool ie_font_ok(const uint8_t *font, size_t len, int index) {
-    tt_font *f = tt_open(font, len, index);
-    const bool ok = f && tt_glyph(f, 'A') > 0;
-    tt_close(f);
+    ie_font *f = ie_font_open(font, len, index);
+    /* Counting every character is slow, and nearly every font has this one. */
+    const bool ok = f && (ie_font_can_write(f, "A") || ie_font_chars(f, NULL, 0) > 0);
+    ie_font_close(f);
     return ok;
-}
-
-/* Next character; damaged bytes read as U+FFFD. */
-static uint32_t next_char(const char **p) {
-    const unsigned char *s = (const unsigned char *)*p;
-    const int n = s[0] < 0x80 ? 1 : (s[0] & 0xE0) == 0xC0 ? 2 : (s[0] & 0xF0) == 0xE0 ? 3 : (s[0] & 0xF8) == 0xF0 ? 4 : 0;
-    uint32_t c = n == 1 ? s[0] : n ? s[0] & (0x7Fu >> n) : 0;
-    for (int i = 1; i < n; i++) {
-        if ((s[i] & 0xC0) != 0x80) { *p += i; return 0xFFFD; }
-        c = c << 6 | (s[i] & 0x3F);
-    }
-    *p += n ? n : 1;
-    return n ? c : 0xFFFD;
 }
 
 typedef struct glyph { int id; double x, y; } glyph;
@@ -48,12 +37,12 @@ layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font
             double x = 0;
             while (*p && *p != '\n') {
                 const char *q = p;
-                uint32_t c = next_char(&q);
+                uint32_t c = tt_next_char(&q);
                 p = q;
                 if (c == '\r') continue;
                 if (c == '\t') c = ' ';
                 const int id = tt_glyph(f, c);
-                const uint32_t nc = *q && *q != '\n' ? next_char(&q) : 0;
+                const uint32_t nc = *q && *q != '\n' ? tt_next_char(&q) : 0;
                 g[n].id = id; g[n].x = x; g[n].y = y;
                 n++;
                 x += tt_advance(f, t->size, id, nc ? tt_glyph(f, nc) : 0);

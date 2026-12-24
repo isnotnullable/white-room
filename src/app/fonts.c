@@ -8,9 +8,8 @@ typedef struct font { char *name, *path; int index; } font;
 static font   *g_fonts;
 static int     g_count, g_cap;
 static bool    g_ready;
-static uint8_t *g_data;
-static size_t  g_len;
-static int     g_loaded = -1;
+typedef struct slot { uint8_t *data; size_t len; const char *path; } slot;
+static slot    g_used, g_seen;
 
 static unsigned r16(const uint8_t *p) { return (unsigned)(p[0] << 8 | p[1]); }
 static uint32_t r32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
@@ -146,26 +145,35 @@ int fonts_default(void) {
     return -1;
 }
 
-const uint8_t *fonts_load(int i, size_t *len, int *index) {
-    if (i < 0 || i >= fonts_count()) return NULL;
-    if (g_loaded != i) {
-        SDL_free(g_data);
-        g_loaded = -1;
-        g_data = (uint8_t *)SDL_LoadFile(g_fonts[i].path, &g_len);
-        if (!g_data) return NULL;
-        g_loaded = i;
-    }
-    *len = g_len;
-    *index = g_fonts[i].index;
-    return g_data;
+static void drop(slot *s) {
+    SDL_free(s->data);
+    SDL_zerop(s);
 }
+
+/* Fonts of one collection share the file, so go by its path. */
+static const uint8_t *load(slot *s, int i, size_t *len, int *index) {
+    if (i < 0 || i >= fonts_count()) return NULL;
+    if (!s->data || SDL_strcmp(s->path, g_fonts[i].path)) {
+        drop(s);
+        s->data = (uint8_t *)SDL_LoadFile(g_fonts[i].path, &s->len);
+        if (!s->data) return NULL;
+        s->path = g_fonts[i].path;
+    }
+    *len = s->len;
+    *index = g_fonts[i].index;
+    return s->data;
+}
+
+const uint8_t *fonts_load(int i, size_t *len, int *index) { return load(&g_used, i, len, index); }
+const uint8_t *fonts_peek(int i, size_t *len, int *index) { return load(&g_seen, i, len, index); }
+void fonts_peek_done(void) { drop(&g_seen); }
 
 void fonts_quit(void) {
     for (int i = 0; i < g_count; i++) { SDL_free(g_fonts[i].name); SDL_free(g_fonts[i].path); }
     SDL_free(g_fonts);
-    SDL_free(g_data);
-    g_fonts = NULL; g_data = NULL;
+    drop(&g_used);
+    drop(&g_seen);
+    g_fonts = NULL;
     g_count = g_cap = 0;
-    g_loaded = -1;
     g_ready = false;
 }

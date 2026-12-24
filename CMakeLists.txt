@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(img_edit_modern VERSION 0.10.1 LANGUAGES C CXX)
+project(img_edit_modern VERSION 0.11.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
@@ -43,6 +43,7 @@ add_library(ie_core STATIC
   src/core/layers.c
   src/core/select.c
   src/core/text.c
+  src/core/font.c
   src/core/io.c
   src/core/formats.c
   src/core/ccitt.c
@@ -190,7 +191,7 @@ if(IE_BUILD_APP)
 
     add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c
       src/app/colour_panel.cpp src/app/theme.cpp
-      src/app/edit_tools.cpp src/app/fonts.c src/app/material_ws.cpp src/app/bake_job.c
+      src/app/edit_tools.cpp src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
       src/app/print_ui.cpp src/app/print_job.c)
     target_compile_options(img_edit_modern PRIVATE ${IE_WARNINGS})

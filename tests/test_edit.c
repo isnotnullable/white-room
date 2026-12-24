@@ -2,6 +2,7 @@
 /* Groups, masks, adjustments, selections, geometry, gradients and text. */
 #include "ie/ie_canvas.h"
 #include "ie/ie_edit.h"
+#include "ie/ie_font.h"
 #include "ie/ie_io.h"
 
 #include <math.h>
@@ -431,6 +432,40 @@ static void test_text(void) {
     round_trip(d, start, 600, 300);
     free(start); free(font);
     ie_doc_free(d);
+}
+
+static int ink(const uint8_t *p, int w, int h) {
+    int n = 0;
+    for (int i = 0; i < w * h; i++) n += p[i] > 127;
+    return n;
+}
+
+static void test_font_looks(void) {
+    size_t n = 0;
+    uint8_t *font = read_font(&n);
+    if (!font) return;
+    ie_font *f = ie_font_open(font, n, 0);
+    CHECK(f && !ie_font_open(font, n / 2, 0) && !ie_font_open(font, 20, 0) && !ie_font_open((const uint8_t *)"ttcf12345678", 12, 5));
+    static uint32_t c[70000];
+    const size_t all = ie_font_chars(f, c, 70000);
+    CHECK(all > 500 && all < 70000 && ie_font_chars(f, NULL, 0) == all);
+    CHECK(c[0] == 'A' && c[25] == 'Z' && c[26] == 'a' && c[52] == '0' && c[62] == '!' && c[94] == 0xA1);
+    size_t twice = 0;
+    for (size_t i = 95; i < all; i++) twice += c[i] <= c[i - 1];
+    CHECK(twice == 0);
+    CHECK(ie_font_can_write(f, "Test Sans 1") && !ie_font_can_write(f, "\xF3\xB0\x80\x80"));
+    static uint8_t a[300 * 60], b[300 * 60];                /* with a border that must stay empty */
+    const float end = ie_font_line(f, 24, "HH", 5, a + 300 * 10, 300, 40, 300);
+    CHECK(end > 30 && end < 60 && ink(a, 300, 60) > 100 && ink(a, 300, 10) == 0 && ink(a + 300 * 50, 300, 10) == 0);
+    ie_font_line(f, 400, "Hg", 0, b + 300 * 10, 300, 40, 300);          /* too tall: made to fit */
+    CHECK(ink(b, 300, 60) > 100 && ink(b, 300, 10) == 0 && ink(b + 300 * 50, 300, 10) == 0);
+    memset(a, 0, sizeof a);
+    ie_font_cell(f, 200, 'W', a + 300 * 10 + 10, 40, 40, 300);
+    int out = 0;
+    for (int y = 0; y < 60; y++) for (int x = 0; x < 300; x++) out += a[y * 300 + x] && (x < 10 || x >= 50 || y < 10 || y >= 50);
+    CHECK(out == 0 && ink(a, 300, 60) > 100);
+    ie_font_close(f);
+    free(font);
 }
 
 static void test_project_file(void) {
@@ -940,6 +975,7 @@ int main(void) {
     test_transform();
     test_canvas();
     test_text();
+    test_font_looks();
     test_project_file();
     test_wrap_editing();
     test_infinite_editing();
