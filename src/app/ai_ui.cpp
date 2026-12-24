@@ -636,7 +636,7 @@ static void put_in_doc(ie_doc *d, Row *r) {
         /* It would cover the result. "Run again" brings it back. */
         if (task == IE_TASK_INPAINT || task == IE_TASK_FILTER) mask_drop();
         if (task == IE_TASK_SEAMLESS) say("Make seamless finished, as a new layer. The Image menu can turn this into a seamless canvas to see it repeat.");
-        else say("%s finished. The result is a new layer%s.", short_name(r), n > 1 ? " for each map. See them on a model in View > Material and shader workspace" : "");
+        else say("%s finished. The result is a new layer%s.", short_name(r), n > 1 ? " for each map. Press F6 to see them on a model" : "");
     } else SDL_strlcpy(r->error, "The result could not be added: the layer limit was reached or memory ran out. It can be opened as a new image.", sizeof r->error);
 }
 
