@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
 # The oldest macOS the program starts on. Has no effect elsewhere.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET 15.1 CACHE STRING "Oldest supported iOS")
+endif()
 set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "Oldest supported macOS")
 project(whiteroom VERSION 0.16.1 LANGUAGES C CXX)
 
@@ -33,7 +36,7 @@ if(ANDROID OR IOS OR IE_PHONE_PREVIEW)
   set(IE_MOBILE ON)
 endif()
 if(IOS)
-  add_compile_definitions(IE_MSL_IOS=1)
+  add_compile_definitions(IE_MSL_IOS=1 IE_ORT_LINKED=1)
 endif()
 
 # ---- core: no OS windowing or GPU calls ----

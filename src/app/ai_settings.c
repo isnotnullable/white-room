@@ -307,7 +307,10 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
 }
 
 bool ai_runtime_present(const ai_settings *s) {
-#if defined(__ANDROID__)
+#if defined(IE_ORT_LINKED)
+    (void)s;
+    return true;
+#elif defined(__ANDROID__)
     static int found = -1;                 /* it comes with the app, under a name the system resolves */
     (void)s;
     if (found < 0) found = SDL_LoadObject(RUNTIME) != NULL;

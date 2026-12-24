@@ -6,7 +6,8 @@ set -eu
 apk=$1 out=$2 app=io.github.isnotnullable.whiteroom
 mkdir -p "$out"
 shot() { sleep "${2:-2}"; adb exec-out screencap -p > "$out/$1.png"; }
-running() { adb shell pidof $app > /dev/null || { echo "The app is gone after: $1"; adb logcat -d > "$out/log.txt"; exit 1; }; }
+running() { adb shell pidof $app > /dev/null || { echo "The app is gone after: $1"; adb logcat -d > "$out/log.txt"
+  grep -E " (SDL|AndroidRuntime|DEBUG|libc|ActivityManager) *:|SDL/" "$out/log.txt" | tail -80; exit 1; }; }
 start() { adb shell am start -W -n $app/.WhiteRoomActivity; }
 
 adb install -r "$apk"

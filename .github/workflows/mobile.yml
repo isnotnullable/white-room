@@ -53,12 +53,12 @@ jobs:
       - name: Build for the simulator
         run: |
           cmake -S . -B sim -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DIE_BUILD_TESTS=OFF
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DIE_BUILD_TESTS=OFF
           cmake --build sim --config Release --target whiteroom -- -quiet CODE_SIGNING_ALLOWED=NO
       - name: Build for a phone
         run: |
           cmake -S . -B phone -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DIE_BUILD_TESTS=OFF
+            -DIE_BUILD_TESTS=OFF
           cmake --build phone --config Release --target whiteroom -- -quiet CODE_SIGNING_ALLOWED=NO
           mkdir Payload && cp -R phone/Release-iphoneos/WhiteRoom.app Payload/
           zip -qr whiteroom-unsigned.ipa Payload

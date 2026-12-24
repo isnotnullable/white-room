@@ -43,6 +43,16 @@ foreach(p ${IE_PROVIDERS})
   endif()
   list(APPEND IE_PROVIDER_TARGETS ie_provider_${p})
 endforeach()
+if(IOS)
+  # Apps there cannot load a library that a person adds, so it is linked in.
+  include(FetchContent)
+  FetchContent_Declare(onnxruntime
+    URL https://download.onnxruntime.ai/pod-archive-onnxruntime-c-1.30.0.zip)
+  FetchContent_MakeAvailable(onnxruntime)
+  target_link_libraries(ie_infer PUBLIC ${onnxruntime_SOURCE_DIR}/onnxruntime.xcframework
+    "-weak_framework CoreML" "-framework CoreFoundation" "-framework Foundation" "-framework Network"
+    "-framework Security" "-framework SystemConfiguration" "-framework UIKit" c++)
+endif()
 configure_file(data/ai_models.json ${CMAKE_BINARY_DIR}/ai_models.json COPYONLY)
 
 if(IE_BUILD_TESTS AND IE_MOBILE)
