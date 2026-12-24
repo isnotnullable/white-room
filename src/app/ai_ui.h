@@ -12,8 +12,10 @@
 void ai_ui_init(SDL_Renderer *r);
 void ai_ui_shutdown(void);
 void ai_ui_menu(ie_doc *d);                       /* inside the main menu bar */
-/* Windows and dialogs, once per frame. `idle`: the document may be changed. */
-void ai_ui_windows(ie_doc *d, bool idle);
+/* Windows and dialogs, once per frame. `idle`: the document may be changed.
+ * `editing`: a transform or text is not applied yet; results wait for it, and
+ * `settle` applies it when a job starts. */
+void ai_ui_windows(ie_doc *d, bool idle, bool editing, void (*settle)(void *), void *user);
 bool ai_ui_covers(float x, float y);              /* one of the windows is there */
 void ai_ui_doc_replaced(void);                    /* call after the document was swapped */
 /* A text for the status bar, once, or NULL. */
@@ -27,10 +29,10 @@ const char *ai_ui_recipe_text(const char *recipe);
 bool    ai_ui_doc_wanted(void);
 ie_doc *ai_ui_take_doc(void);
 
-/* ---- the mask: 255 = regenerate, 0 = keep ---- */
+/* ---- the mask: 255 = regenerate, 0 = keep ----
+ * Without a painted mask the selection takes its place. */
 void ai_ui_mask_stroke(ie_doc *d, double x0, double y0, double x1, double y1, float diameter, bool erase);
 void ai_ui_mask_options(ie_doc *d);               /* for the tool panel */
-void ai_ui_use_mask(ie_doc *d, const uint8_t *a8);/* width * height bytes, for example a selection */
 void ai_ui_draw(const canvas *c, ie_doc *d, SDL_FRect area);     /* over the picture, renderer pixels */
 
 #endif

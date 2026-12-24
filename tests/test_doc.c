@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Documents, painting, history and file round trips. */
+#include "ie/ie_canvas.h"
+#include "ie/ie_edit.h"
 #include "ie/ie_doc.h"
 #include "ie/ie_io.h"
 
@@ -353,6 +355,27 @@ static void test_what_files_keep(void) {
     CHECK(ie_io_decode(bmp, sizeof bmp, NULL, NULL, err, sizeof err) == NULL);
 }
 
+/* Groups and the other kinds of canvas. */
+static void test_generated_places(void) {
+    uint8_t px[4 * 4 * 4], paper[4] = { 255, 255, 255, 255 };
+    memset(px, 255, sizeof px);
+    const ie_generated g = { "One", "{}", false, 1, 1, 4, 4, px };
+    ie_doc *d = ie_doc_new(8, 8);
+    CHECK(d && ie_doc_load_solid_layer(d, "Base", paper) && ie_doc_group_layer(d, 0, "Group"));
+    ie_doc_set_active(d, 0);
+    CHECK(ie_doc_add_generated(d, &g, 1, false, "Test") && ie_doc_active(d) == 1 && ie_doc_layer_depth(d, 1) == 1);
+    CHECK(ie_doc_undo(d) && ie_doc_layer_count(d) == 2);
+    ie_doc_set_active(d, 0);
+    CHECK(ie_doc_add_generated(d, &g, 1, true, "Test"));
+    CHECK(ie_doc_active(d) == 2 && ie_doc_layer_depth(d, 2) == 0 && ie_doc_layer(d, 2)->visible && !ie_doc_layer(d, 1)->visible);
+    CHECK(ie_doc_undo(d) && ie_doc_layer_count(d) == 2 && ie_doc_layer(d, 1)->visible);
+    ie_doc_set_local_only(d, true);
+    ie_doc *e = ie_doc_to_infinite(d);
+    CHECK(e && ie_doc_local_only(e) && !ie_doc_add_generated(e, &g, 1, false, "Test"));
+    ie_doc_free(e);
+    ie_doc_free(d);
+}
+
 static void test_generated(void) {
     ie_doc *d = doc_white(300, 300);
     uint8_t px[4 * 4 * 4];
@@ -381,6 +404,7 @@ static void test_generated(void) {
 
 int main(void) {
     test_generated();
+    test_generated_places();
     test_tables();
     test_stroke();
     test_layers();

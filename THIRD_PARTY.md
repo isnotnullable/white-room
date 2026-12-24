@@ -5,7 +5,7 @@
 | SDL | 3.4.22 | zlib | fetched at configure time, or installed |
 | Dear ImGui | 1.93.1 | MIT | `third_party/imgui` |
 | ProggyClean and ProggyForever fonts | inside Dear ImGui | MIT | `third_party/imgui/imgui_draw.cpp` |
-| stb_rect_pack, stb_textedit, stb_truetype | inside Dear ImGui | MIT or public domain | `third_party/imgui` |
+| stb_rect_pack, stb_textedit, stb_truetype (also draws text layers) | inside Dear ImGui | MIT or public domain | `third_party/imgui` |
 | stb_image, stb_image_write | 2.34 and 1.19 | MIT or public domain | `third_party/stb` |
 | yyjson | 0.13.0 | MIT | `third_party/yyjson` |
 | ONNX Runtime | 1.32.0 | MIT | headers in `third_party/onnxruntime`; the library is loaded at run time when present |

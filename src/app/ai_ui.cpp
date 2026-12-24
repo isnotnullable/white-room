@@ -7,6 +7,8 @@
 
 #include "ai_jobs.h"
 #include "ai_settings.h"
+#include "ie/ie_canvas.h"
+#include "ie/ie_edit.h"
 #include "ie/ie_http.h"
 #include "ie/ie_run.h"
 #include "secrets.h"
@@ -39,7 +41,7 @@ struct Row {                       /* a job in the list */
     ie_image     base;             /* picture under an extended result */
     SDL_Texture *thumb;
     float        thumb_w, thumb_h;
-    bool         local_only;       /* the document was, so its results are too */
+    bool         local_only, repeats;  /* the document was, so its results are too */
     bool         hosted, described, accepted, stopped, settled, applied, opened;
     double       charged;
     char         error[512];
@@ -51,6 +53,8 @@ struct Listed { char conn_id[24]; char error[400]; bool done; };
 static struct {
     bool          ready, panel, models_window, focus_panel;
     SDL_Renderer *ren;
+    void        (*settle)(void *);
+    void         *settle_user;
     Uint32        wake;
     ai_settings   set;
     int           doc_serial;
@@ -258,6 +262,8 @@ static void poll_listing(void) {
 
 /* ---- the mask ---- */
 
+static bool joined(const ie_doc *d) { return ie_doc_mode(d) == IE_CANVAS_WRAP; }
+
 static void mask_drop(void) {
     SDL_free(g.mask);
     g.mask = NULL;
@@ -266,6 +272,7 @@ static void mask_drop(void) {
 
 static bool mask_ready(const ie_doc *d) {
     const int w = ie_doc_width(d), h = ie_doc_height(d);
+    if (w < 1 || h < 1) return false;                    /* infinite */
     if (g.mask && g.mask_w == w && g.mask_h == h) return true;
     mask_drop();
     g.mask = (uint8_t *)SDL_calloc((size_t)w, (size_t)h);
@@ -292,32 +299,58 @@ static void mask_bounds(void) {
 }
 
 void ai_ui_mask_stroke(ie_doc *d, double ax, double ay, double bx, double by, float diameter, bool erase) {
-    if (!mask_ready(d)) { say("Out of memory."); return; }
+    if (!mask_ready(d)) { say("There is not enough memory for a mask."); return; }
+    const bool wrap = joined(d);
+    const int w = g.mask_w, h = g.mask_h;
+    if (wrap) {                            /* start in the first repeat; the stroke may leave it */
+        const double kx = SDL_floor(ax / w) * w, ky = SDL_floor(ay / h) * h;
+        ax -= kx; bx -= kx; ay -= ky; by -= ky;
+    }
     const double r = SDL_max(diameter * 0.5, 0.75), dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
-    const double lim_w = g.mask_w, lim_h = g.mask_h;
-    const int x0 = (int)SDL_clamp(SDL_floor(SDL_min(ax, bx) - r), 0.0, lim_w), x1 = (int)SDL_clamp(SDL_ceil(SDL_max(ax, bx) + r) + 1, 0.0, lim_w);
-    const int y0 = (int)SDL_clamp(SDL_floor(SDL_min(ay, by) - r), 0.0, lim_h), y1 = (int)SDL_clamp(SDL_ceil(SDL_max(ay, by) + r) + 1, 0.0, lim_h);
+    const double lx = wrap ? -w : 0, hx = wrap ? 2.0 * w : w, ly = wrap ? -h : 0, hy = wrap ? 2.0 * h : h;
+    const int x0 = (int)SDL_clamp(SDL_floor(SDL_min(ax, bx) - r), lx, hx), x1 = (int)SDL_clamp(SDL_ceil(SDL_max(ax, bx) + r) + 1, lx, hx);
+    const int y0 = (int)SDL_clamp(SDL_floor(SDL_min(ay, by) - r), ly, hy), y1 = (int)SDL_clamp(SDL_ceil(SDL_max(ay, by) + r) + 1, ly, hy);
     for (int y = y0; y < y1; y++) {
-        uint8_t *row = g.mask + (size_t)y * (size_t)g.mask_w;
+        uint8_t *row = g.mask + (size_t)ie_floormod(y, h) * (size_t)w;
         for (int x = x0; x < x1; x++) {
             const double px = x + 0.5 - ax, py = y + 0.5 - ay;
             const double t = len2 > 0 ? SDL_clamp((px * dx + py * dy) / len2, 0.0, 1.0) : 0.0;
             const double ex = px - t * dx, ey = py - t * dy;
-            if (ex * ex + ey * ey <= r * r) row[x] = erase ? 0 : 255;
+            if (ex * ex + ey * ey <= r * r) row[ie_floormod(x, w)] = erase ? 0 : 255;
         }
     }
     if (!erase && x1 > x0 && y1 > y0) {
-        g.mask_x0 = SDL_min(g.mask_x0, x0); g.mask_x1 = SDL_max(g.mask_x1, x1);
-        g.mask_y0 = SDL_min(g.mask_y0, y0); g.mask_y1 = SDL_max(g.mask_y1, y1);
+        const bool over_x = x0 < 0 || x1 > w, over_y = y0 < 0 || y1 > h;
+        g.mask_x0 = over_x ? 0 : SDL_min(g.mask_x0, x0); g.mask_x1 = over_x ? w : SDL_max(g.mask_x1, x1);
+        g.mask_y0 = over_y ? 0 : SDL_min(g.mask_y0, y0); g.mask_y1 = over_y ? h : SDL_max(g.mask_y1, y1);
     }
     g.mask_dirty = true;
 }
 
-void ai_ui_use_mask(ie_doc *d, const uint8_t *a8) {
-    if (!mask_ready(d)) return;
-    SDL_memcpy(g.mask, a8, (size_t)g.mask_w * (size_t)g.mask_h);
-    mask_bounds();
+struct TileCopy { uint8_t *out; int w, h; };
+
+static void copy_a8(ie_tile_key k, const ie_tile *t, void *user) {
+    const TileCopy *c = (const TileCopy *)user;
+    if (k.level != 0 || ie_tile_format(t) != IE_FMT_A8 || k.tx < 0 || k.ty < 0) return;
+    const uint8_t *px = (const uint8_t *)ie_tile_data(t);
+    const int64_t x0 = k.tx * IE_TILE_SIZE, y0 = k.ty * IE_TILE_SIZE;
+    if (x0 >= c->w) return;
+    const size_t n = (size_t)SDL_min((int64_t)IE_TILE_SIZE, c->w - x0);
+    for (int y = 0; y < IE_TILE_SIZE && y0 + y < c->h; y++)
+        SDL_memcpy(c->out + (size_t)(y0 + y) * (size_t)c->w + x0, px + y * IE_TILE_SIZE, n);
 }
+
+/* What to regenerate, SDL_malloc'd: the painted mask, else the selection. */
+static uint8_t *take_mask(const ie_doc *d) {
+    const int w = ie_doc_width(d), h = ie_doc_height(d);
+    TileCopy c = { (uint8_t *)SDL_calloc((size_t)w, (size_t)h), w, h };
+    if (!c.out) return NULL;
+    if (!mask_empty() && g.mask_w == w && g.mask_h == h) SDL_memcpy(c.out, g.mask, (size_t)w * (size_t)h);
+    else ie_tile_store_foreach(ie_doc_selection(d), copy_a8, &c);
+    return c.out;
+}
+
+static bool nothing_marked(const ie_doc *d) { return mask_empty() && !ie_doc_has_selection(d); }
 
 void ai_ui_mask_options(ie_doc *d) {
     if (ImGui::Button("Clear")) mask_drop();
@@ -328,7 +361,7 @@ void ai_ui_mask_options(ie_doc *d) {
         mask_bounds();
     }
     ImGui::TextWrapped("Paint over what the AI tools should replace. Hold Shift to take some away. The mask is not part of the picture.");
-    if (ImGui::Button("Fill masked area...")) { g.panel = g.focus_panel = true; g.task = 0; }
+    if (ImGui::Button("Fill selected area...")) { g.panel = g.focus_panel = true; g.task = 0; }
 }
 
 void ai_ui_draw(const canvas *c, ie_doc *d, SDL_FRect area) {
@@ -344,21 +377,24 @@ void ai_ui_draw(const canvas *c, ie_doc *d, SDL_FRect area) {
         g.mask_dirty = true;
     }
     double x, y;
-    canvas_to_doc(c, area.x, area.y, &x, &y);
-    const double now[4] = { x, y, canvas_zoom(c), 0 };
+    canvas_to_doc(c, d, area.x, area.y, &x, &y);
+    const bool wrap = joined(d);
+    const double now[4] = { x, y, canvas_zoom(c, d), wrap ? 1.0 : 0.0 };
     if (g.mask_dirty || SDL_memcmp(now, g.seen, sizeof now) != 0) {
         void *px;
         int pitch;
         if (!SDL_LockTexture(g.overlay, NULL, &px, &pitch)) return;
-        const double step = 1.0 / canvas_zoom(c);
+        const double step = 1.0 / canvas_zoom(c, d);
         for (int j = 0; j < h; j++) {
             uint8_t *o = (uint8_t *)px + (size_t)j * (size_t)pitch;
             SDL_memset(o, 0, (size_t)w * 4);
-            const double dy = y + (j + 0.5) * step;
+            double dy = SDL_floor(y + (j + 0.5) * step);
+            if (wrap) dy = (double)ie_floormod((int64_t)dy, g.mask_h);
             if (dy < g.mask_y0 || dy >= g.mask_y1) continue;
             const uint8_t *m = g.mask + (size_t)dy * (size_t)g.mask_w;
             for (int i = 0; i < w; i++) {
-                const double dx = x + (i + 0.5) * step;
+                double dx = SDL_floor(x + (i + 0.5) * step);
+                if (wrap) dx = (double)ie_floormod((int64_t)dx, g.mask_w);
                 if (dx < g.mask_x0 || dx >= g.mask_x1 || !m[(int)dx]) continue;
                 o[i * 4] = 255; o[i * 4 + 1] = 40; o[i * 4 + 2] = 90;
                 o[i * 4 + 3] = (uint8_t)(m[(int)dx] * 115 / 255);
@@ -455,6 +491,7 @@ static void note(const char *text) { SDL_strlcpy(g.note, text, sizeof g.note); }
 
 static void start(ie_doc *d, int model_at) {
     g.note[0] = 0;
+    g.settle(g.settle_user);
     const ie_task task = AI_TASK[g.task].task;
     const Model *m = &g.model[model_at];
     if (g.rows == MAX_ROWS) {
@@ -466,7 +503,7 @@ static void start(ie_doc *d, int model_at) {
     const bool text = task == IE_TASK_TEXT_TO_IMAGE, extend = task == IE_TASK_OUTPAINT;
     const bool prompt_needed = text || task == IE_TASK_FILTER;
     if (prompt_needed && (m->caps & IE_CAP_PROMPT) && !g.prompt[0]) { note("Describe what you want first."); return; }
-    if (task == IE_TASK_INPAINT && mask_empty()) { note("Paint over the area to replace first, with the Mask tool (K)."); return; }
+    if (task == IE_TASK_INPAINT && nothing_marked(d)) { note("Select the area to replace first, or paint over it with the AI mask tool (K)."); return; }
 
     const int dw = ie_doc_width(d), dh = ie_doc_height(d);
     int w = dw, h = dh, px = 0, py = 0;
@@ -493,10 +530,10 @@ static void start(ie_doc *d, int model_at) {
         if (!any) { SDL_free(rgba); note("The visible picture is empty. Show a layer first."); return; }
         if (extend && !gap) { SDL_free(rgba); note("Nothing here is transparent. Add space around the picture below, or erase what should be filled."); return; }
     }
-    if ((task == IE_TASK_INPAINT || task == IE_TASK_FILTER) && !mask_empty() && g.mask_w == dw && g.mask_h == dh) {
-        mask = (uint8_t *)SDL_malloc(n);
-        if (!mask) { SDL_free(rgba); note("There is not enough memory for this."); return; }
-        SDL_memcpy(mask, g.mask, n);
+    if ((task == IE_TASK_INPAINT || task == IE_TASK_FILTER) && !nothing_marked(d) && !(mask = take_mask(d))) {
+        SDL_free(rgba);
+        note("There is not enough memory for this.");
+        return;
     }
 
     if (g.new_seed || !g.seed[0]) SDL_ulltoa(random_seed(), g.seed, 10);
@@ -523,7 +560,7 @@ static void start(ie_doc *d, int model_at) {
     q.w = w; q.h = h;
     q.scale = task == IE_TASK_UPSCALE ? g.scale : 0;
     q.seed = SDL_strtoull(g.seed, NULL, 10);
-    q.wrap = g.wrap && (task == IE_TASK_UPSCALE || task == IE_TASK_PBR_MAPS || (text && (m->caps & IE_CAP_WRAP)));
+    q.wrap = joined(d) ? !grown : g.wrap && (task == IE_TASK_UPSCALE || task == IE_TASK_PBR_MAPS || (text && (m->caps & IE_CAP_WRAP)));
     q.local_only = ie_doc_local_only(d);
     q.params = par;
     q.param_count = pc;
@@ -537,6 +574,7 @@ static void start(ie_doc *d, int model_at) {
     r->shape = task == IE_TASK_UPSCALE || grown ? SHAPE_NEW_IMAGE : SHAPE_LAYERS;
     r->in_w = w; r->in_h = h;
     r->local_only = q.local_only;
+    r->repeats = task == IE_TASK_UPSCALE && q.wrap;
     r->hosted = leaves(m);
     r->described = q.prompt[0] != 0;
     SDL_strlcpy(r->conn_id, c->id, sizeof r->conn_id);
@@ -583,7 +621,8 @@ static void put_in_doc(ie_doc *d, Row *r) {
         r->applied = true;
         /* It would cover the result. "Run again" brings it back. */
         if (task == IE_TASK_INPAINT || task == IE_TASK_FILTER) mask_drop();
-        say("%s finished. The result is a new layer%s.", short_name(r), n > 1 ? " for each map; only the normal map is shown" : "");
+        if (task == IE_TASK_SEAMLESS) say("Make seamless finished, as a new layer. The Image menu can turn this into a seamless canvas to see it repeat.");
+        else say("%s finished. The result is a new layer%s.", short_name(r), n > 1 ? " for each map; only the normal map is shown" : "");
     } else SDL_strlcpy(r->error, "The result could not be added: the layer limit was reached or memory ran out. It can be opened as a new image.", sizeof r->error);
 }
 
@@ -599,7 +638,7 @@ ie_doc *ai_ui_take_doc(void) {
     int w = r->in_w, h = r->in_h;
     if (n && AI_TASK[r->task].task == IE_TASK_UPSCALE) { w = out[0].image.w; h = out[0].image.h; }
     ie_doc *d = n ? ie_doc_new(w, h) : NULL;
-    bool ok = d != NULL;
+    bool ok = d && ie_doc_set_wrap(d, r->repeats);
     ie_layer_props p;
     SDL_zero(p);
     p.opacity = 1; p.visible = true; p.blend = IE_BLEND_NORMAL;
@@ -665,7 +704,7 @@ static void poll_rows(ie_doc *d, bool idle) {
             r->settled = true;
             say("%s finished. Open the result from the AI tools window.", short_name(r));
             g.panel = true;
-        } else if (idle && !ie_doc_in_stroke(d)) { r->settled = true; put_in_doc(d, r); }
+        } else if (idle && !ie_doc_in_stroke(d)) { g.settle(g.settle_user); r->settled = true; put_in_doc(d, r); }
     }
 }
 
@@ -811,8 +850,10 @@ static void options(ie_doc *d, const Model *m) {
     }
     ImGui::PushItemWidth(em * 9.0f);
     if (task == IE_TASK_INPAINT || task == IE_TASK_FILTER) {
-        if (mask_empty()) ImGui::TextWrapped(task == IE_TASK_INPAINT ? "No mask yet. Paint one with the Mask tool (K)." : "No mask: the whole picture changes.");
-        else { ImGui::Text("Mask: %d x %d", g.mask_x1 - g.mask_x0, g.mask_y1 - g.mask_y0); ImGui::SameLine(); if (ImGui::SmallButton("Clear mask")) mask_drop(); }
+        int x0, y0, x1, y1;
+        if (!mask_empty()) { ImGui::Text("Mask: %d x %d", g.mask_x1 - g.mask_x0, g.mask_y1 - g.mask_y0); ImGui::SameLine(); if (ImGui::SmallButton("Clear mask")) mask_drop(); }
+        else if (ie_doc_selection_bounds(d, &x0, &y0, &x1, &y1)) ImGui::Text("Uses the selection: %d x %d", x1 - x0, y1 - y0);
+        else ImGui::TextWrapped(task == IE_TASK_INPAINT ? "Nothing is marked yet. Select an area, or paint one with the AI mask tool (K)." : "Nothing is selected: the whole picture changes.");
     }
     if (task == IE_TASK_OUTPAINT) {
         ImGui::TextUnformatted("Space to add, in pixels");
@@ -847,7 +888,10 @@ static void options(ie_doc *d, const Model *m) {
     if (m && has_params(m) && task == IE_TASK_SEAMLESS)
         ImGui::SliderFloat("Blend width", &g.blend, 0.02f, 0.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     if (task == IE_TASK_UPSCALE || task == IE_TASK_PBR_MAPS || (m && task == IE_TASK_TEXT_TO_IMAGE && (m->caps & IE_CAP_WRAP))) {
-        ImGui::Checkbox("Repeating texture", &g.wrap);
+        bool on = joined(d) || g.wrap;
+        ImGui::BeginDisabled(joined(d));   /* a seamless canvas always is one */
+        if (ImGui::Checkbox("Repeating texture", &on)) g.wrap = on;
+        ImGui::EndDisabled();
         ImGui::SetItemTooltip("Treats opposite edges as neighbours, so the result still repeats without a seam.");
     }
     if (m && (m->caps & IE_CAP_PROMPT)) {
@@ -882,7 +926,7 @@ static void row_list(ie_doc *d, bool idle) {
             char text[64];
             if (s == AI_RUNNING && ai_job_progress(r->job) <= 0.0f) SDL_strlcpy(text, "Working", sizeof text);
             else if (s == AI_RUNNING) SDL_snprintf(text, sizeof text, "%.0f%%", (double)(ai_job_progress(r->job) * 100.0f));
-            else SDL_strlcpy(text, r->stopped ? "Stopping" : s == AI_ASKING ? "Waiting for you" : s == AI_DONE ? "Done" : "Starting", sizeof text);
+            else SDL_strlcpy(text, r->stopped ? "Stopping" : s == AI_ASKING ? "Waiting for you" : s == AI_DONE ? "Done, waits for your edit" : "Starting", sizeof text);
             const float full = ImGui::GetContentRegionAvail().x - w - ImGui::GetStyle().ItemSpacing.x;
             /* Models that report no progress get a moving bar. */
             const float p = s == AI_RUNNING && ai_job_progress(r->job) <= 0.0f ? -1.0f * (float)ImGui::GetTime() : ai_job_progress(r->job);
@@ -936,6 +980,8 @@ static void panel(ie_doc *d, bool idle) {
         }
         ImGui::TextWrapped("%s", AI_TASK[g.task].help);
         ImGui::Spacing();
+        const bool endless = ie_doc_mode(d) == IE_CANVAS_INFINITE;
+        if (endless) { warn("The AI tools need a canvas with a size. They do not work on an infinite canvas yet."); ImGui::BeginDisabled(); }
         int at = choose(g.task, ie_doc_local_only(d), -1);
         model_picker(d, &at);
         ImGui::Spacing();
@@ -944,6 +990,7 @@ static void panel(ie_doc *d, bool idle) {
         ImGui::BeginDisabled(at < 0 || !idle || ie_doc_in_stroke(d));
         if (ImGui::Button(at >= 0 && leaves(&g.model[at]) ? "Run..." : "Run", ImVec2(em * 8.0f, 0))) start(d, at);
         ImGui::EndDisabled();
+        if (endless) ImGui::EndDisabled();
         if (ie_doc_local_only(d)) { ImGui::SameLine(); ImGui::TextDisabled("Local only"); }
         if (g.note[0]) ImGui::TextWrapped("%s", g.note);
         row_list(d, idle);
@@ -1227,8 +1274,8 @@ void ai_ui_menu(ie_doc *d) {
         ImGui::SetItemTooltip("%s", AI_TASK[i].help);
     }
     ImGui::Separator();
-    if (ImGui::MenuItem("Run the active layer's recipe again...", NULL, false, ie_doc_layer_recipe(d, ie_doc_active(d)) != NULL && !ie_doc_in_stroke(d))) { wake_tools(); again(d); }
-    if (ImGui::MenuItem("Clear mask", NULL, false, !mask_empty())) mask_drop();
+    if (ImGui::MenuItem("Run the active layer's recipe again...", NULL, false, ie_doc_layer_recipe(d, ie_doc_active(d)) != NULL && !ie_doc_in_stroke(d))) { wake_tools(); if (g.settle) g.settle(g.settle_user); again(d); }
+    if (ImGui::MenuItem("Clear AI mask", NULL, false, !mask_empty())) mask_drop();
     ImGui::Separator();
     const bool local = ie_doc_local_only(d);
     if (ImGui::MenuItem("Local only: never send this image", NULL, local)) { ie_doc_set_local_only(d, !local); if (g.ready) refresh(); }
@@ -1236,7 +1283,8 @@ void ai_ui_menu(ie_doc *d) {
     ImGui::EndMenu();
 }
 
-void ai_ui_windows(ie_doc *d, bool idle) {
+void ai_ui_windows(ie_doc *d, bool idle, bool editing, void (*settle)(void *), void *user) {
+    g.settle = settle; g.settle_user = user;
     if (g.panel || g.models_window) wake_tools();
     if (!g.ready) return;
     if (g.list_wanted) start_listing(ie_doc_local_only(d));
@@ -1248,7 +1296,7 @@ void ai_ui_windows(ie_doc *d, bool idle) {
         g.downloads = ai_catalog(&g.set, g.dl, MAX_DOWNLOADS);
         refresh();
     }
-    poll_rows(d, idle);
+    poll_rows(d, idle && !editing);
     if (g.panel) panel(d, idle);
     if (!g.panel) SDL_zero(g.rect[0]);
     if (g.models_window) models_window();

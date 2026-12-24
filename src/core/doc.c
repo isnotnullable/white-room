@@ -4,7 +4,7 @@
  * Structural edits are undone by swapping whole layer lists. A list only
  * holds references to layers, so a snapshot costs a few hundred bytes and one
  * command type covers add, delete, reorder, merge and property changes. */
-#include "doc_internal.h"
+#include "infinite.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -15,16 +15,16 @@
 
 /* ---- layers and layer lists ---- */
 
-static layer_px *layer_px_new(void) {
+layer_px *doc_px_new(ie_format fmt) {
     layer_px *l = (layer_px *)calloc(1, sizeof *l);
     if (!l) return NULL;
-    l->store = ie_tile_store_new(IE_FMT_RGBA8);
+    l->store = ie_tile_store_new(fmt);
     if (!l->store) { free(l); return NULL; }
     l->refs = 1;
     return l;
 }
 
-static void layer_px_unref(layer_px *l) {
+void doc_px_unref(layer_px *l) {
     if (l && --l->refs == 0) { ie_tile_store_free(l->store); free(l->recipe); free(l); }
 }
 
@@ -37,6 +37,20 @@ static bool set_recipe(layer_px *l, const char *text) {
     return n == 0 || copy;
 }
 
+void doc_text_unref(layer_text *t) { if (t && --t->refs == 0) free(t); }
+
+void doc_item_ref(const layer_item *it) {
+    it->px->refs++;
+    if (it->mask) it->mask->refs++;
+    if (it->text) it->text->refs++;
+}
+
+void doc_item_unref(layer_item *it) {
+    doc_px_unref(it->px);
+    doc_px_unref(it->mask);
+    doc_text_unref(it->text);
+}
+
 static bool list_copy(layer_list *dst, const layer_list *src) {
     memset(dst, 0, sizeof *dst);
     dst->active = src->active;
@@ -45,18 +59,18 @@ static bool list_copy(layer_list *dst, const layer_list *src) {
     if (!dst->items) return false;
     memcpy(dst->items, src->items, (size_t)src->count * sizeof(layer_item));
     dst->count = dst->cap = src->count;
-    for (int i = 0; i < dst->count; i++) dst->items[i].px->refs++;
+    for (int i = 0; i < dst->count; i++) doc_item_ref(&dst->items[i]);
     return true;
 }
 
 static void list_free(layer_list *l) {
-    for (int i = 0; i < l->count; i++) layer_px_unref(l->items[i].px);
+    for (int i = 0; i < l->count; i++) doc_item_unref(&l->items[i]);
     free(l->items);
     memset(l, 0, sizeof *l);
 }
 
-/* Takes over the caller's reference to px on success. */
-static bool list_insert(layer_list *l, int at, layer_px *px, const ie_layer_props *p) {
+/* Takes over the caller's references on success. */
+bool doc_list_insert(layer_list *l, int at, const layer_item *it) {
     if (l->count >= IE_DOC_MAX_LAYERS) return false;
     if (l->count == l->cap) {
         int cap = l->cap ? l->cap * 2 : 8;
@@ -65,19 +79,18 @@ static bool list_insert(layer_list *l, int at, layer_px *px, const ie_layer_prop
         l->items = n; l->cap = cap;
     }
     memmove(l->items + at + 1, l->items + at, (size_t)(l->count - at) * sizeof(layer_item));
-    l->items[at].px = px;
-    l->items[at].props = *p;
+    l->items[at] = *it;
     l->count++;
     return true;
 }
 
-static void list_remove(layer_list *l, int at) {
-    layer_px_unref(l->items[at].px);
+void doc_list_remove(layer_list *l, int at) {
+    doc_item_unref(&l->items[at]);
     memmove(l->items + at, l->items + at + 1, (size_t)(l->count - at - 1) * sizeof(layer_item));
     l->count--;
 }
 
-static ie_layer_props clean_props(const ie_layer_props *in) {
+ie_layer_props doc_clean_props(const ie_layer_props *in) {
     ie_layer_props p = *in;
     p.name[IE_LAYER_NAME_MAX - 1] = 0;
     /* Do not leave half a UTF-8 sequence at the end of a cut name. */
@@ -91,6 +104,7 @@ static ie_layer_props clean_props(const ie_layer_props *in) {
     if (!(p.opacity >= 0.0f)) p.opacity = 0.0f;      /* also catches NaN */
     if (p.opacity > 1.0f) p.opacity = 1.0f;
     if ((int)p.blend < 0 || (int)p.blend >= IE_BLEND_COUNT) p.blend = IE_BLEND_NORMAL;
+    p.adjust = ie_adjust_clean(&in->adjust);
     return p;
 }
 
@@ -103,32 +117,56 @@ static ie_layer_props default_props(const char *name) {
     p.opacity = 1.0f;
     p.visible = true;
     p.blend = IE_BLEND_NORMAL;
-    return clean_props(&p);
+    return doc_clean_props(&p);
+}
+
+layer_item doc_item_new(layer_px *px, ie_layer_kind kind, const char *name) {
+    layer_item it;
+    memset(&it, 0, sizeof it);
+    it.px = px;
+    it.kind = kind;
+    it.props = default_props(name);
+    return it;
 }
 
 /* ---- view cache ---- */
 
+/* Never repeats a number within a document, so a view that was cached before
+ * the canvas changed size cannot pass for a current one. 0 means "never". */
+static uint32_t next_version(ie_doc *d) { if (++d->tick == 0) ++d->tick; return d->tick; }
+
 void doc_invalidate_tile(ie_doc *d, int64_t tx, int64_t ty) {
+    if (d->space) { space_touch(d->space, (int32_t)tx); return; }
+    if (tx < 0 || ty < 0 || tx >= d->nx || ty >= d->ny) return;    /* pixels off the canvas */
     for (int l = 0; l < d->nlevels; l++) {
         view_level *v = &d->levels[l];
         size_t i = (size_t)(ty >> l) * (size_t)v->nx + (size_t)(tx >> l);
         v->valid[i] = 0;
-        v->version[i]++;
-    }
-}
-
-static void invalidate_all(ie_doc *d) {
-    for (int l = 0; l < d->nlevels; l++) {
-        view_level *v = &d->levels[l];
-        size_t n = (size_t)v->nx * (size_t)v->ny;
-        memset(v->valid, 0, n);
-        for (size_t i = 0; i < n; i++) v->version[i]++;
+        v->version[i] = next_version(d);
     }
 }
 
 static void invalidate_visit(ie_tile_key k, const ie_tile *t, void *user) {
     (void)t;
     doc_invalidate_tile((ie_doc *)user, k.tx, k.ty);
+}
+
+void doc_invalidate_all(ie_doc *d) {
+    if (d->space)
+        for (int i = 0; i < d->list.count; i++)
+            ie_tile_store_foreach(d->list.items[i].px->store, invalidate_visit, d);
+    for (int l = 0; l < d->nlevels; l++) {
+        view_level *v = &d->levels[l];
+        size_t n = (size_t)v->nx * (size_t)v->ny;
+        memset(v->valid, 0, n);
+        for (size_t i = 0; i < n; i++) v->version[i] = next_version(d);
+    }
+}
+
+void doc_invalidate_entry(ie_doc *d, int i) {
+    const layer_item *it = &d->list.items[i];
+    if (it->kind == IE_LAYER_GROUP || it->kind == IE_LAYER_ADJUST) doc_invalidate_all(d);
+    else ie_tile_store_foreach(it->px->store, invalidate_visit, d);
 }
 
 static void on_undo_tile(ie_tile_store *s, ie_tile_key k, void *user) {
@@ -138,6 +176,14 @@ static void on_undo_tile(ie_tile_store *s, ie_tile_key k, void *user) {
 
 static bool composite_tile(ie_doc *d, int tx, int ty) {
     const ie_tile_key k = ie_key(0, tx, ty);
+    if (doc_needs_tree(d)) {
+        ie_tile *t = ie_tile_new(IE_FMT_RGBA8);
+        if (!t) return false;
+        const bool any = doc_compose(d, 0, d->list.count, k, true, (uint8_t *)(uintptr_t)ie_tile_data(t));
+        if (!any) { ie_tile_unref(t); t = NULL; }
+        ie_tile_unref(ie_tile_store_swap(d->view, k, t));
+        return !any || ie_tile_store_get(d->view, k) != NULL;
+    }
     const ie_tile *only = NULL;
     int n = 0;
     bool plain = true;
@@ -237,30 +283,53 @@ bool ie_doc_size_ok(int64_t w, int64_t h) {
            w * h <= IE_DOC_MAX_PIXELS;
 }
 
+void doc_size_free(view_size *v) {
+    for (int l = 0; l < v->nlevels; l++) { free(v->levels[l].valid); free(v->levels[l].version); }
+    memset(v, 0, sizeof *v);
+}
+
+bool doc_size_make(view_size *v, int w, int h) {
+    memset(v, 0, sizeof *v);
+    if (!ie_doc_size_ok(w, h)) return false;
+    v->w = w; v->h = h;
+    v->nx = (w + IE_TILE_SIZE - 1) / IE_TILE_SIZE;
+    v->ny = (h + IE_TILE_SIZE - 1) / IE_TILE_SIZE;
+    int nx = v->nx, ny = v->ny;
+    for (;;) {
+        view_level *l = &v->levels[v->nlevels++];
+        l->nx = nx; l->ny = ny;
+        l->valid = (uint8_t *)calloc((size_t)nx * (size_t)ny, 1);
+        l->version = (uint32_t *)calloc((size_t)nx * (size_t)ny, sizeof(uint32_t));
+        if (!l->valid || !l->version) { doc_size_free(v); return false; }
+        if (nx == 1 && ny == 1) return true;
+        nx = (nx + 1) / 2; ny = (ny + 1) / 2;
+    }
+}
+
+/* Exchange the document's size with *v. Cannot fail, so undo can use it. */
+static void size_swap(ie_doc *d, view_size *v) {
+    view_size old;
+    old.w = d->w; old.h = d->h; old.nx = d->nx; old.ny = d->ny; old.nlevels = d->nlevels;
+    memcpy(old.levels, d->levels, sizeof old.levels);
+    d->w = v->w; d->h = v->h; d->nx = v->nx; d->ny = v->ny; d->nlevels = v->nlevels;
+    memcpy(d->levels, v->levels, sizeof d->levels);
+    *v = old;
+}
+
 ie_doc *ie_doc_new(int w, int h) {
     if (!ie_doc_size_ok(w, h)) return NULL;
     (void)ie_srgb8_to_linear_table();
     (void)ie_linear_to_srgb8_table();
     ie_doc *d = (ie_doc *)calloc(1, sizeof *d);
     if (!d) return NULL;
-    d->w = w; d->h = h;
-    d->nx = (w + IE_TILE_SIZE - 1) / IE_TILE_SIZE;
-    d->ny = (h + IE_TILE_SIZE - 1) / IE_TILE_SIZE;
     d->list.active = -1;
     d->view = ie_tile_store_new(IE_FMT_RGBA8);
     d->undo = ie_undo_new(UNDO_STEPS);
     if (!d->view || !d->undo) { ie_doc_free(d); return NULL; }
-    int nx = d->nx, ny = d->ny;
-    for (;;) {
-        view_level *v = &d->levels[d->nlevels++];
-        v->nx = nx; v->ny = ny;
-        v->valid = (uint8_t *)calloc((size_t)nx * (size_t)ny, 1);
-        v->version = (uint32_t *)malloc((size_t)nx * (size_t)ny * sizeof(uint32_t));
-        if (!v->valid || !v->version) { ie_doc_free(d); return NULL; }
-        for (size_t i = 0; i < (size_t)nx * (size_t)ny; i++) v->version[i] = 1;
-        if (nx == 1 && ny == 1) break;
-        nx = (nx + 1) / 2; ny = (ny + 1) / 2;
-    }
+    view_size size;
+    if (!doc_size_make(&size, w, h)) { ie_doc_free(d); return NULL; }
+    size_swap(d, &size);
+    doc_invalidate_all(d);                           /* hands out the first versions */
     ie_undo_set_budget(d->undo, UNDO_BUDGET);
     ie_undo_set_tile_listener(d->undo, on_undo_tile, d);
     d->saved_id = ie_undo_state_id(d->undo);
@@ -273,7 +342,10 @@ void ie_doc_free(ie_doc *d) {
     ie_undo_free(d->undo);
     list_free(&d->list);
     if (d->preview_open) list_free(&d->preview_before);
+    doc_px_unref(d->sel);
+    for (int i = 0; i < ADJUST_SLOTS; i++) ie_adjust_free(d->adjust[i].prog);
     ie_tile_store_free(d->view);
+    space_free(d->space);
     for (int l = 0; l < d->nlevels; l++) { free(d->levels[l].valid); free(d->levels[l].version); }
     free(d);
 }
@@ -282,9 +354,10 @@ int ie_doc_width(const ie_doc *d)  { return d->w; }
 int ie_doc_height(const ie_doc *d) { return d->h; }
 int ie_doc_layer_count(const ie_doc *d) { return d->list.count; }
 bool ie_doc_is_flat(const ie_doc *d) {
-    if (d->list.count != 1) return false;
-    const ie_layer_props *p = &d->list.items[0].props;
-    return p->visible && p->opacity >= 1.0f && p->blend == IE_BLEND_NORMAL;
+    if (d->space || d->list.count != 1) return false;
+    const layer_item *it = &d->list.items[0];
+    const ie_layer_props *p = &it->props;
+    return it->kind == IE_LAYER_RASTER && !it->mask && !it->px->wide && p->visible && p->opacity >= 1.0f && p->blend == IE_BLEND_NORMAL;
 }
 int ie_doc_active(const ie_doc *d) { return d->list.active; }
 
@@ -299,7 +372,9 @@ const ie_tile_store *ie_doc_layer_store(const ie_doc *d, int i) {
 }
 
 void ie_doc_set_active(ie_doc *d, int i) {
-    if (valid_index(d, i) && !d->stroke) d->list.active = i;
+    if (!valid_index(d, i) || doc_busy(d)) return;
+    if (d->list.active != i) d->edit_mask = false;
+    d->list.active = i;
 }
 
 /* ---- structural undo ---- */
@@ -314,7 +389,7 @@ static void list_cmd_swap(void *p) {
     layer_list t = c->doc->list;
     c->doc->list = c->other;
     c->other = t;
-    invalidate_all(c->doc);
+    doc_invalidate_all(c->doc);
 }
 
 static void list_cmd_free(void *p) {
@@ -325,11 +400,46 @@ static void list_cmd_free(void *p) {
 
 static const ie_undo_command LIST_CMD = { list_cmd_swap, list_cmd_swap, list_cmd_free };
 
+typedef struct size_cmd {
+    ie_doc   *doc;
+    view_size other;
+} size_cmd;
+
+static void size_cmd_swap(void *p) {
+    size_cmd *c = (size_cmd *)p;
+    size_swap(c->doc, &c->other);
+    /* The cached view was made for the other size. */
+    ie_tile_store *empty = ie_tile_store_new(IE_FMT_RGBA8);
+    if (empty) { ie_tile_store_free(c->doc->view); c->doc->view = empty; }
+    doc_invalidate_all(c->doc);                      /* enough on its own if that failed */
+}
+
+static void size_cmd_free(void *p) {
+    size_cmd *c = (size_cmd *)p;
+    doc_size_free(&c->other);
+    free(c);
+}
+
+bool doc_size_change(ie_doc *d, view_size *v) {
+    static const ie_undo_command SIZE_CMD = { size_cmd_swap, size_cmd_swap, size_cmd_free };
+    size_cmd *c = (size_cmd *)calloc(1, sizeof *c);
+    if (!c) { doc_size_free(v); return false; }
+    c->doc = d;
+    c->other = *v;
+    memset(v, 0, sizeof *v);
+    if (!ie_undo_record_command(d->undo, &SIZE_CMD, c)) return false;
+    size_cmd_swap(c);
+    return true;
+}
+
+bool doc_busy(const ie_doc *d) { return d->stroke || d->lift_on; }
+bool doc_unfit(const ie_doc *d) { return d->space || doc_busy(d); }
+
 /* Start a structural edit. The current list goes into the history first, so
  * nothing can fail between changing the document and recording the change,
- * and edit_abort brings that list back. */
-static bool edit_begin(ie_doc *d, const char *label) {
-    if (d->stroke) return false;
+ * and doc_edit_abort brings that list back. */
+bool doc_edit_begin(ie_doc *d, const char *label) {
+    if (doc_busy(d)) return false;
     ie_doc_commit_preview(d, NULL);
     list_cmd *c = (list_cmd *)calloc(1, sizeof *c);
     if (!c) return false;
@@ -341,83 +451,121 @@ static bool edit_begin(ie_doc *d, const char *label) {
     return false;
 }
 
-static bool edit_abort(ie_doc *d) { ie_undo_cancel(d->undo); return false; }
-static bool edit_commit(ie_doc *d) { ie_undo_end(d->undo); return true; }
+bool doc_edit_abort(ie_doc *d) { ie_undo_cancel(d->undo); return false; }
+bool doc_edit_commit(ie_doc *d) { ie_undo_end(d->undo); return true; }
+
+/* ---- canvas mode ---- */
+
+ie_canvas_mode ie_doc_mode(const ie_doc *d) {
+    return d->space ? IE_CANVAS_INFINITE : d->wrap ? IE_CANVAS_WRAP : IE_CANVAS_BOUNDED;
+}
+
+static void wrap_flip(void *p) { ie_doc *d = (ie_doc *)p; d->wrap = !d->wrap; }
+
+bool ie_doc_set_wrap(ie_doc *d, bool on) {
+    static const ie_undo_command FLIP = { wrap_flip, wrap_flip, NULL };
+    if (doc_unfit(d)) return false;
+    if (d->wrap == on) return true;
+    if (d->list.count == 0) { d->wrap = on; return true; }     /* still being built */
+    ie_doc_commit_preview(d, NULL);
+    ie_undo_begin(d->undo, on ? "Seamless on" : "Seamless off");
+    if (!ie_undo_record_command(d->undo, &FLIP, d)) { ie_undo_cancel(d->undo); return false; }
+    d->wrap = on;
+    ie_undo_end(d->undo);
+    return true;
+}
 
 /* ---- layer operations ---- */
 
-static bool fill_store(ie_doc *d, layer_px *px, int x0, int y0, int w, int h, const uint8_t *rgba) {
-    const int64_t cx0 = x0 > 0 ? x0 : 0, cy0 = y0 > 0 ? y0 : 0;
-    int64_t cx1 = (int64_t)x0 + w, cy1 = (int64_t)y0 + h;
-    if (cx1 > d->w) cx1 = d->w;
-    if (cy1 > d->h) cy1 = d->h;
-    if (cx0 >= cx1 || cy0 >= cy1) return true;       /* entirely outside */
-    for (int64_t ty = cy0 / IE_TILE_SIZE; ty * IE_TILE_SIZE < cy1; ty++) {
-        for (int64_t tx = cx0 / IE_TILE_SIZE; tx * IE_TILE_SIZE < cx1; tx++) {
+bool doc_px_fill(const ie_doc *d, layer_px *px, int x0, int y0, int w, int h, const uint8_t *src) {
+    if (d->space) return space_fill_store((ie_doc *)d, px->store, x0, y0, w, h, src);
+    const size_t bpp = ie_format_bpp(ie_tile_store_format(px->store));
+    const int64_t x1 = (int64_t)x0 + w, y1 = (int64_t)y0 + h;
+    bool wide = false;
+    for (int64_t ty = ie_floordiv(y0, IE_TILE_SIZE); ty * IE_TILE_SIZE < y1; ty++) {
+        for (int64_t tx = ie_floordiv(x0, IE_TILE_SIZE); tx * IE_TILE_SIZE < x1; tx++) {
             const int64_t ox = tx * IE_TILE_SIZE, oy = ty * IE_TILE_SIZE;
-            const int64_t ax = ox > cx0 ? ox : cx0, ay = oy > cy0 ? oy : cy0;
-            const int64_t bx = ox + IE_TILE_SIZE < cx1 ? ox + IE_TILE_SIZE : cx1;
-            const int64_t by = oy + IE_TILE_SIZE < cy1 ? oy + IE_TILE_SIZE : cy1;
+            const int64_t ax = ox > x0 ? ox : x0, ay = oy > y0 ? oy : y0;
+            const int64_t bx = ox + IE_TILE_SIZE < x1 ? ox + IE_TILE_SIZE : x1;
+            const int64_t by = oy + IE_TILE_SIZE < y1 ? oy + IE_TILE_SIZE : y1;
             bool any = false;
             for (int64_t y = ay; y < by && !any; y++) {
-                const uint8_t *s = rgba + ((size_t)(y - y0) * (size_t)w + (size_t)(ax - x0)) * 4;
-                for (int64_t x = ax; x < bx && !any; x++, s += 4) any = s[3] != 0;
+                const uint8_t *s = src + ((size_t)(y - y0) * (size_t)w + (size_t)(ax - x0)) * bpp + (bpp - 1);
+                for (int64_t x = ax; x < bx && !any; x++, s += bpp) any = *s != 0;
             }
             if (!any) continue;                      /* keep empty space sparse */
             uint8_t *dst = (uint8_t *)ie_tile_store_write(px->store, ie_key(0, tx, ty));
             if (!dst) return false;
             for (int64_t y = ay; y < by; y++)
-                memcpy(dst + ((size_t)(y - oy) * IE_TILE_SIZE + (size_t)(ax - ox)) * 4,
-                       rgba + ((size_t)(y - y0) * (size_t)w + (size_t)(ax - x0)) * 4,
-                       (size_t)(bx - ax) * 4);
+                memcpy(dst + ((size_t)(y - oy) * IE_TILE_SIZE + (size_t)(ax - ox)) * bpp,
+                       src + ((size_t)(y - y0) * (size_t)w + (size_t)(ax - x0)) * bpp,
+                       (size_t)(bx - ax) * bpp);
+            wide |= ax < 0 || ay < 0 || bx > d->w || by > d->h;
         }
     }
+    if (wide) px->wide = doc_px_outside(d, px);
     return true;
 }
 
-static bool insert_layer(ie_doc *d, layer_px *px, const ie_layer_props *p, int at, const char *label) {
-    if (!edit_begin(d, label)) return false;
-    if (!list_insert(&d->list, at, px, p)) return edit_abort(d);
+int doc_insert_place(const ie_doc *d, int *depth) {
+    const int a = d->list.active;
+    *depth = 0;
+    if (a < 0) return 0;
+    const layer_item *it = &d->list.items[a];
+    *depth = it->depth;
+    if (it->kind != IE_LAYER_GROUP || it->depth >= IE_DOC_MAX_DEPTH) return a + 1;
+    ++*depth;
+    return a;
+}
+
+bool doc_insert(ie_doc *d, const layer_item *it, int at, const char *label) {
+    if (!doc_edit_begin(d, label)) return false;
+    if (!doc_list_insert(&d->list, at, it)) return doc_edit_abort(d);
     d->list.active = at;
-    ie_tile_store_foreach(px->store, invalidate_visit, d);
-    return edit_commit(d);
+    d->edit_mask = false;
+    doc_invalidate_entry(d, at);
+    return doc_edit_commit(d);
 }
 
 bool ie_doc_add_layer(ie_doc *d, const char *name) {
-    layer_px *px = layer_px_new();
+    layer_px *px = doc_px_new(IE_FMT_RGBA8);
     if (!px) return false;
-    ie_layer_props p = default_props(name);
-    if (insert_layer(d, px, &p, d->list.active + 1, "Add layer")) return true;
-    layer_px_unref(px);
+    layer_item it = doc_item_new(px, IE_LAYER_RASTER, name);
+    if (doc_insert(d, &it, doc_insert_place(d, &it.depth), "Add layer")) return true;
+    doc_px_unref(px);
     return false;
 }
 
 bool ie_doc_add_image_layer(ie_doc *d, const char *name, int x, int y, int w, int h, const uint8_t *rgba) {
     if (!rgba || !ie_doc_size_ok(w, h)) return false;
-    layer_px *px = layer_px_new();
+    layer_px *px = doc_px_new(IE_FMT_RGBA8);
     if (!px) return false;
-    ie_layer_props p = default_props(name);
-    if (fill_store(d, px, x, y, w, h, rgba) &&
-        insert_layer(d, px, &p, d->list.active + 1, "Import layer")) return true;
-    layer_px_unref(px);
+    layer_item it = doc_item_new(px, IE_LAYER_RASTER, name);
+    if (doc_px_fill(d, px, x, y, w, h, rgba) &&
+        doc_insert(d, &it, doc_insert_place(d, &it.depth), "Import layer")) return true;
+    doc_px_unref(px);
     return false;
 }
 
 bool ie_doc_load_layer(ie_doc *d, const ie_layer_props *pin, int x, int y, int w, int h, const uint8_t *rgba) {
-    layer_px *px = layer_px_new();
+    return ie_doc_load_entry(d, IE_LAYER_RASTER, 0, pin, x, y, w, h, rgba);
+}
+
+bool doc_push_layer(ie_doc *d, const ie_layer_props *pin, ie_tile_store *take) {
+    layer_px *px = (layer_px *)calloc(1, sizeof *px);
     if (!px) return false;
-    ie_layer_props p = clean_props(pin);
-    if (fill_store(d, px, x, y, w, h, rgba) && list_insert(&d->list, d->list.count, px, &p)) {
-        d->list.active = d->list.count - 1;
-        invalidate_all(d);
-        return true;
-    }
-    layer_px_unref(px);
-    return false;
+    px->refs = 1;
+    px->store = take;
+    layer_item it = doc_item_new(px, IE_LAYER_RASTER, "");
+    it.props = doc_clean_props(pin);
+    if (!doc_list_insert(&d->list, d->list.count, &it)) { free(px); return false; }
+    d->list.active = d->list.count - 1;
+    doc_invalidate_all(d);
+    return true;
 }
 
 bool ie_doc_load_solid_layer(ie_doc *d, const char *name, const uint8_t rgba[4]) {
-    layer_px *px = layer_px_new();
+    layer_px *px = doc_px_new(IE_FMT_RGBA8);
     if (!px) return false;
     bool ok = true;
     if (rgba[3]) {
@@ -435,56 +583,80 @@ bool ie_doc_load_solid_layer(ie_doc *d, const char *name, const uint8_t rgba[4])
             }
         }
     }
-    ie_layer_props props = default_props(name);
-    if (ok && list_insert(&d->list, d->list.count, px, &props)) {
+    const layer_item it = doc_item_new(px, IE_LAYER_RASTER, name);
+    if (ok && doc_list_insert(&d->list, d->list.count, &it)) {
         d->list.active = d->list.count - 1;
-        invalidate_all(d);
+        doc_invalidate_all(d);
         return true;
     }
-    layer_px_unref(px);
+    doc_px_unref(px);
     return false;
 }
 
 bool ie_doc_delete_layer(ie_doc *d, int i) {
-    if (!valid_index(d, i) || d->list.count < 2) return false;
-    if (!edit_begin(d, "Delete layer")) return false;
-    ie_tile_store_foreach(d->list.items[i].px->store, invalidate_visit, d);
-    list_remove(&d->list, i);
-    if (d->list.active > i || d->list.active >= d->list.count) d->list.active--;
-    return edit_commit(d);
+    if (!valid_index(d, i)) return false;
+    const int lo = ie_doc_layer_first(d, i), n = i - lo + 1;
+    if (d->list.count <= n) return false;
+    if (!doc_edit_begin(d, d->list.items[i].kind == IE_LAYER_GROUP ? "Delete group" : "Delete layer")) return false;
+    doc_invalidate_entry(d, i);
+    for (int k = i; k >= lo; k--) doc_list_remove(&d->list, k);
+    if (d->list.active > i) d->list.active -= n;
+    else if (d->list.active >= lo) d->list.active = lo < d->list.count ? lo : d->list.count - 1;
+    d->edit_mask = false;
+    return doc_edit_commit(d);
 }
 
 static void share_visit(ie_tile_key k, const ie_tile *t, void *user) {
     ie_tile_unref(ie_tile_store_swap((ie_tile_store *)user, k, ie_tile_ref((ie_tile *)t)));
 }
 
+/* Tiles are shared until one of the two changes. */
+static layer_px *px_copy(const layer_px *src) {
+    layer_px *px = doc_px_new(ie_tile_store_format(src->store));
+    if (!px) return NULL;
+    ie_tile_store_foreach(src->store, share_visit, px->store);
+    px->wide = src->wide;
+    set_recipe(px, src->recipe);
+    if (ie_tile_store_count(px->store) == ie_tile_store_count(src->store)) return px;
+    doc_px_unref(px);
+    return NULL;
+}
+
 bool ie_doc_duplicate_layer(ie_doc *d, int i) {
     if (!valid_index(d, i)) return false;
-    layer_px *px = layer_px_new();
-    if (!px) return false;
-    ie_tile_store_foreach(d->list.items[i].px->store, share_visit, px->store);
-    set_recipe(px, d->list.items[i].px->recipe);
-    ie_layer_props p = d->list.items[i].props;
-    const char suffix[] = " copy";
-    if (strlen(p.name) + sizeof suffix <= sizeof p.name) strcat(p.name, suffix);
-    if (ie_tile_store_count(px->store) == ie_tile_store_count(d->list.items[i].px->store) &&
-        insert_layer(d, px, &p, i + 1, "Duplicate layer")) return true;
-    layer_px_unref(px);
-    return false;
+    const int lo = ie_doc_layer_first(d, i), n = i - lo + 1;
+    if (d->list.count + n > IE_DOC_MAX_LAYERS || !doc_edit_begin(d, "Duplicate layer")) return false;
+    for (int k = 0; k < n; k++) {
+        layer_item it = d->list.items[lo + k];
+        layer_px *mask = it.mask;
+        it.px = px_copy(it.px);
+        if (!it.px) return doc_edit_abort(d);
+        if (mask && !(it.mask = px_copy(mask))) { doc_px_unref(it.px); return doc_edit_abort(d); }
+        if (it.text) it.text->refs++;
+        const char suffix[] = " copy";
+        if (k == n - 1 && strlen(it.props.name) + sizeof suffix <= sizeof it.props.name) strcat(it.props.name, suffix);
+        if (!doc_list_insert(&d->list, i + 1 + k, &it)) { doc_item_unref(&it); return doc_edit_abort(d); }
+    }
+    d->list.active = i + n;
+    d->edit_mask = false;
+    doc_invalidate_entry(d, i + n);
+    return doc_edit_commit(d);
 }
 
 bool ie_doc_move_layer(ie_doc *d, int from, int to) {
     if (!valid_index(d, from) || !valid_index(d, to) || from == to) return false;
-    if (!edit_begin(d, "Move layer")) return false;
+    if (to == from + 1 || to == from - 1) return ie_doc_move_layer_step(d, from, to > from);
+    for (int i = 0; i < d->list.count; i++) if (d->list.items[i].kind == IE_LAYER_GROUP) return false;
+    if (!doc_edit_begin(d, "Move layer")) return false;
     layer_item it = d->list.items[from];
-    ie_tile_store_foreach(it.px->store, invalidate_visit, d);
+    doc_invalidate_entry(d, from);
     if (from < to) memmove(d->list.items + from, d->list.items + from + 1, (size_t)(to - from) * sizeof it);
     else           memmove(d->list.items + to + 1, d->list.items + to, (size_t)(from - to) * sizeof it);
     d->list.items[to] = it;
     if (d->list.active == from) d->list.active = to;
     else if (from < to && d->list.active > from && d->list.active <= to) d->list.active--;
     else if (from > to && d->list.active >= to && d->list.active < from) d->list.active++;
-    return edit_commit(d);
+    return doc_edit_commit(d);
 }
 
 typedef struct merge_ctx {
@@ -544,12 +716,14 @@ static void cover_visit(ie_tile_key k, const ie_tile *upper, void *user) {
 bool ie_doc_can_merge_down(const ie_doc *d, int i) {
     if (!valid_index(d, i) || i < 1) return false;
     const layer_item *up = &d->list.items[i], *lo = &d->list.items[i - 1];
-    if (!lo->props.visible) return false;
+    if (!lo->props.visible || up->depth != lo->depth) return false;
+    if (up->kind == IE_LAYER_GROUP || lo->kind == IE_LAYER_GROUP || lo->kind == IE_LAYER_ADJUST) return false;
+    if (up->kind == IE_LAYER_ADJUST && i > 1 && up->props.visible) return false;   /* it also changes what is further below */
     if (i == 1 || !up->props.visible) return true;     /* nothing below, or nothing to add */
     if (lo->props.blend != IE_BLEND_NORMAL) return false;
     if (up->props.blend == IE_BLEND_NORMAL) return true;
     /* Other modes also react to what shows through the lower layer. */
-    cover_ctx c = { lo->px->store, lo->props.opacity >= 1.0f };
+    cover_ctx c = { lo->px->store, lo->props.opacity >= 1.0f && !lo->mask };
     ie_tile_store_foreach(up->px->store, cover_visit, &c);
     return c.ok;
 }
@@ -559,53 +733,81 @@ bool ie_doc_merge_down(ie_doc *d, int i) {
     ie_doc_commit_preview(d, NULL);
     if (!ie_doc_can_merge_down(d, i)) return false;
     const layer_item *up = &d->list.items[i], *lo = &d->list.items[i - 1];
-    layer_px *px = layer_px_new();
+    layer_px *px;
+    if (up->mask || lo->mask || up->kind == IE_LAYER_ADJUST) {
+        px = doc_compose_px(d, i - 1, i + 1, false);
+        if (!px) return false;
+        goto replace;
+    }
+    px = doc_px_new(IE_FMT_RGBA8);
     if (!px) return false;
+    px->wide = up->px->wide || lo->px->wide;
     merge_ctx m;
     memset(&m, 0, sizeof m);
     m.d = d; m.out = px->store; m.upper = up->px->store;
     m.up = up->props; m.lo = lo->props; m.ok = true;
-    ie_tile_store_foreach(lo->px->store, merge_visit, &m);
-    if (m.up.visible) ie_tile_store_foreach(up->px->store, merge_visit_upper, &m);
-    if (!m.ok || !edit_begin(d, "Merge down")) { layer_px_unref(px); return false; }
+    if (d->space) m.ok = space_merge(d, lo, up, px->store);
+    else {
+        ie_tile_store_foreach(lo->px->store, merge_visit, &m);
+        if (m.up.visible) ie_tile_store_foreach(up->px->store, merge_visit_upper, &m);
+    }
+    if (!m.ok) { doc_px_unref(px); return false; }
+replace:
+    if (!doc_edit_begin(d, "Merge down")) { doc_px_unref(px); return false; }
+    doc_invalidate_entry(d, i);
+    layer_item *into = &d->list.items[i - 1];
     ie_tile_store_foreach(px->store, invalidate_visit, d);
-    layer_px_unref(d->list.items[i - 1].px);
-    d->list.items[i - 1].px = px;
-    d->list.items[i - 1].props.opacity = 1.0f;
-    list_remove(&d->list, i);
+    doc_px_unref(into->px);
+    doc_px_unref(into->mask);
+    doc_text_unref(into->text);
+    into->px = px;
+    into->mask = NULL;
+    into->text = NULL;
+    into->kind = IE_LAYER_RASTER;
+    into->props.opacity = 1.0f;
+    d->edit_mask = false;
+    doc_list_remove(&d->list, i);
     d->list.active = i - 1;
-    return edit_commit(d);
+    return doc_edit_commit(d);
 }
 
 static bool props_equal(const ie_layer_props *a, const ie_layer_props *b) {
     return strcmp(a->name, b->name) == 0 && a->opacity == b->opacity &&
-           a->visible == b->visible && a->blend == b->blend;
+           a->visible == b->visible && a->blend == b->blend && a->mask_off == b->mask_off &&
+           a->pass_through == b->pass_through && memcmp(&a->adjust, &b->adjust, sizeof a->adjust) == 0;
 }
 
 static void apply_props(ie_doc *d, int i, const ie_layer_props *p) {
-    ie_layer_props *cur = &d->list.items[i].props;
-    if (cur->opacity != p->opacity || cur->visible != p->visible || cur->blend != p->blend)
-        ie_tile_store_foreach(d->list.items[i].px->store, invalidate_visit, d);
+    ie_layer_props *cur = &d->list.items[i].props, look = *p;
+    memcpy(look.name, cur->name, sizeof look.name);
+    if (!props_equal(&look, cur)) doc_invalidate_entry(d, i);
     *cur = *p;
 }
 
 bool ie_doc_set_props(ie_doc *d, int i, const ie_layer_props *pin, const char *label) {
     if (!valid_index(d, i)) return false;
-    ie_layer_props p = clean_props(pin);
+    ie_layer_props p = doc_clean_props(pin);
     if (props_equal(&p, &d->list.items[i].props)) return true;
-    if (!edit_begin(d, label ? label : "Layer properties")) return false;
+    if (!doc_edit_begin(d, label ? label : "Layer properties")) return false;
     apply_props(d, i, &p);
-    return edit_commit(d);
+    return doc_edit_commit(d);
+}
+
+bool doc_preview_begin(ie_doc *d, const char *label) {
+    if (doc_busy(d)) return false;
+    if (d->preview_open && label && d->preview_label != label) ie_doc_commit_preview(d, NULL);
+    if (d->preview_open) return true;
+    if (!list_copy(&d->preview_before, &d->list)) return false;
+    d->preview_open = true;
+    d->preview_label = label;
+    return true;
 }
 
 bool ie_doc_preview_props(ie_doc *d, int i, const ie_layer_props *pin) {
-    if (!valid_index(d, i) || d->stroke) return false;
-    ie_layer_props p = clean_props(pin);
+    if (!valid_index(d, i) || doc_busy(d)) return false;
+    ie_layer_props p = doc_clean_props(pin);
     if (props_equal(&p, &d->list.items[i].props)) return true;
-    if (!d->preview_open) {
-        if (!list_copy(&d->preview_before, &d->list)) return false;
-        d->preview_open = true;
-    }
+    if (!doc_preview_begin(d, NULL)) return false;
     apply_props(d, i, &p);
     return true;
 }
@@ -614,7 +816,8 @@ void ie_doc_commit_preview(ie_doc *d, const char *label) {
     if (!d->preview_open) return;
     bool same = d->preview_before.count == d->list.count;
     for (int i = 0; same && i < d->list.count; i++)
-        same = props_equal(&d->preview_before.items[i].props, &d->list.items[i].props);
+        same = props_equal(&d->preview_before.items[i].props, &d->list.items[i].props) &&
+               d->preview_before.items[i].px == d->list.items[i].px;
     layer_list before = d->preview_before;
     memset(&d->preview_before, 0, sizeof d->preview_before);
     d->preview_open = false;
@@ -622,33 +825,41 @@ void ie_doc_commit_preview(ie_doc *d, const char *label) {
     /* Go back, record that state, then apply the new one. If recording fails
      * the document simply stays as it was. */
     layer_list after = d->list;
-    before.active = after.active;
+    if (before.count == after.count) before.active = after.active;
+    if (!label) label = d->preview_label;
     d->list = before;
-    if (edit_begin(d, label ? label : "Layer properties")) {
+    if (doc_edit_begin(d, label ? label : "Layer properties")) {
         layer_list t = d->list;
         d->list = after;
         after = t;
-        edit_commit(d);
-    } else invalidate_all(d);
+        doc_edit_commit(d);
+    } else doc_invalidate_all(d);
     list_free(&after);
 }
 
 /* ---- layers made by a model ---- */
 
 bool ie_doc_add_generated(ie_doc *d, const ie_generated *g, int count, bool hide_others, const char *label) {
-    if (count < 1 || d->list.count + count > IE_DOC_MAX_LAYERS || !edit_begin(d, label)) return false;
-    if (hide_others) for (int i = 0; i < d->list.count; i++) d->list.items[i].props.visible = false;
-    for (int i = 0; i < count; i++) {
-        layer_px *px = layer_px_new();
-        if (!px) return edit_abort(d);
-        ie_layer_props p = default_props(g[i].name);
-        p.visible = !g[i].hidden;
-        if (!fill_store(d, px, g[i].x, g[i].y, g[i].w, g[i].h, g[i].rgba) || !set_recipe(px, g[i].recipe) ||
-            !list_insert(&d->list, d->list.active + 1, px, &p)) { layer_px_unref(px); return edit_abort(d); }
-        d->list.active++;
+    if (count < 1 || doc_unfit(d) || d->list.count + count > IE_DOC_MAX_LAYERS || !doc_edit_begin(d, label)) return false;
+    int depth, at = doc_insert_place(d, &depth);
+    if (hide_others) {                     /* inside a group it would be hidden along with the group */
+        for (int i = 0; i < d->list.count; i++) if (d->list.items[i].depth == 0) d->list.items[i].props.visible = false;
+        at = d->list.count;
+        depth = 0;
     }
-    invalidate_all(d);
-    return edit_commit(d);
+    for (int i = 0; i < count; i++) {
+        layer_px *px = doc_px_new(IE_FMT_RGBA8);
+        if (!px) return doc_edit_abort(d);
+        layer_item it = doc_item_new(px, IE_LAYER_RASTER, g[i].name);
+        it.props.visible = !g[i].hidden;
+        it.depth = depth;
+        if (!doc_px_fill(d, px, g[i].x, g[i].y, g[i].w, g[i].h, g[i].rgba) || !set_recipe(px, g[i].recipe) ||
+            !doc_list_insert(&d->list, at + i, &it)) { doc_px_unref(px); return doc_edit_abort(d); }
+    }
+    d->list.active = at + count - 1;
+    d->edit_mask = false;
+    doc_invalidate_all(d);
+    return doc_edit_commit(d);
 }
 
 const char *ie_doc_layer_recipe(const ie_doc *d, int i) { return valid_index(d, i) ? d->list.items[i].px->recipe : NULL; }
@@ -659,20 +870,22 @@ void ie_doc_set_local_only(ie_doc *d, bool on) { d->local_only = on; }
 /* ---- history ---- */
 
 bool ie_doc_undo(ie_doc *d) {
-    if (d->stroke) return false;
+    if (doc_busy(d)) return false;
     ie_doc_commit_preview(d, NULL);
     return ie_undo_undo(d->undo);
 }
 
 bool ie_doc_redo(ie_doc *d) {
-    if (d->stroke) return false;
+    if (doc_busy(d)) return false;
     ie_doc_commit_preview(d, NULL);
     return ie_undo_redo(d->undo);
 }
 
 bool ie_doc_can_undo(const ie_doc *d) { return d->preview_open || ie_undo_depth(d->undo) > 0; }
 bool ie_doc_can_redo(const ie_doc *d) { return !d->preview_open && ie_undo_redo_depth(d->undo) > 0; }
-const char *ie_doc_undo_label(const ie_doc *d) { return ie_undo_label(d->undo); }
+const char *ie_doc_undo_label(const ie_doc *d) {
+    return d->preview_open && d->preview_label ? d->preview_label : ie_undo_label(d->undo);
+}
 
 bool ie_doc_modified(const ie_doc *d) {
     return d->stroke || d->preview_open || ie_undo_state_id(d->undo) != d->saved_id || d->local_only != d->saved_local_only;
@@ -691,6 +904,8 @@ void ie_doc_set_undo_budget(ie_doc *d, size_t bytes) { ie_undo_set_budget(d->und
 /* ---- reading the result ---- */
 
 bool ie_doc_pick(ie_doc *d, int x, int y, uint8_t rgba[4]) {
+    if (d->space) return space_pick(d, x, y, rgba);
+    if (d->wrap) { x = (int)ie_floormod(x, d->w); y = (int)ie_floormod(y, d->h); }
     if (x < 0 || y < 0 || x >= d->w || y >= d->h) return false;
     int budget = 1;
     if (!ie_doc_view_prepare(d, 0, x / IE_TILE_SIZE, y / IE_TILE_SIZE, &budget)) return false;

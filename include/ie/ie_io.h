@@ -12,11 +12,12 @@ extern "C" {
  * and their encodings never reach this layer. */
 typedef enum ie_file_kind {
     IE_FILE_UNKNOWN = 0,
-    IE_FILE_ORA,        /* OpenRaster: keeps layers */
+    IE_FILE_ORA,        /* OpenRaster: keeps layers and the wrap mode */
     IE_FILE_PNG,
     IE_FILE_JPEG,       /* flattened on white, quality 92 */
     IE_FILE_BMP,
-    IE_FILE_TGA
+    IE_FILE_TGA,
+    IE_FILE_IEM         /* infinite documents, and only those */
 } ie_file_kind;
 
 typedef struct ie_buf {
@@ -37,7 +38,8 @@ ie_file_kind ie_io_kind_from_path(const char *path);
  * back over that file would lose them. */
 ie_doc      *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name,
                           bool *simplified, char *err, size_t errlen);
-/* Decode an image and add it as a layer, centred. One undo step. */
+/* Decode an image and add it as a layer, centred on the canvas or, when that
+ * is infinite, on the view. One undo step. */
 bool         ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name,
                                 char *err, size_t errlen);
 /* *complete (may be NULL) tells whether the file holds the whole document: no

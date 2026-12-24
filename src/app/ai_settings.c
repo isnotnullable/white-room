@@ -9,7 +9,7 @@
 #include "yyjson/yyjson.h"
 
 const ai_task_info AI_TASK[AI_TASKS] = {
-    { IE_TASK_INPAINT,       "inpaint",   "Fill masked area",     "Replaces what is under the mask so that it continues the picture around it. Paint the mask with the Mask tool." },
+    { IE_TASK_INPAINT,       "inpaint",   "Fill selected area",     "Replaces the selected area, or what you paint with the AI mask tool, so that it continues the picture around it." },
     { IE_TASK_OUTPAINT,      "outpaint",  "Extend picture",       "Fills transparent areas, or space added around the picture." },
     { IE_TASK_UPSCALE,       "upscale",   "Upscale",              "Makes a larger copy of the picture, as a new image." },
     { IE_TASK_SEAMLESS,      "seamless",  "Make seamless",        "Turns the picture into a texture that repeats without visible edges." },
