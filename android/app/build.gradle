@@ -42,7 +42,7 @@ android {
             }
         }
     }
-    externalNativeBuild { cmake { path '../../CMakeLists.txt' } }
+    externalNativeBuild { cmake { path '../../CMakeLists.txt'; version = '3.31.6' } }
 
     // Keys stay outside the repository: -PkeyFile=... -PkeyPassword=...
     if (project.hasProperty('keyFile')) {

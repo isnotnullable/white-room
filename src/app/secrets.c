@@ -51,9 +51,12 @@ static void drop(const char *service, const char *name) {
 #elif defined(__ANDROID__)
 #  include "mobile.h"
 
-bool secret_save(const char *name, const char *value) { return mobile_secret_save(name, value); }
-bool secret_load(const char *name, char *out, size_t cap) { return mobile_secret_load(name, out, cap); }
-void secret_delete(const char *name) { mobile_secret_save(name, NULL); }
+/* The phone version never went by the old name. */
+static bool save(const char *service, const char *name, const char *value) { (void)service; return mobile_secret_save(name, value); }
+static bool load(const char *service, const char *name, char *out, size_t cap) {
+    return service[0] == SERVICE[0] && mobile_secret_load(name, out, cap);
+}
+static void drop(const char *service, const char *name) { if (service[0] == SERVICE[0]) mobile_secret_save(name, NULL); }
 
 #elif defined(__APPLE__)
 #  include <CoreFoundation/CoreFoundation.h>
