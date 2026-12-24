@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(img_edit_modern VERSION 0.6.0 LANGUAGES C CXX)
+project(img_edit_modern VERSION 0.7.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
@@ -125,7 +125,7 @@ if(IE_BUILD_TESTS)
   target_compile_options(ie_format_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME image_formats COMMAND ie_format_tests)
   if(MINGW)                                # the SVG reader is C++
-    foreach(t ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_format_tests)
+    foreach(t ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_format_tests ie_ai_tests)
       target_link_options(${t} PRIVATE -static)
     endforeach()
   endif()
