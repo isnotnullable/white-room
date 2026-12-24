@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MIT
+# Inference: the job runner, the model host and the bundled providers.
+
+add_library(ie_yyjson STATIC third_party/yyjson/yyjson.c)
+target_include_directories(ie_yyjson SYSTEM PUBLIC third_party)
+
+add_library(ie_infer STATIC src/infer/image.c src/infer/run.c src/infer/host.c src/platform/process.c src/platform/http.c)
+target_compile_options(ie_infer PRIVATE ${IE_WARNINGS})
+target_link_libraries(ie_infer PUBLIC ie_core PRIVATE ie_yyjson)
+if(WIN32)
+  target_link_libraries(ie_infer PUBLIC winhttp)
+endif()
+
+add_library(ie_provider_common STATIC plugins/common/provider.c plugins/common/net.c)
+target_compile_options(ie_provider_common PRIVATE ${IE_WARNINGS})
+target_link_libraries(ie_provider_common PUBLIC ie_infer ie_yyjson ie_stb)
+
+set(IE_PROVIDERS builtin onnx_local sdapi ie_http openai_images google_images stability_images)
+foreach(p ${IE_PROVIDERS})
+  add_library(ie_provider_${p} MODULE plugins/${p}/${p}.c)
+  target_compile_options(ie_provider_${p} PRIVATE ${IE_WARNINGS})
+  target_link_libraries(ie_provider_${p} PRIVATE ie_provider_common)
+  set_target_properties(ie_provider_${p} PROPERTIES PREFIX "" SUFFIX "${CMAKE_SHARED_LIBRARY_SUFFIX}"
+    OUTPUT_NAME ie_${p} C_VISIBILITY_PRESET hidden
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/plugins/$<0:>)
+  if(MINGW)
+    target_link_options(ie_provider_${p} PRIVATE -static)
+  endif()
+  list(APPEND IE_PROVIDER_TARGETS ie_provider_${p})
+endforeach()
+configure_file(data/ai_models.json ${CMAKE_BINARY_DIR}/ai_models.json COPYONLY)
+
+if(IE_BUILD_TESTS)
+  add_executable(ie_ai_tests tests/test_ai.c)
+  target_link_libraries(ie_ai_tests PRIVATE ie_infer)
+  target_compile_options(ie_ai_tests PRIVATE ${IE_WARNINGS})
+  add_dependencies(ie_ai_tests ${IE_PROVIDER_TARGETS})
+  add_test(NAME ai_jobs COMMAND ie_ai_tests ${CMAKE_BINARY_DIR}/plugins)
+  # The hosted adapters against a stand-in server that checks every request.
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME ai_hosted COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fake_ai_server.py
+      $<TARGET_FILE:ie_ai_tests> ${CMAKE_BINARY_DIR}/plugins --hosted)
+  endif()
+  # The local models need files that are not part of this repository.
+  set(IE_TEST_ORT "" CACHE FILEPATH "ONNX Runtime library for the local model test")
+  set(IE_TEST_MODELS "" CACHE PATH "Folder with the model files for the local model test")
+  if(IE_TEST_ORT AND IE_TEST_MODELS)
+    add_test(NAME ai_local COMMAND ie_ai_tests ${CMAKE_BINARY_DIR}/plugins --local ${IE_TEST_ORT} ${IE_TEST_MODELS} ${CMAKE_SOURCE_DIR}/data/ai_models.json)
+  endif()
+endif()

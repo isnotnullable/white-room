@@ -39,6 +39,10 @@ add_library(ie_core STATIC
 target_include_directories(ie_core PUBLIC include PRIVATE src/core)
 target_compile_options(ie_core PRIVATE ${IE_WARNINGS})
 
+if(IE_BUILD_TESTS)
+  enable_testing()
+endif()
+
 # ---- vendored image codecs, kept apart so our warnings do not apply ----
 add_library(ie_stb STATIC src/core/stb_impl.c src/core/deflate.c)
 target_include_directories(ie_stb SYSTEM PUBLIC third_party)
@@ -46,6 +50,9 @@ target_link_libraries(ie_core PRIVATE ie_stb)
 if(UNIX)
   target_link_libraries(ie_core PUBLIC m ${CMAKE_DL_LIBS})
 endif()
+
+# ---- inference: job runner, model host and bundled providers ----
+include(cmake/ai.cmake)
 
 # ---- example provider plugin ----
 add_library(ie_classic_maps MODULE plugins/classic_maps/classic_maps.c)
@@ -58,8 +65,7 @@ endif()
 
 # ---- tests ----
 if(IE_BUILD_TESTS)
-  enable_testing()
-  add_executable(ie_tests tests/test_main.c)
+    add_executable(ie_tests tests/test_main.c)
   target_link_libraries(ie_tests PRIVATE ie_core)
   target_compile_options(ie_tests PRIVATE ${IE_WARNINGS})
   add_dependencies(ie_tests ie_classic_maps)
