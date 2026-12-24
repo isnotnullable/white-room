@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Texture channels and the dense textures made from them. */
-#include "ie/ie_material.h"
-#include "ie/ie_doc.h"
+#include "doc_internal.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -9,7 +8,7 @@
 #include <string.h>
 
 static const struct { const char *tag, *label; bool colour; uint8_t def[4]; } CH[IE_CH_COUNT] = {
-    { "",          "Colour",            true,  { 255, 255, 255, 255 } },
+    { "colour",    "Colour",            true,  { 255, 255, 255, 255 } },
     { "normal",    "Normal",            false, { 128, 128, 255, 255 } },
     { "roughness", "Roughness",         false, { 128, 128, 128, 255 } },
     { "metallic",  "Metallic",          false, { 0, 0, 0, 255 } },
@@ -31,7 +30,7 @@ static size_t find_tag(const char *name, ie_channel *ch) {
     const char *end = strchr(name, ']');
     if (!end) return 0;
     const size_t n = (size_t)(end - name) - 1;
-    for (int c = 1; c < IE_CH_COUNT; c++) {
+    for (int c = 0; c < IE_CH_COUNT; c++) {
         if (strlen(CH[c].tag) != n) continue;
         size_t i = 0;
         while (i < n && lower(name[1 + i]) == CH[c].tag[i]) i++;
@@ -50,8 +49,9 @@ ie_channel ie_channel_of_layer(const char *name) {
 
 const char *ie_channel_plain_name(const char *name) {
     ie_channel ch;
-    name += find_tag(name, &ch);
-    if (ch != IE_CH_COLOUR) while (*name == ' ') name++;
+    const size_t n = find_tag(name, &ch);
+    name += n;
+    if (n) while (*name == ' ') name++;
     return name;
 }
 
@@ -113,37 +113,24 @@ struct ie_material {
     int       cursor;
 };
 
-static bool layer_counts(const ie_layer_props *p, ie_channel ch) {
-    return p->visible && p->opacity > 0.0f && ie_channel_of_layer(p->name) == ch;
-}
-
 bool ie_material_has_channel(const ie_doc *d, ie_channel ch) {
-    for (int i = 0; i < ie_doc_layer_count(d); i++) if (layer_counts(ie_doc_layer(d, i), ch)) return true;
+    int hidden = IE_DOC_MAX_DEPTH + 1;               /* inside a hidden group while deeper than this */
+    for (int i = d->list.count - 1; i >= 0; i--) {
+        const layer_item *it = &d->list.items[i];
+        if (it->depth > hidden) continue;
+        hidden = IE_DOC_MAX_DEPTH + 1;
+        const bool on = it->props.visible && it->props.opacity > 0.0f;
+        if (it->kind == IE_LAYER_GROUP) { if (!on) hidden = it->depth; continue; }
+        if (on && it->kind != IE_LAYER_ADJUST && ie_doc_layer_channel(d, i) == ch) return true;
+    }
     return false;
 }
 
 /* One document tile of one channel, over the channel's default. The colour
  * channel keeps its transparency, which shaders can use for cut-outs. */
-static void flatten_tile(const ie_doc *d, ie_channel ch, int tx, int ty, uint8_t *out) {
-    const ie_tile_key k = ie_key(0, tx, ty);
-    float acc[IE_TILE_SIZE * 4], src[IE_TILE_SIZE * 4], def[4];
-    uint8_t def8[4];
-    ie_channel_default(ch, def8);
-    ie_channel_to_f32(ch, def, def8, 1);
-    for (size_t y = 0; y < IE_TILE_SIZE; y++) {
-        const size_t row = y * IE_TILE_SIZE * 4;
-        if (ch == IE_CH_COLOUR) memset(acc, 0, sizeof acc);
-        else for (size_t x = 0; x < IE_TILE_SIZE; x++) memcpy(acc + x * 4, def, sizeof def);
-        for (int i = 0; i < ie_doc_layer_count(d); i++) {
-            const ie_layer_props *p = ie_doc_layer(d, i);
-            if (!layer_counts(p, ch)) continue;
-            const ie_tile *t = ie_tile_store_get(ie_doc_layer_store(d, i), k);
-            if (!t) continue;
-            ie_channel_to_f32(ch, src, (const uint8_t *)ie_tile_data(t) + row, IE_TILE_SIZE);
-            ie_composite_span(acc, src, IE_TILE_SIZE, p->blend, p->opacity);
-        }
-        ie_channel_from_f32(ch, out + row, acc, IE_TILE_SIZE);
-    }
+static void flatten_tile(ie_doc *d, ie_channel ch, int tx, int ty, uint8_t *out) {
+    if (!d->list.count || !doc_compose(d, 0, d->list.count, ie_key(0, tx, ty), true, ch, ch != IE_CH_COLOUR, out))
+        memset(out, 0, IE_TILE_PIXELS * 4);
 }
 
 ie_material *ie_material_new(const ie_doc *d, int max_side) {
@@ -205,7 +192,7 @@ static void put_tile(ie_material *m, ie_channel ch, int tx, int ty, const uint8_
     if (oy + th > r[3]) r[3] = oy + th;
 }
 
-bool ie_material_update(ie_material *m, const ie_doc *d, int max_tiles) {
+bool ie_material_update(ie_material *m, ie_doc *d, int max_tiles) {
     if (ie_doc_width(d) != m->docw || ie_doc_height(d) != m->doch) return false;
     const size_t n = (size_t)m->nx * (size_t)m->ny;
     for (int c = 0; c < IE_CH_COUNT; c++) {
@@ -257,7 +244,7 @@ bool ie_material_take_dirty(ie_material *m, ie_channel ch, ie_mat_rect *r) {
     return true;
 }
 
-bool ie_material_flatten(const ie_doc *d, ie_channel ch, uint8_t *rgba) {
+bool ie_material_flatten(ie_doc *d, ie_channel ch, uint8_t *rgba) {
     uint8_t *tile = (uint8_t *)malloc(IE_TILE_PIXELS * 4);
     if (!tile) return false;
     const int w = ie_doc_width(d), h = ie_doc_height(d);

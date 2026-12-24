@@ -2,15 +2,19 @@
 
 A clean-room, MIT-licensed raster image editor for Windows, Linux and macOS.
 
-**Status: 0.1.0-alpha.** You can open an image, pan and zoom, paint, erase,
-fill, work with layers and blend modes, undo, and save. See
+**Status: 0.3.0-alpha.** You can open an image, paint, select, move and
+transform, crop and resize, write text, work with layers, groups, masks and
+adjustment layers, undo, and save. Canvases can have a fixed size, repeat
+without seams, or be infinite. See
 [docs/ALPHA_TESTING.md](docs/ALPHA_TESTING.md) for what to try and the known
 limits.
 
 - C11 core with a stable C API. The app layer uses C-style C++, only for the
   Dear ImGui panels.
 - Tile-based documents with copy-on-write undo.
-- Planned: infinite canvases, wrap-around textures, a shader workspace, and
+- Three canvas types: fixed size, seamless (wrap-around) textures, and an
+  infinite canvas with unlimited zoom (`include/ie/ie_canvas.h`).
+- Planned: a shader workspace, and
   inference providers (local or hosted models) behind the C plugin interface.
 
 See [CLEANROOM.md](CLEANROOM.md) and [CONTRIBUTING.md](CONTRIBUTING.md) before

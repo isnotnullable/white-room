@@ -2,6 +2,7 @@
 #ifndef IE_DOC_H
 #define IE_DOC_H
 
+#include "ie_adjust.h"
 #include "ie_composite.h"
 #include "ie_material.h"
 #include "ie_tile.h"
@@ -24,6 +25,9 @@ typedef struct ie_layer_props {
     float    opacity;                  /* 0..1 */
     bool     visible;
     ie_blend blend;
+    bool     mask_off;                 /* ignore the layer mask */
+    bool     pass_through;             /* groups: children blend with what is below the group */
+    ie_adjust adjust;                  /* adjustment layers */
 } ie_layer_props;
 
 typedef struct ie_brush {
@@ -34,6 +38,8 @@ typedef struct ie_brush {
     bool    pressure_size;     /* pen pressure scales the size */
     bool    pressure_opacity;  /* pen pressure scales the opacity */
     uint8_t rgb[3];            /* sRGB */
+    bool    clone;             /* copy pixels from (clone_dx, clone_dy) away instead of using rgb */
+    int     clone_dx, clone_dy;
 } ie_brush;
 
 bool        ie_doc_size_ok(int64_t w, int64_t h);
@@ -46,7 +52,8 @@ int         ie_doc_height(const ie_doc *d);
 int                   ie_doc_layer_count(const ie_doc *d);
 const ie_layer_props *ie_doc_layer(const ie_doc *d, int i);
 const ie_tile_store  *ie_doc_layer_store(const ie_doc *d, int i);
-/* One visible, opaque-mode layer: a flat image can hold all of it. */
+/* One visible, opaque-mode layer with no mask and no pixels outside the canvas:
+ * a flat image can hold all of it. */
 bool                  ie_doc_is_flat(const ie_doc *d);
 int                   ie_doc_active(const ie_doc *d);   /* -1 when there are no layers */
 void                  ie_doc_set_active(ie_doc *d, int i);
@@ -56,8 +63,9 @@ void                  ie_doc_set_active(ie_doc *d, int i);
 bool        ie_doc_add_layer(ie_doc *d, const char *name);        /* above the active layer */
 bool        ie_doc_add_image_layer(ie_doc *d, const char *name, int x, int y,
                                    int w, int h, const uint8_t *rgba);
-bool        ie_doc_delete_layer(ie_doc *d, int i);                /* keeps the last layer */
+bool        ie_doc_delete_layer(ie_doc *d, int i);                /* with its children; keeps the last layer */
 bool        ie_doc_duplicate_layer(ie_doc *d, int i);
+/* With groups in the document only single steps work, see ie_doc_move_layer_step. */
 bool        ie_doc_move_layer(ie_doc *d, int from, int to);
 /* Merge layer i into i-1. Only done when the result looks the same as before;
  * can_merge_down says whether it would. */
@@ -124,6 +132,8 @@ const uint8_t *ie_doc_view_tile(const ie_doc *d, int level, int tx, int ty);
 
 /* Which texture channel the composite shows: layers of other channels are left
  * out of the view, of flat exports and of ie_doc_pick. Starts as colour. */
+/* The texture channel of layer i: its own tag, or that of the group around it. */
+ie_channel     ie_doc_layer_channel(const ie_doc *d, int i);
 void           ie_doc_set_view_channel(ie_doc *d, ie_channel ch);
 ie_channel     ie_doc_view_channel(const ie_doc *d);
 

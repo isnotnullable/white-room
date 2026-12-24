@@ -2,6 +2,7 @@
 #include "material_ws.h"
 
 #include "bake_job.h"
+#include "edit_tools.h"
 #include "files.h"
 #include "ie/ie_export.h"
 #include "ie/ie_mesh.h"
@@ -90,6 +91,7 @@ struct matws {
     /* painting */
     bool           paint_mode, stroking, have_last;
     float          last_x, last_y;
+    int            docw, doch;    /* document size that mat, uvmap and bake are for */
     bool           also[IE_CH_COUNT];
     float          also_value[IE_CH_COUNT][3];
 
@@ -227,7 +229,8 @@ void matws_free(matws *m) {
 
 bool matws_is_open(const matws *m) { return m->open; }
 void matws_toggle(matws *m) { m->open = !m->open; m->redraw = true; }
-float matws_canvas_share(const matws *m) { return !m->open || m->layout == 0 ? 1.0f : m->layout == 2 ? 0.0f : m->split; }
+bool matws_waiting(const matws *m) { return m->dialog != FILE_NONE || m->ask_path != FILE_NONE; }
+float matws_canvas_share(const matws *m) { return !m->open || m->docw < 1 || m->layout == 0 ? 1.0f : m->layout == 2 ? 0.0f : m->split; }
 
 void matws_document_changed(matws *m, const ie_doc *d) {
     bake_job_free(m->bake);
@@ -307,7 +310,7 @@ static void set_text(matws *m, const char *t, size_t n) {
 }
 
 void matws_flush(matws *m, ie_doc *d) {
-    if (!m->text_uncommitted || d != m->doc || ie_doc_in_stroke(d)) return;
+    if (!m->text_uncommitted || d != m->doc || ie_doc_in_stroke(d) || ie_doc_lifted(d)) return;
     m->text_uncommitted = false;
     if (ie_doc_set_attachment(d, KEY_SHADER, m->text, SDL_strlen(m->text), "Edit shader")) {
         size_t n = 0;
@@ -486,7 +489,7 @@ static bool load_shader_file(matws *m, const matws_host *h, const char *path) {
 /* Reload the shader when another program saved it. */
 static void check_watch(matws *m, const matws_host *h) {
     const Uint64 now = SDL_GetTicks();
-    if (!m->watch || now < m->watch_next || ie_doc_in_stroke(h->doc)) return;
+    if (!m->watch || now < m->watch_next || ie_doc_in_stroke(h->doc) || ie_doc_lifted(h->doc)) return;
     m->watch_next = now + 400;
     SDL_PathInfo i;
     if (!SDL_GetPathInfo(m->watch, &i) || i.modify_time == m->watch_time) return;
@@ -607,35 +610,65 @@ bool matws_drop(matws *m, const matws_host *h, const char *path) {
     static const struct { const char *ext; int kind; } EXT[] = { { ".glb", FILE_MODEL }, { ".gltf", FILE_MODEL }, { ".fbx", FILE_MODEL },
         { ".obj", FILE_MODEL }, { ".hlsl", FILE_SHADER_OPEN } };
     for (int i = 0; i < (int)SDL_arraysize(EXT); i++)
-        if (!SDL_strcasecmp(dot, EXT[i].ext)) { m->open = true; file_chosen(m, h, EXT[i].kind, path); return true; }
+        if (!SDL_strcasecmp(dot, EXT[i].ext)) {
+            if (ie_doc_mode(h->doc) == IE_CANVAS_INFINITE) { h->status(h->user, ED_NEEDS_SIZE); return true; }
+            m->open = true;
+            file_chosen(m, h, EXT[i].kind, path);
+            return true;
+        }
     return false;
 }
 
 /* ---- layers and channels ---- */
 
+static bool holds(const ie_doc *d, int i, ie_channel ch) {
+    return ie_doc_layer(d, i)->visible && ie_doc_layer_kind(d, i) == IE_LAYER_RASTER && ie_doc_layer_channel(d, i) == ch;
+}
+
 static int top_layer(const ie_doc *d, ie_channel ch) {
     const int act = ie_doc_active(d);
-    if (act >= 0 && ie_doc_layer(d, act)->visible && ie_channel_of_layer(ie_doc_layer(d, act)->name) == ch) return act;
+    if (act >= 0 && holds(d, act, ch)) return act;
     for (int i = ie_doc_layer_count(d) - 1; i >= 0; i--)
-        if (ie_doc_layer(d, i)->visible && ie_channel_of_layer(ie_doc_layer(d, i)->name) == ch) return i;
+        if (holds(d, i, ch)) return i;
     return -1;
+}
+
+/* A name that puts the layer in this channel. `around` is the group it will be
+ * in, or -1: a colour layer in a group for normals needs a tag of its own. */
+static void channel_name(char *out, size_t cap, const ie_doc *d, int around, ie_channel ch, const char *plain) {
+    if (ch == IE_CH_COLOUR && around >= 0 && ie_doc_layer_channel(d, around) != ch)
+        SDL_snprintf(out, cap, "[colour] %s", ie_channel_plain_name(plain));
+    else ie_channel_layer_name(out, cap, ch, plain);
+}
+
+static int group_around(const ie_doc *d, int i) {
+    const int depth = ie_doc_layer_depth(d, i);
+    for (int k = i + 1; depth > 0 && k < ie_doc_layer_count(d); k++) if (ie_doc_layer_depth(d, k) < depth) return k;
+    return -1;
+}
+
+/* New layers go into the active group, or beside the active layer. */
+static int group_for_new(const ie_doc *d) {
+    const int act = ie_doc_active(d);
+    return act >= 0 && ie_doc_layer_kind(d, act) == IE_LAYER_GROUP ? act : group_around(d, act);
 }
 
 static bool add_channel_layer(ie_doc *d, ie_channel ch, const char *plain) {
     char name[IE_LAYER_NAME_MAX];
-    ie_channel_layer_name(name, sizeof name, ch, plain);
+    channel_name(name, sizeof name, d, group_for_new(d), ch, plain);
     return ie_doc_add_layer(d, name);
 }
 
 void matws_before_stroke(matws *m, ie_doc *d) {
     ie_doc_stroke_also(d, NULL, 0);
-    if (!m->open || ie_doc_active(d) < 0) return;
+    if (!m->open || m->docw < 1 || ie_doc_target(d) != IE_TARGET_PIXELS) return;
     ie_stroke_target t[IE_CH_COUNT];
     int n = 0;
-    const ie_channel own = ie_channel_of_layer(ie_doc_layer(d, ie_doc_active(d))->name);
+    const ie_channel own = ie_doc_layer_channel(d, ie_doc_active(d));
     /* Add what is missing first, since that moves the layer numbers. */
     for (int c = 0; c < IE_CH_COUNT; c++) {
         if (!m->also[c] || c == own || top_layer(d, (ie_channel)c) >= 0) continue;
+        /* It lands right above the active layer, which keeps its number. */
         const int act = ie_doc_active(d);
         add_channel_layer(d, (ie_channel)c, ie_channel_label((ie_channel)c));
         ie_doc_set_active(d, act);
@@ -670,7 +703,7 @@ static uint8_t *source_pixels(const ie_doc *d, int layer) {
 static void add_pixels(matws *m, const matws_host *h, ie_channel ch, const char *plain, const uint8_t *px) {
     char name[IE_LAYER_NAME_MAX];
     (void)m;
-    ie_channel_layer_name(name, sizeof name, ch, plain);
+    channel_name(name, sizeof name, h->doc, group_for_new(h->doc), ch, plain);
     if (ie_doc_add_image_layer(h->doc, name, 0, 0, ie_doc_width(h->doc), ie_doc_height(h->doc), px)) say(h, "Added the layer \"%s\"", name);
     else h->error(h->user, "The layer could not be added (layer limit or memory).");
 }
@@ -753,12 +786,10 @@ static void paint_to(matws *m, const matws_host *h, float x, float y) {
 }
 
 static const char *paint_problem(const matws *m, const matws_host *h) {
-    const ie_layer_props *p = ie_doc_layer(h->doc, ie_doc_active(h->doc));
     if (!m->mesh || !m->mesh->has_uv) return "This model has no texture coordinates, so it cannot be painted.";
     if (!h->can_paint) return "Choose the brush or the eraser to paint on the model.";
-    if (!p || !p->visible) return "The active layer is hidden. Show it or pick another layer to paint on.";
     if (m->scene.repeat != 1.0f) return "Set Texture repeat to 1 to paint on the model.";
-    return NULL;
+    return ed_paint_problem(h->doc);
 }
 
 static void view_input(matws *m, const matws_host *h, bool hovered, bool active, float x, float y) {
@@ -871,7 +902,7 @@ static void image_preview(matws *m, const matws_host *h, ImVec2 size) {
                 SDL_memmove(src + ((size_t)y * (size_t)pw + (size_t)x) * 4, src + ((size_t)(y * s) * (size_t)w + (size_t)(x * s)) * 4, 4);
             float c[IE_SHADER_MAX_PARAMS][4];
             ie_shader_constants(m->shader, c);
-            if (r3d_run_image(m->r, m->program, src, pw, ph, ie_channel_is_colour(ie_channel_of_layer(ie_doc_layer(h->doc, layer)->name)), (float)m->time, c, out))
+            if (r3d_run_image(m->r, m->program, src, pw, ph, ie_channel_is_colour(ie_doc_layer_channel(h->doc, layer)), (float)m->time, c, out))
                 put_texture(m, &m->image_tex, &m->image_w, &m->image_h, out, pw, ph);
         }
         SDL_free(out); SDL_free(src);
@@ -885,7 +916,9 @@ static void image_preview(matws *m, const matws_host *h, ImVec2 size) {
 
 static void apply_image(matws *m, const matws_host *h) {
     const int layer = ie_doc_active(h->doc), w = ie_doc_width(h->doc), ht = ie_doc_height(h->doc);
-    const ie_channel ch = ie_channel_of_layer(ie_doc_layer(h->doc, layer)->name);
+    const ie_channel ch = ie_doc_layer_channel(h->doc, layer);
+    const ie_layer_kind kind = ie_doc_layer_kind(h->doc, layer);
+    if (kind != IE_LAYER_RASTER && kind != IE_LAYER_TEXT) { say(h, "Pick a layer with pixels to apply the shader to."); return; }
     uint8_t *src = source_pixels(h->doc, layer), *out = src ? (uint8_t *)SDL_malloc((size_t)w * (size_t)ht * 4) : NULL;
     float c[IE_SHADER_MAX_PARAMS][4];
     ie_shader_constants(m->shader, c);
@@ -957,13 +990,13 @@ static void tab_channels(matws *m, const matws_host *h) {
     const int act = ie_doc_active(d);
     const ie_layer_props *p = ie_doc_layer(d, act);
     if (p) {
-        int ch = ie_channel_of_layer(p->name);
+        int ch = ie_doc_layer_channel(d, act);
         ImGui::SetNextItemWidth(em * 11);
         if (ImGui::BeginCombo("Channel of the active layer", ie_channel_label((ie_channel)ch))) {
             for (int c = 0; c < IE_CH_COUNT; c++)
                 if (ImGui::Selectable(ie_channel_label((ie_channel)c), c == ch) && c != ch) {
                     ie_layer_props q = *p;
-                    ie_channel_layer_name(q.name, sizeof q.name, (ie_channel)c, p->name);
+                    channel_name(q.name, sizeof q.name, d, group_around(d, act), (ie_channel)c, p->name);
                     ie_doc_set_props(d, act, &q, "Layer channel");
                 }
             ImGui::EndCombo();
@@ -975,11 +1008,11 @@ static void tab_channels(matws *m, const matws_host *h) {
         ImGui::TableSetupColumn("Paint along");
         ImGui::TableSetupColumn("With value", ImGuiTableColumnFlags_WidthFixed, em * 7);
         ImGui::TableHeadersRow();
-        const ie_channel own = p ? ie_channel_of_layer(ie_doc_layer(d, act)->name) : IE_CH_COLOUR;
+        const ie_channel own = p ? ie_doc_layer_channel(d, act) : IE_CH_COLOUR;
         for (int c = 0; c < IE_CH_COUNT; c++) {
             const ie_channel ch = (ie_channel)c;
             int count = 0;
-            for (int i = 0; i < ie_doc_layer_count(d); i++) count += ie_channel_of_layer(ie_doc_layer(d, i)->name) == ch;
+            for (int i = 0; i < ie_doc_layer_count(d); i++) count += ie_doc_layer_kind(d, i) != IE_LAYER_GROUP && ie_doc_layer_channel(d, i) == ch;
             ImGui::PushID(c);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
@@ -1207,7 +1240,7 @@ static void tab_bake(matws *m, const matws_host *h) {
 static void finish_bake(matws *m, const matws_host *h) {
     static const ie_channel TO[3] = { IE_CH_NORMAL, IE_CH_AO, IE_CH_TEXTURE1 };
     static const char *const NAME[3] = { "Baked normals", "Baked occlusion", "Curvature" };
-    if (!m->bake || bake_job_progress(m->bake) < 1 || ie_doc_in_stroke(h->doc) || h->busy) return;
+    if (!m->bake || bake_job_progress(m->bake) < 1 || ie_doc_in_stroke(h->doc) || ie_doc_lifted(h->doc) || h->busy) return;
     const int k = m->bake_kind;
     add_pixels(m, h, TO[k], NAME[k], bake_job_result(m->bake));
     bake_job_free(m->bake);
@@ -1273,6 +1306,16 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
     const Uint64 now = SDL_GetTicks();
     if (m->playing) m->time += (double)SDL_min(now - m->clock, (Uint64)100) / 1000.0;
     m->clock = now;
+    if (ie_doc_width(h->doc) != m->docw || ie_doc_height(h->doc) != m->doch) {     /* cropped or scaled */
+        m->docw = ie_doc_width(h->doc); m->doch = ie_doc_height(h->doc);
+        ie_material_free(m->mat);
+        m->mat = NULL;
+        ie_uvmap_free(m->uvmap);
+        m->uvmap = NULL;
+        if (m->bake) { bake_job_free(m->bake); m->bake = NULL; say(h, "The bake stopped because the canvas changed size."); }
+        m->image_dirty = m->redraw = true;
+    }
+    if (m->docw < 1) return false;       /* infinite canvases have no texture to put on a model */
     if (!m->open) { if (m->bake) finish_bake(m, h); return m->bake != NULL; }
     read_document(m, h);
     if (!ie_doc_in_stroke(h->doc)) check_watch(m, h);

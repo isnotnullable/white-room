@@ -25,6 +25,7 @@ matws *matws_new(SDL_Window *w, SDL_Renderer *r);
 void   matws_free(matws *m);
 
 bool   matws_is_open(const matws *m);
+bool   matws_waiting(const matws *m);    /* for the path of a file */
 void   matws_toggle(matws *m);
 /* Another document took the place of the old one. Call right after. */
 void   matws_document_changed(matws *m, const ie_doc *d);

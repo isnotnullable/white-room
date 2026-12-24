@@ -2,7 +2,7 @@
 #ifndef APP_CANVAS_H
 #define APP_CANVAS_H
 #include <SDL3/SDL.h>
-#include "ie/ie_doc.h"
+#include "ie/ie_canvas.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -16,12 +16,16 @@ void    canvas_free(canvas *c);
 void    canvas_reset(canvas *c);
 void    canvas_rebuild(canvas *c);
 
-void    canvas_set_area(canvas *c, SDL_FRect area);      /* where it may draw */
-double  canvas_zoom(const canvas *c);
-void    canvas_fit(canvas *c, const ie_doc *d);
-void    canvas_set_zoom(canvas *c, const ie_doc *d, double zoom, float px, float py);  /* keep (px, py) fixed */
-void    canvas_pan(canvas *c, const ie_doc *d, float dx, float dy);
-void    canvas_to_doc(const canvas *c, float px, float py, double *x, double *y);
+void    canvas_set_area(canvas *c, ie_doc *d, SDL_FRect area);      /* where it may draw */
+/* Screen pixels per document pixel. In an infinite document that is per pixel
+ * of the view's level, so it stays near 1; canvas_zoom_text has the total. */
+double  canvas_zoom(const canvas *c, const ie_doc *d);
+void    canvas_zoom_text(const canvas *c, const ie_doc *d, char *out, size_t cap);
+void    canvas_fit(canvas *c, ie_doc *d);
+void    canvas_zoom_by(canvas *c, ie_doc *d, double factor, float px, float py);       /* keep (px, py) fixed */
+void    canvas_actual_size(canvas *c, ie_doc *d);
+void    canvas_pan(canvas *c, ie_doc *d, float dx, float dy);
+void    canvas_to_doc(const canvas *c, const ie_doc *d, float px, float py, double *x, double *y);
 /* Returns true when parts of the picture are still being computed. */
 bool    canvas_draw(canvas *c, ie_doc *d);
 

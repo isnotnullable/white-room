@@ -1,17 +1,28 @@
 /* SPDX-License-Identifier: MIT */
-/* Shared by doc.c and paint.c only. */
+/* Shared by the document's own source files only. */
 #ifndef IE_DOC_INTERNAL_H
 #define IE_DOC_INTERNAL_H
 
-#include "ie/ie_doc.h"
+#include "ie/ie_canvas.h"
+#include "ie/ie_edit.h"
 
 typedef struct layer_px {       /* pixels, shared between list snapshots */
     int            refs;
     ie_tile_store *store;
+    bool           wide;        /* may have pixels outside the canvas */
 } layer_px;
 
+typedef struct layer_text {     /* never changed once made */
+    int     refs;
+    ie_text t;
+} layer_text;
+
 typedef struct layer_item {
-    layer_px      *px;
+    layer_px      *px;          /* RGBA8; an empty store for groups and adjustments */
+    layer_px      *mask;        /* A8, how much is hidden; may be NULL */
+    layer_text    *text;        /* text layers only */
+    ie_layer_kind  kind;
+    int            depth;
     ie_layer_props props;
 } layer_item;
 
@@ -32,7 +43,17 @@ typedef struct view_level {
     uint32_t *version;
 } view_level;
 
+typedef struct view_size {      /* the parts of ie_doc that follow from the canvas size */
+    int        w, h;            /* pixels */
+    int        nx, ny;          /* level-0 tiles */
+    view_level levels[8];       /* [l] is level -l; 16384 px needs 7 */
+    int        nlevels;
+} view_size;
+
 typedef struct stroke stroke;
+typedef struct ie_space ie_space;    /* infinite.h */
+typedef struct adjust_slot { ie_adjust key; ie_adjust_prog *prog; uint64_t used; } adjust_slot;
+#define ADJUST_SLOTS 64
 
 struct ie_doc {
     int            w, h;        /* pixels */
@@ -45,16 +66,96 @@ struct ie_doc {
     int            nlevels;
     layer_list     preview_before;
     bool           preview_open;
+    const char    *preview_label;   /* a string literal, or NULL */
     stroke        *stroke;
     ie_channel     channel;     /* what the view shows */
     extra_list     extra;
     uint32_t       extra_version;
     ie_stroke_target also[IE_CH_COUNT];     /* for the next stroke */
     int            nalso;
+    bool           wrap;        /* the edges join up */
+    ie_space      *space;       /* infinite documents only; w, h and levels are 0 then */
+    ie_view        cam;
+    uint8_t        paper[4];
+    uint32_t       tick;        /* last tile version handed out */
+    layer_px      *sel;         /* A8, or NULL when nothing is selected */
+    uint32_t       sel_version;
+    bool           edit_mask;
+    bool           lift_on, lift_sel;   /* entries lift_lo..lift_hi are taken out; only what is selected */
+    int            lift_lo, lift_hi;
+    adjust_slot    adjust[ADJUST_SLOTS];
+    uint64_t       adjust_clock;
 };
 
+/* doc.c */
 void doc_invalidate_tile(ie_doc *d, int64_t tx, int64_t ty);
+void doc_invalidate_all(ie_doc *d);
+void doc_invalidate_entry(ie_doc *d, int i);      /* everything entry i can influence */
 void doc_copy_tile_out(const ie_doc *d, const ie_tile *t, int tx, int ty, uint8_t *rgba);
+
+layer_px *doc_px_new(ie_format fmt);
+void      doc_px_unref(layer_px *p);
+void      doc_text_unref(layer_text *t);
+/* Copy w*h pixels of the store's format to (x0, y0); empty pixels add no tiles. */
+bool      doc_px_fill(const ie_doc *d, layer_px *px, int x0, int y0, int w, int h, const uint8_t *src);
+bool      doc_list_insert(layer_list *l, int at, const layer_item *it);   /* takes over its references */
+void      doc_list_remove(layer_list *l, int at);
+void      doc_item_ref(const layer_item *it);
+void      doc_item_unref(layer_item *it);
+layer_item doc_item_new(layer_px *px, ie_layer_kind kind, const char *name);
+ie_layer_props doc_clean_props(const ie_layer_props *in);
+/* Where a new entry goes: above the active one, or inside it if it is a group. */
+int       doc_insert_place(const ie_doc *d, int *depth);
+bool      doc_insert(ie_doc *d, const layer_item *it, int at, const char *label);
+
+/* A structural edit: after begin, change d->list freely, then commit or abort. */
+bool doc_edit_begin(ie_doc *d, const char *label);
+bool doc_edit_abort(ie_doc *d);                   /* returns false */
+bool doc_edit_commit(ie_doc *d);                  /* returns true */
+bool doc_preview_begin(ie_doc *d, const char *label);
+bool doc_busy(const ie_doc *d);                   /* mid-stroke or lifted */
+/* Busy, or an infinite document: those have no masks, selections, groups or size. */
+bool doc_unfit(const ie_doc *d);
+
+bool doc_size_make(view_size *v, int w, int h);
+void doc_size_free(view_size *v);
+/* Inside a structural edit; takes over *v. */
+bool doc_size_change(ie_doc *d, view_size *v);
+
+/* compose.c: the layer tree with groups, masks and adjustments. */
+bool doc_needs_tree(const ie_doc *d);
+/* Compose entries lo..hi (exclusive) on nothing. Writes a whole tile and
+ * clears what lies outside the canvas if `clip`. Only entries of one texture
+ * channel count, on top of its default value if `based`. False when all of it
+ * is empty; that is never so when based. */
+bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel ch, bool based, uint8_t *out);
+/* The same for every tile there is, into a new store. */
+layer_px *doc_compose_px(ie_doc *d, int lo, int hi, bool clip, ie_channel ch);
+
+/* paint.c */
 void doc_stroke_free(ie_doc *d);
+/* Mark in hit[] (w*h, zeroed) the pixels of img connected to (x, y), across
+ * the edges too if `wrap`. */
+bool doc_flood(int w, int h, const uint8_t *img, int x, int y, int tolerance, bool wrap, uint8_t *hit);
+bool doc_similar(const uint8_t *a, const uint8_t *b, int tolerance);
+/* Paint on the active target within the selection: cover[] is w*h bytes or
+ * NULL for everything; shade gives n straight sRGB pixels starting at (x, y). */
+typedef void (*doc_shade_fn)(void *user, int x, int y, int n, uint8_t *rgba);
+bool doc_paint(ie_doc *d, const char *label, const uint8_t *cover, doc_shade_fn shade, void *user);
+layer_px *doc_target_px(const ie_doc *d, ie_target *which);
+
+/* select.c */
+/* NULL for a tile with nothing selected. Only for documents with a selection. */
+const uint8_t *doc_sel_tile(const ie_doc *d, int64_t tx, int64_t ty);
+/* Inside an open transaction; takes over sel, which may be NULL. */
+bool doc_sel_record(ie_doc *d, layer_px *sel);
+
+/* geometry.c */
+typedef struct doc_rect { int64_t x0, y0, x1, y1; } doc_rect;
+bool doc_px_bounds(const layer_px *p, doc_rect *r);        /* exact; false when empty */
+bool doc_px_outside(const ie_doc *d, const layer_px *p);   /* any pixel off the canvas? */
+
+/* text.c */
+layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font, size_t len, int index);
 
 #endif

@@ -12,7 +12,8 @@ extern "C" {
  *
  * A layer belongs to a channel through a tag at the start of its name:
  * "[normal] Scratches" is part of the normal map, and a layer without a tag is
- * part of the colour. All visible layers of a channel are composited together,
+ * part of the colour. A tag on a layer group counts for everything in it that
+ * has no tag of its own; [colour] takes a layer in such a group out. All visible layers of a channel are composited together,
  * in layer order. Keeping this in the name means that it is saved in every
  * format that keeps layer names, and that renaming, undo and duplicating
  * layers need no special cases. */
@@ -68,14 +69,14 @@ int            ie_material_width(const ie_material *m);
 int            ie_material_height(const ie_material *m);
 /* Bring up to `max_tiles` changed tiles up to date. Returns true when more
  * work is left. The document must be the one the material was made for. */
-bool           ie_material_update(ie_material *m, const ie_doc *d, int max_tiles);
+bool           ie_material_update(ie_material *m, ie_doc *d, int max_tiles);
 /* NULL when the channel has no visible layers: use ie_channel_default. */
 const uint8_t *ie_material_pixels(const ie_material *m, ie_channel ch);
 /* The area of a channel that changed since the last call, false if none. */
 bool           ie_material_take_dirty(ie_material *m, ie_channel ch, ie_mat_rect *r);
 
 /* One channel at full size over its default value, for export: W*H*4 bytes. */
-bool           ie_material_flatten(const ie_doc *d, ie_channel ch, uint8_t *rgba);
+bool           ie_material_flatten(ie_doc *d, ie_channel ch, uint8_t *rgba);
 bool           ie_material_has_channel(const ie_doc *d, ie_channel ch);
 
 #ifdef __cplusplus

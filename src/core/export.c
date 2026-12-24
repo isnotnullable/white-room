@@ -67,7 +67,7 @@ int ie_export_list(const ie_doc *d, ie_export_preset p, ie_export_file *out, int
     return n;
 }
 
-bool ie_export_pixels(const ie_doc *d, ie_export_preset p, const char *suffix, uint8_t *out) {
+bool ie_export_pixels(ie_doc *d, ie_export_preset p, const char *suffix, uint8_t *out) {
     const recipe *r = NULL;
     for (int i = 0; valid(p) && i < PRESETS[p].n; i++) if (!strcmp(PRESETS[p].r[i].suffix, suffix)) r = &PRESETS[p].r[i];
     if (!r) return false;

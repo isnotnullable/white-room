@@ -10,6 +10,7 @@
 #include "imgui_impl_sdlrenderer3.h"
 
 #include "canvas.h"
+#include "edit_tools.h"
 #include "files.h"
 #include "material_ws.h"
 #include "ie/ie_doc.h"
@@ -20,18 +21,30 @@
 #endif
 #define APP_NAME "img_edit_modern"
 
-enum Tool { TOOL_BRUSH, TOOL_ERASER, TOOL_FILL, TOOL_PICKER, TOOL_PAN, TOOL_COUNT };
+enum Tool { TOOL_BRUSH, TOOL_ERASER, TOOL_FILL, TOOL_PICKER, TOOL_PAN,
+            TOOL_EDIT, /* the first tool of edit_tools.h; the others follow in its order */
+            TOOL_COUNT = TOOL_EDIT + ED_TOOL_COUNT };
 static const struct { const char *name, *key, *help; } TOOLS[TOOL_COUNT] = {
     { "Brush",  "B", "Paint on the active layer" },
     { "Eraser", "E", "Make the active layer transparent" },
     { "Fill",   "G", "Fill an area of similar colour on the active layer" },
     { "Picker", "I", "Take a colour from the image. Also Alt+click with any tool" },
     { "Pan",    "H", "Move the view. Also Space+drag or middle-mouse drag" },
+    { "Rectangle", "R", "Select a rectangle" },
+    { "Ellipse",   "O", "Select an ellipse" },
+    { "Lasso",     "L", "Select an area by drawing around it" },
+    { "Wand",      "W", "Select an area of similar colour" },
+    { "Move",      "V", "Move the layer or the selected pixels" },
+    { "Transform", "T", "Scale, turn and move the layer or the selected pixels" },
+    { "Crop",      "C", "Cut the image down to a rectangle" },
+    { "Gradient",  "D", "Drag out a blend between two colours" },
+    { "Clone",     "S", "Paint with pixels from another place. Alt+click sets the place" },
+    { "Text",      "X", "Write text, or click a text to change it" },
 };
 static const char *const BLENDS[IE_BLEND_COUNT] = { "Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten" };
 
 /* What to do once unsaved changes have been dealt with. */
-enum Next { NEXT_NONE, NEXT_NEW, NEXT_OPEN, NEXT_OPEN_PATH, NEXT_QUIT };
+enum Next { NEXT_NONE, NEXT_NEW, NEXT_OPEN, NEXT_OPEN_PATH, NEXT_INFINITE, NEXT_QUIT };
 enum Dialog { DIALOG_NONE, DIALOG_OPEN, DIALOG_SAVE, DIALOG_IMPORT };
 enum Popup { POPUP_NONE, POPUP_NEW, POPUP_UNSAVED, POPUP_ERROR, POPUP_PATH, POPUP_OVERWRITE, POPUP_ABOUT };
 
@@ -41,6 +54,7 @@ struct App {
     canvas       *view;
     matws        *material;        /* the 3D and shader workspace */
     ie_doc       *doc;
+    Editor       *ed;
     char         *path;            /* file the document belongs to, or NULL */
     bool          simplified;      /* that file holds more than the document does */
     Uint32        ev_dialog;       /* event type for file dialog results */
@@ -66,7 +80,7 @@ struct App {
     char    *overwrite_path;
     char    *save_path;            /* write this file after the next frame */
     char     status[256];
-    int      new_w, new_h, new_bg;
+    int      new_w, new_h, new_bg, new_kind;
     int      rename;               /* layer being renamed, or -1 */
     bool     rename_focus;
     char     rename_text[IE_LAYER_NAME_MAX];
@@ -103,6 +117,9 @@ static bool in_canvas(const App *a, float x, float y) {
 }
 
 static bool doc_is_flat(const App *a) { return ie_doc_is_flat(a->doc); }
+static bool endless(const App *a) { return ie_doc_mode(a->doc) == IE_CANVAS_INFINITE; }
+/* The extension that keeps everything there is. */
+static const char *full_ext(const App *a) { return endless(a) ? ".iem" : doc_is_flat(a) ? ".png" : ".ora"; }
 
 static void update_title(App *a) {
     static char last[1200];
@@ -112,9 +129,19 @@ static void update_title(App *a) {
     if (SDL_strcmp(t, last) != 0) { SDL_SetWindowTitle(a->win, t); SDL_strlcpy(last, t, sizeof last); }
 }
 
+static EditTool edit_tool(Tool t) { return t >= TOOL_EDIT ? (EditTool)(t - TOOL_EDIT) : ED_NONE; }
+
+static void pick_tool(App *a, Tool t) {
+    if (ie_doc_in_stroke(a->doc)) return;
+    if (t >= TOOL_EDIT && endless(a)) { set_status(a, "%s", ED_NEEDS_SIZE); return; }
+    a->tool = t;
+    ed_set_tool(a->ed, edit_tool(t));
+}
+
 /* ---- documents and files ---- */
 
 static void use_doc(App *a, ie_doc *d, const char *path) {
+    ed_reset(a->ed, d);
     ie_doc_free(a->doc);
     a->doc = d;
     set_path(&a->path, path);
@@ -123,13 +150,21 @@ static void use_doc(App *a, ie_doc *d, const char *path) {
     a->picking = a->panning = false;
     canvas_reset(a->view);
     matws_document_changed(a->material, d);
-    a->fit_wanted = true;
+    if (endless(a) && a->tool >= TOOL_EDIT) pick_tool(a, TOOL_BRUSH);
+    a->fit_wanted = !endless(a);           /* infinite documents open where they were left */
 }
 
-static ie_doc *make_doc(int w, int h, bool transparent) {
+static ie_doc *make_endless(bool transparent) {
+    const uint8_t white[4] = { 255, 255, 255, 255 }, clear[4] = { 0, 0, 0, 0 };
+    ie_doc *d = ie_doc_new_infinite(transparent ? clear : white);
+    if (d && !ie_doc_load_solid_layer(d, "Layer 1", clear)) { ie_doc_free(d); d = NULL; }
+    return d;
+}
+
+static ie_doc *make_doc(int w, int h, bool transparent, bool wrap) {
     const uint8_t white[4] = { 255, 255, 255, 255 }, clear[4] = { 0, 0, 0, 0 };
     ie_doc *d = ie_doc_new(w, h);
-    if (d && !ie_doc_load_solid_layer(d, "Background", transparent ? clear : white)) { ie_doc_free(d); d = NULL; }
+    if (d && !(ie_doc_set_wrap(d, wrap) && ie_doc_load_solid_layer(d, "Background", transparent ? clear : white))) { ie_doc_free(d); d = NULL; }
     return d;
 }
 
@@ -145,7 +180,7 @@ static void open_path(App *a, const char *path) {
 }
 
 static const SDL_DialogFileFilter OPEN_FILTERS[] = {
-    { "Images and projects", "ora;png;jpg;jpeg;bmp;tga;gif" }, { "All files", "*" } };
+    { "Images and projects", "ora;iem;png;jpg;jpeg;bmp;tga;gif" }, { "All files", "*" } };
 /* The list repeats its first entry at the end. Documents with layers use
  * entries 0-4 (project first), flat ones 1-5 (PNG first), so that the type
  * shown in the dialog matches the suggested name. */
@@ -155,6 +190,11 @@ static const SDL_DialogFileFilter SAVE_FILTERS[] = {
     { "OpenRaster project, keeps layers (*.ora)", "ora" } };
 static const char *const SAVE_EXT[] = { ".ora", ".png", ".jpg", ".bmp", ".tga", ".ora" };
 enum { SAVE_TYPES = 5 };
+/* Infinite canvases: the project, or a picture of the current view. */
+static const SDL_DialogFileFilter SAVE_FILTERS_ENDLESS[] = {
+    { "Infinite canvas project (*.iem)", "iem" }, { "PNG image of the view (*.png)", "png" },
+    { "JPEG image of the view (*.jpg)", "jpg;jpeg" }, { "BMP image of the view (*.bmp)", "bmp" }, { "TGA image of the view (*.tga)", "tga" } };
+static const char *const SAVE_EXT_ENDLESS[] = { ".iem", ".png", ".jpg", ".bmp", ".tga" };
 
 /* Dialog results may arrive on another thread, so they travel as events:
  * code = filter index, data1 = path (NULL when cancelled), data2 = failed. */
@@ -174,11 +214,12 @@ static void suggest_name(const App *a, char *out, size_t cap) {
     char *dot = SDL_strrchr(out + (app_basename(out) - out), '.');
     if (dot) *dot = 0;
     if (a->simplified) SDL_strlcat(out, " copy", cap);
-    SDL_strlcat(out, doc_is_flat(a) ? ".png" : ".ora", cap);
+    SDL_strlcat(out, full_ext(a), cap);
 }
 
 static void start_dialog(App *a, Dialog kind) {
     if (a->dialog != DIALOG_NONE) return;
+    ed_settle(a->ed);
     a->dialog = kind;
     if (kind != DIALOG_SAVE) {
         SDL_ShowOpenFileDialog(dialog_done, a, a->win, OPEN_FILTERS, SDL_arraysize(OPEN_FILTERS), a->path, false);
@@ -186,16 +227,18 @@ static void start_dialog(App *a, Dialog kind) {
     }
     char start[1024];
     suggest_name(a, start, sizeof start);
-    SDL_ShowSaveFileDialog(dialog_done, a, a->win, SAVE_FILTERS + (doc_is_flat(a) ? 1 : 0), SAVE_TYPES, start);
+    SDL_ShowSaveFileDialog(dialog_done, a, a->win, endless(a) ? SAVE_FILTERS_ENDLESS : SAVE_FILTERS + (doc_is_flat(a) ? 1 : 0), SAVE_TYPES, start);
 }
 
 static void do_next(App *a);
+static void make_infinite(App *a);
 static void write_file(App *a, const char *path);
 static void write_now(App *a);
 
 /* Saving a large image takes seconds, so show a frame that says so first;
  * the main loop then calls write_now. */
 static void save_to(App *a, const char *path) {
+    ed_settle(a->ed);
     set_path(&a->save_path, path);
     set_status(a, "Saving %s...", app_basename(path));
 }
@@ -213,7 +256,14 @@ static void write_file(App *a, const char *path) {
     ie_doc_commit_preview(a->doc, NULL);
     matws_flush(a->material, a->doc);
     bool complete = false;
-    if (!app_save(a->doc, path, kind, &complete, err, sizeof err)) { a->next = NEXT_NONE; a->status[0] = 0; show_error(a, err); return; }
+    ie_doc *shot = NULL;                   /* flat formats get what the view shows */
+    if (endless(a) && kind != IE_FILE_IEM && kind != IE_FILE_ORA) {
+        shot = ie_doc_view_snapshot(a->doc);
+        if (!shot) { a->next = NEXT_NONE; a->status[0] = 0; show_error(a, "Out of memory."); return; }
+    }
+    const bool saved = app_save(shot ? shot : a->doc, path, kind, &complete, err, sizeof err);
+    if (shot) { ie_doc_free(shot); complete = false; }
+    if (!saved) { a->next = NEXT_NONE; a->status[0] = 0; show_error(a, err); return; }
     if (complete) {
         ie_doc_mark_saved(a->doc);
         a->simplified = false;
@@ -223,7 +273,8 @@ static void write_file(App *a, const char *path) {
     } else {
         /* The layers or the transparency exist only in memory still, so this
          * does not count as saving the document. */
-        set_status(a, "Exported a flat copy to %s. Save as %s to keep everything.", app_basename(path), doc_is_flat(a) ? ".png" : ".ora");
+        set_status(a, endless(a) ? "Exported the view to %s. Save as %s to keep everything." : "Exported a flat copy to %s. Save as %s to keep everything.",
+                   app_basename(path), full_ext(a));
         if (a->next != NEXT_NONE) a->want_popup = POPUP_UNSAVED;
     }
 }
@@ -231,7 +282,8 @@ static void write_file(App *a, const char *path) {
 /* Check the name that came from a dialog, then save. */
 static void save_chosen(App *a, const char *chosen, int filter) {
     if (ie_io_kind_from_path(chosen) != IE_FILE_UNKNOWN) { save_to(a, chosen); return; }
-    const char *ext = SAVE_EXT[(doc_is_flat(a) ? 1 : 0) + (filter >= 0 && filter < SAVE_TYPES ? filter : 0)];
+    const int pick = filter >= 0 && filter < SAVE_TYPES ? filter : 0;
+    const char *ext = endless(a) ? SAVE_EXT_ENDLESS[pick] : SAVE_EXT[(doc_is_flat(a) ? 1 : 0) + pick];
     char *full = NULL;
     if (SDL_asprintf(&full, "%s%s", chosen, ext) < 0 || !full) { show_error(a, "Out of memory."); return; }
     if (app_file_exists(full)) {           /* the dialog asked about another name */
@@ -243,9 +295,10 @@ static void save_chosen(App *a, const char *chosen, int filter) {
 
 static void save(App *a, bool as) {
     if (ie_doc_in_stroke(a->doc)) return;
+    ed_settle(a->ed);
     const ie_file_kind kind = a->path ? ie_io_kind_from_path(a->path) : IE_FILE_UNKNOWN;
     /* Ctrl+S writes straight to the file only when nothing would be lost. */
-    if (!as && !a->simplified && (kind == IE_FILE_ORA || (kind == IE_FILE_PNG && doc_is_flat(a)))) save_to(a, a->path);
+    if (!as && !a->simplified && ((kind == (endless(a) ? IE_FILE_IEM : IE_FILE_ORA)) || (kind == IE_FILE_PNG && doc_is_flat(a)))) save_to(a, a->path);
     else start_dialog(a, DIALOG_SAVE);
 }
 
@@ -256,6 +309,7 @@ static void do_next(App *a) {
     case NEXT_NEW:  a->want_popup = POPUP_NEW; break;
     case NEXT_OPEN: start_dialog(a, DIALOG_OPEN); break;
     case NEXT_OPEN_PATH: if (a->next_path) open_path(a, a->next_path); set_path(&a->next_path, NULL); break;
+    case NEXT_INFINITE: make_infinite(a); break;
     case NEXT_QUIT: a->running = false; break;
     case NEXT_NONE: break;
     }
@@ -265,6 +319,7 @@ static void do_next(App *a) {
 static void request(App *a, Next n, const char *path) {
     if (a->dialog != DIALOG_NONE) return;
     if (ie_doc_in_stroke(a->doc)) ie_doc_stroke_end(a->doc);
+    ed_settle(a->ed);
     if (a->save_path) {                    /* finish that save with this document */
         write_now(a);
         if (!a->running || a->want_popup != POPUP_NONE) return;
@@ -303,15 +358,20 @@ static void dialog_result(App *a, char *path, int filter, bool failed) {
 /* ---- editing ---- */
 
 static bool paint_target_ok(App *a) {
-    const ie_layer_props *p = ie_doc_layer(a->doc, ie_doc_active(a->doc));
-    if (p && p->visible) return true;
-    set_status(a, "The active layer is hidden. Show it or pick another layer to paint on.");
-    return false;
+    const char *why = ed_paint_problem(a->doc);
+    if (why) set_status(a, "%s", why);
+    return !why;
 }
 
 static void doc_pos(const App *a, float x, float y, double *dx, double *dy) {
     const float k = density(a);
-    canvas_to_doc(a->view, x * k, y * k, dx, dy);
+    canvas_to_doc(a->view, a->doc, x * k, y * k, dx, dy);
+}
+
+/* Only bounded images have an outside. */
+static bool on_doc(const App *a, double x, double y) {
+    return ie_doc_mode(a->doc) != IE_CANVAS_BOUNDED ||
+           (x >= 0 && y >= 0 && x < ie_doc_width(a->doc) && y < ie_doc_height(a->doc));
 }
 
 static void pick_at(App *a, float x, float y) {
@@ -319,7 +379,7 @@ static void pick_at(App *a, float x, float y) {
     uint8_t c[4];
     doc_pos(a, x, y, &dx, &dy);
     dx = SDL_floor(dx); dy = SDL_floor(dy);
-    if (dx < 0 || dy < 0 || dx >= ie_doc_width(a->doc) || dy >= ie_doc_height(a->doc)) return;
+    if (!on_doc(a, dx, dy)) return;
     if (ie_doc_pick(a->doc, (int)dx, (int)dy, c) && c[3] > 0)
         for (int i = 0; i < 3; i++) a->colour[i] = (float)c[i] / 255.0f;
 }
@@ -334,6 +394,7 @@ static matws_host material_host(App *a) {
     b = a->brush;
     for (int i = 0; i < 3; i++) b.rgb[i] = to_byte(a->colour[i]);
     b.erase = a->tool == TOOL_ERASER;
+    b.clone = false;
     matws_host h;
     h.doc = a->doc; h.path = a->path; h.brush = &b;
     h.can_paint = a->tool == TOOL_BRUSH || a->tool == TOOL_ERASER;
@@ -345,31 +406,35 @@ static matws_host material_host(App *a) {
 
 static void canvas_press(App *a, const SDL_MouseButtonEvent *b, float pressure) {
     /* A click that ends text entry does only that; the field keeps its text. */
-    if (ImGui::GetIO().WantTextInput) return;       /* Dear ImGui sees the click too and ends it */
+    if (ImGui::GetIO().WantTextInput) { ed_settle(a->ed); return; }  /* Dear ImGui sees the click too and ends it */
     if (b->button == SDL_BUTTON_MIDDLE || (b->button == SDL_BUTTON_LEFT && (a->space || a->tool == TOOL_PAN))) {
         if (!ie_doc_in_stroke(a->doc)) a->panning = true;
         return;
     }
     if (b->button != SDL_BUTTON_LEFT || a->panning) return;
-    if (a->tool == TOOL_PICKER || (SDL_GetModState() & SDL_KMOD_ALT)) {
+    if (a->tool == TOOL_PICKER || (edit_tool(a->tool) != ED_CLONE && (SDL_GetModState() & SDL_KMOD_ALT))) {
         a->picking = true;
         pick_at(a, b->x, b->y);
         return;
     }
+    if (a->tool >= TOOL_EDIT) { ed_press(a->ed, b->x, b->y, SDL_GetModState(), pressure); return; }
     if (!paint_target_ok(a)) return;
     double x, y;
     doc_pos(a, b->x, b->y, &x, &y);
     if (a->tool == TOOL_FILL) {
         const uint8_t c[4] = { to_byte(a->colour[0]), to_byte(a->colour[1]), to_byte(a->colour[2]), to_byte(a->brush.opacity) };
         x = SDL_floor(x); y = SDL_floor(y);
-        if (x < 0 || y < 0 || x >= ie_doc_width(a->doc) || y >= ie_doc_height(a->doc)) return;
+        if (!on_doc(a, x, y)) return;
         if (!ie_doc_fill(a->doc, (int)x, (int)y, c, a->fill_tolerance)) show_error(a, "The fill failed: out of memory.");
+        else if (endless(a)) set_status(a, "Filled what is in view. The canvas goes on, the fill does not.");
         return;
     }
     for (int i = 0; i < 3; i++) a->brush.rgb[i] = to_byte(a->colour[i]);
     a->brush.erase = a->tool == TOOL_ERASER;
+    ie_brush b2 = a->brush;
+    if (endless(a)) b2.size = (float)(b2.size / canvas_zoom(a->view, a->doc));   /* a size on screen */
     matws_before_stroke(a->material, a->doc);
-    ie_doc_stroke_begin(a->doc, &a->brush, x, y, pressure);
+    ie_doc_stroke_begin(a->doc, &b2, x, y, pressure);
 }
 
 static void resize_brush(App *a, float dir) {
@@ -377,24 +442,48 @@ static void resize_brush(App *a, float dir) {
     a->brush.size = SDL_clamp(SDL_roundf(a->brush.size) + dir * step, 1.0f, 1000.0f);
 }
 
-static void zoom_centre(App *a, double factor, bool absolute) {
+static void zoom_centre(App *a, double factor) {
     const float k = density(a);
-    canvas_set_zoom(a->view, a->doc, absolute ? factor : canvas_zoom(a->view) * factor,
-                    (a->area.x + a->area.w * 0.5f) * k, (a->area.y + a->area.h * 0.5f) * k);
+    canvas_zoom_by(a->view, a->doc, factor, (a->area.x + a->area.w * 0.5f) * k, (a->area.y + a->area.h * 0.5f) * k);
 }
 
-static void undo(App *a) { a->rename = -1; if (!ie_doc_undo(a->doc)) set_status(a, "Nothing to undo"); }
-static void redo(App *a) { a->rename = -1; if (!ie_doc_redo(a->doc)) set_status(a, "Nothing to redo"); }
+static void toggle_wrap(App *a) {
+    const bool on = ie_doc_mode(a->doc) != IE_CANVAS_WRAP;
+    ed_settle(a->ed);
+    if (!ie_doc_set_wrap(a->doc, on)) return;
+    a->fit_wanted = true;
+    set_status(a, on ? "Seamless: the edges join up. The frame marks one tile." : "Seamless mode is off");
+}
+
+/* The image becomes the first thing on a canvas without limits. */
+static void make_infinite(App *a) {
+    ie_doc_commit_preview(a->doc, NULL);
+    const bool plain = ie_doc_layers_plain(a->doc);
+    ie_doc *d = ie_doc_to_infinite(a->doc);
+    if (!d) { show_error(a, "Out of memory."); return; }
+    use_doc(a, d, NULL);
+    a->fit_wanted = true;
+    set_status(a, plain ? "Infinite canvas: scroll to zoom without limit" : "Infinite canvas. The groups, masks and adjustments became one layer.");
+}
+
+static void undo(App *a) { a->rename = -1; ed_abort(a->ed); if (!ie_doc_undo(a->doc)) set_status(a, "Nothing to undo"); }
+static void redo(App *a) { a->rename = -1; ed_abort(a->ed); if (!ie_doc_redo(a->doc)) set_status(a, "Nothing to redo"); }
 
 static void merge_down(App *a, int i) {
     a->rename = -1;
+    ed_settle(a->ed);
+    if (ie_doc_layer_kind(a->doc, i) == IE_LAYER_GROUP) {
+        if (!ie_doc_merge_group(a->doc, i)) set_status(a, "This group is empty, or holds several texture channels.");
+        return;
+    }
     if (ie_doc_merge_down(a->doc, i)) return;
     set_status(a, ie_doc_can_merge_down(a->doc, i) ? "The merge failed: out of memory."
-        : "Not merged: the blend modes would make the picture change. Merge the layers further down first.");
+        : "Not merged: that would change the picture. Merge the layers further down first, or use Image > Flatten image.");
 }
 
 static void add_layer(App *a) {
     char name[32];
+    ed_settle(a->ed);
     SDL_snprintf(name, sizeof name, "Layer %d", ie_doc_layer_count(a->doc) + 1);
     if (!ie_doc_add_layer(a->doc, name)) set_status(a, "The layer could not be added");
 }
@@ -403,9 +492,12 @@ static void add_layer(App *a) {
 
 static void key_down(App *a, const SDL_KeyboardEvent *e) {
     const bool cmd = (e->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0, shift = (e->mod & SDL_KMOD_SHIFT) != 0;
-    if (e->key == SDLK_ESCAPE) { ie_doc_stroke_cancel(a->doc); return; }
-    if (e->key == SDLK_F6 && !e->repeat) matws_toggle(a->material);
+    if (e->key == SDLK_ESCAPE && ie_doc_in_stroke(a->doc)) { ie_doc_stroke_cancel(a->doc); return; }
+    if (e->key == SDLK_F6 && !e->repeat) {
+        if (endless(a)) set_status(a, "%s", ED_NEEDS_SIZE); else matws_toggle(a->material);
+    }
     if (ie_doc_in_stroke(a->doc)) return;  /* the document is busy until the button is released */
+    if (ed_key(a->ed, e)) { a->rename = -1; return; }
     if (cmd) {
         if (e->repeat && e->key != SDLK_Z && e->key != SDLK_Y && e->key != SDLK_EQUALS && e->key != SDLK_MINUS) return;
         switch (e->key) {
@@ -416,19 +508,22 @@ static void key_down(App *a, const SDL_KeyboardEvent *e) {
         case SDLK_Z: if (shift) redo(a); else undo(a); break;
         case SDLK_Y: redo(a); break;
         case SDLK_0: a->fit_wanted = true; break;
-        case SDLK_1: zoom_centre(a, 1.0, true); break;
-        case SDLK_EQUALS: case SDLK_PLUS: case SDLK_KP_PLUS: zoom_centre(a, 1.25, false); break;
-        case SDLK_MINUS: case SDLK_KP_MINUS: zoom_centre(a, 0.8, false); break;
+        case SDLK_1: canvas_actual_size(a->view, a->doc); break;
+        case SDLK_EQUALS: case SDLK_PLUS: case SDLK_KP_PLUS: zoom_centre(a, 1.25); break;
+        case SDLK_MINUS: case SDLK_KP_MINUS: zoom_centre(a, 0.8); break;
         default: break;
         }
         return;
     }
     switch (e->key) {
-    case SDLK_B: a->tool = TOOL_BRUSH; break;
-    case SDLK_E: a->tool = TOOL_ERASER; break;
-    case SDLK_G: a->tool = TOOL_FILL; break;
-    case SDLK_I: a->tool = TOOL_PICKER; break;
-    case SDLK_H: a->tool = TOOL_PAN; break;
+    case SDLK_B: pick_tool(a, TOOL_BRUSH); break;
+    case SDLK_E: pick_tool(a, TOOL_ERASER); break;
+    case SDLK_G: pick_tool(a, TOOL_FILL); break;
+    case SDLK_I: pick_tool(a, TOOL_PICKER); break;
+    case SDLK_H: pick_tool(a, TOOL_PAN); break;
+    case SDLK_R: case SDLK_O: case SDLK_L: case SDLK_W: case SDLK_V: case SDLK_T: case SDLK_C: case SDLK_D: case SDLK_S: case SDLK_X:
+        for (int i = TOOL_EDIT; i < TOOL_COUNT; i++) if (TOOLS[i].key[0] - 'A' + 'a' == (int)e->key) pick_tool(a, (Tool)i);
+        break;
     case SDLK_LEFTBRACKET: resize_brush(a, -1.0f); break;
     case SDLK_RIGHTBRACKET: resize_brush(a, 1.0f); break;
     case SDLK_SPACE: a->space = true; break;
@@ -455,11 +550,14 @@ static void handle_event(App *a, const SDL_Event *e) {
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         /* The button release may never arrive. Keep what was painted. */
         ie_doc_stroke_end(a->doc);
+        if (ed_dragging(a->ed)) ed_release(a->ed);
         a->panning = a->picking = a->space = false;
         break;
     case SDL_EVENT_DROP_FILE:
-        if (e->drop.data && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE &&
-            !matws_drop(a->material, &host, e->drop.data)) request(a, NEXT_OPEN_PATH, e->drop.data);
+        if (e->drop.data && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE) {
+            ed_settle(a->ed);
+            if (!matws_drop(a->material, &host, e->drop.data)) request(a, NEXT_OPEN_PATH, e->drop.data);
+        }
         break;
     case SDL_EVENT_KEY_DOWN:
         if (!io.WantTextInput && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE) key_down(a, &e->key);
@@ -480,6 +578,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         a->mx = e->motion.x; a->my = e->motion.y;
         if (a->panning) canvas_pan(a->view, a->doc, e->motion.xrel * k, e->motion.yrel * k);
         else if (a->picking) pick_at(a, e->motion.x, e->motion.y);
+        else if (ed_dragging(a->ed)) ed_motion(a->ed, e->motion.x, e->motion.y, SDL_GetModState());
         else if (ie_doc_in_stroke(a->doc)) {
             double x, y;
             doc_pos(a, e->motion.x, e->motion.y, &x, &y);
@@ -488,13 +587,13 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     }
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (e->button.button == SDL_BUTTON_LEFT) { ie_doc_stroke_end(a->doc); a->picking = false; }
+        if (e->button.button == SDL_BUTTON_LEFT) { ie_doc_stroke_end(a->doc); if (ed_dragging(a->ed)) ed_release(a->ed); a->picking = false; }
         if (e->button.button == SDL_BUTTON_LEFT || e->button.button == SDL_BUTTON_MIDDLE) a->panning = false;
         break;
     case SDL_EVENT_MOUSE_WHEEL:
-        if (in_canvas(a, e->wheel.mouse_x, e->wheel.mouse_y) && !a->popup_open && !ie_doc_in_stroke(a->doc)) {
+        if (in_canvas(a, e->wheel.mouse_x, e->wheel.mouse_y) && !a->popup_open && !ie_doc_in_stroke(a->doc) && !ed_dragging(a->ed)) {
             const float k = density(a);
-            canvas_set_zoom(a->view, a->doc, canvas_zoom(a->view) * SDL_pow(1.2, (double)e->wheel.y),
+            canvas_zoom_by(a->view, a->doc, SDL_pow(1.2, (double)e->wheel.y),
                             e->wheel.mouse_x * k, e->wheel.mouse_y * k);
         }
         break;
@@ -530,23 +629,39 @@ static void menu_bar(App *a) {
         SDL_snprintf(label, sizeof label, what ? "Undo %s###undo" : "Undo###undo", what);
         if (ImGui::MenuItem(label, "Ctrl+Z", false, idle && ie_doc_can_undo(a->doc))) undo(a);
         if (ImGui::MenuItem("Redo", "Ctrl+Y", false, idle && ie_doc_can_redo(a->doc))) redo(a);
+        ImGui::BeginDisabled(!idle);
+        ed_edit_menu(a->ed);
+        ImGui::EndDisabled();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Image", idle)) {
+        if (ImGui::MenuItem("Seamless texture", NULL, ie_doc_mode(a->doc) == IE_CANVAS_WRAP, !endless(a))) toggle_wrap(a);
+        ImGui::SetItemTooltip("Join the edges, so that painting and filling carry on across them");
+        if (ImGui::MenuItem("Turn into infinite canvas", NULL, false, !endless(a))) request(a, NEXT_INFINITE, NULL);
+        ImGui::Separator();
+        ed_image_menu(a->ed);
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Layer", idle)) {
         const int i = ie_doc_active(a->doc), n = ie_doc_layer_count(a->doc);
         if (ImGui::MenuItem("New layer", "Ctrl+Shift+N")) add_layer(a);
-        if (ImGui::MenuItem("Duplicate")) ie_doc_duplicate_layer(a->doc, i);
+        if (ImGui::MenuItem("Duplicate")) { ed_settle(a->ed); ie_doc_duplicate_layer(a->doc, i); }
         if (ImGui::MenuItem("Merge down", NULL, false, i > 0 && ie_doc_layer(a->doc, i - 1)->visible)) merge_down(a, i);
-        if (ImGui::MenuItem("Delete", NULL, false, n > 1)) ie_doc_delete_layer(a->doc, i);
+        if (ImGui::MenuItem("Delete", NULL, false, n > 1)) { ed_settle(a->ed); ie_doc_delete_layer(a->doc, i); }
+        ed_layer_menu(a->ed);
         ImGui::EndMenu();
     }
+    ImGui::BeginDisabled(!idle);
+    ed_select_menu(a->ed);
+    ImGui::EndDisabled();
     if (ImGui::BeginMenu("View")) {
         if (ImGui::MenuItem("Fit in window", "Ctrl+0")) a->fit_wanted = true;
-        if (ImGui::MenuItem("Actual size", "Ctrl+1")) zoom_centre(a, 1.0, true);
-        if (ImGui::MenuItem("Zoom in", "Ctrl++")) zoom_centre(a, 1.25, false);
-        if (ImGui::MenuItem("Zoom out", "Ctrl+-")) zoom_centre(a, 0.8, false);
+        if (ImGui::MenuItem("Actual size", "Ctrl+1")) canvas_actual_size(a->view, a->doc);
+        if (ImGui::MenuItem("Go to start", NULL, false, endless(a))) ie_view_home(a->doc);
+        if (ImGui::MenuItem("Zoom in", "Ctrl++")) zoom_centre(a, 1.25);
+        if (ImGui::MenuItem("Zoom out", "Ctrl+-")) zoom_centre(a, 0.8);
         ImGui::Separator();
-        if (ImGui::MenuItem("Material and shader workspace", "F6", matws_is_open(a->material))) matws_toggle(a->material);
+        if (ImGui::MenuItem("Material and shader workspace", "F6", matws_is_open(a->material), !endless(a))) matws_toggle(a->material);
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Help")) {
@@ -563,9 +678,13 @@ static void tool_panel(App *a) {
     for (int i = 0; i < TOOL_COUNT; i++) {
         const bool on = a->tool == i;
         if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::Button(TOOLS[i].name, ImVec2(-1, ImGui::GetFrameHeight() * 1.4f)) && !ie_doc_in_stroke(a->doc)) a->tool = (Tool)i;
+        const bool off = i >= TOOL_EDIT && endless(a);
+        ImGui::BeginDisabled(off);
+        if (ImGui::Button(TOOLS[i].name, ImVec2(-1, ImGui::GetFrameHeight() * 1.2f)) ) pick_tool(a, (Tool)i);
+        ImGui::EndDisabled();
         if (on) ImGui::PopStyleColor();
-        ImGui::SetItemTooltip("%s (%s)", TOOLS[i].help, TOOLS[i].key);
+        if (!off) ImGui::SetItemTooltip("%s (%s)", TOOLS[i].help, TOOLS[i].key);
+        else if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", ED_NEEDS_SIZE);
     }
 }
 
@@ -598,7 +717,7 @@ static void colour_and_brush(App *a) {
         break;
     case TOOL_PICKER: ImGui::TextWrapped("Click the image to take a colour."); break;
     case TOOL_PAN: ImGui::TextWrapped("Drag to move. Scroll to zoom."); break;
-    case TOOL_COUNT: break;
+    default: ed_options(a->ed); break;
     }
     ImGui::PopItemWidth();
 }
@@ -606,6 +725,9 @@ static void colour_and_brush(App *a) {
 static void layer_panel(App *a) {
     ie_doc *d = a->doc;
     ImGui::SeparatorText("Layers");
+    /* A click here is about another layer or another setting. */
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
+        ImGui::GetMousePos().y > ImGui::GetCursorScreenPos().y) ed_settle(a->ed);
     const int act = ie_doc_active(d), n = ie_doc_layer_count(d);
     ie_layer_props p = *ie_doc_layer(d, act);
     ImGui::PushItemWidth(ImGui::GetFontSize() * 9.0f);
@@ -629,28 +751,32 @@ static void layer_panel(App *a) {
     if (ImGui::Button("Up", ImVec2(bw, 0))) act_on = DO_UP;
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::BeginDisabled(act < 1);
+    ImGui::BeginDisabled(act < 1 && ie_doc_layer_depth(d, act) == 0);
     if (ImGui::Button("Down", ImVec2(bw, 0))) act_on = DO_DOWN;
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(act < 1 || !ie_doc_layer(d, act - 1)->visible);
     if (ImGui::Button("Merge", ImVec2(bw, 0))) act_on = DO_MERGE;
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Merge the active layer into the one below");
+    ImGui::SetItemTooltip("Merge the active layer into the one below, or a group into one layer");
     switch (act_on) {
     case DO_DUP:   ie_doc_duplicate_layer(d, act); break;
     case DO_DEL:   ie_doc_delete_layer(d, act); break;
-    case DO_UP:    ie_doc_move_layer(d, act, act + 1); break;
-    case DO_DOWN:  ie_doc_move_layer(d, act, act - 1); break;
+    case DO_UP:    ie_doc_move_layer_step(d, act, true); break;
+    case DO_DOWN:  ie_doc_move_layer_step(d, act, false); break;
     case DO_MERGE: merge_down(a, act); break;
     case DO_NONE:  break;
     }
     if (act_on != DO_NONE) a->rename = -1;
+    const int count = ie_doc_layer_count(d);
+    ed_layer_panel(a->ed);
+    if (ie_doc_layer_count(d) != count) a->rename = -1;
 
-    if (ImGui::BeginChild("list", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
+    if (ImGui::BeginChild("list", ImVec2(0, SDL_max(ImGui::GetContentRegionAvail().y, ImGui::GetFrameHeightWithSpacing() * 4.0f)), ImGuiChildFlags_Borders)) {
         for (int i = ie_doc_layer_count(d) - 1; i >= 0; i--) {
             ie_layer_props q = *ie_doc_layer(d, i);
             ImGui::PushID(i);
+            ed_row_begin(a->ed, i);
             if (ImGui::Checkbox("##visible", &q.visible)) ie_doc_set_props(d, i, &q, q.visible ? "Show layer" : "Hide layer");
             ImGui::SetItemTooltip("Show or hide this layer");
             ImGui::SameLine();
@@ -669,7 +795,7 @@ static void layer_panel(App *a) {
             } else {
                 char row[IE_LAYER_NAME_MAX + 8];
                 SDL_snprintf(row, sizeof row, "%s###row", q.name);
-                if (ImGui::Selectable(row, i == ie_doc_active(d), ImGuiSelectableFlags_AllowDoubleClick)) {
+                if (ImGui::Selectable(row, i == ie_doc_active(d), ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap)) {
                     ie_doc_set_active(d, i);
                     if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                         a->rename = i;
@@ -678,6 +804,7 @@ static void layer_panel(App *a) {
                     }
                 }
                 ImGui::SetItemTooltip("Double-click to rename");
+                ed_row_end(a->ed, i);
             }
             ImGui::PopID();
         }
@@ -689,8 +816,17 @@ static void status_bar(App *a) {
     double x, y;
     doc_pos(a, a->mx, a->my, &x, &y);
     char pos[64] = "";
+    if (ie_doc_mode(a->doc) == IE_CANVAS_WRAP) {   /* the place in the texture, whichever repeat this is */
+        const double w = ie_doc_width(a->doc), h = ie_doc_height(a->doc);
+        x -= SDL_floor(x / w) * w;
+        y -= SDL_floor(y / h) * h;
+    }
     if (in_canvas(a, a->mx, a->my)) SDL_snprintf(pos, sizeof pos, "   %.0f, %.0f", SDL_floor(x), SDL_floor(y));
-    ImGui::Text("%d x %d   %.0f%%%s", ie_doc_width(a->doc), ie_doc_height(a->doc), canvas_zoom(a->view) * 100.0, pos);
+    char zoom[48];
+    canvas_zoom_text(a->view, a->doc, zoom, sizeof zoom);
+    if (endless(a)) ImGui::Text("Infinite   %s", zoom);
+    else ImGui::Text("%d x %d%s   %s%s", ie_doc_width(a->doc), ie_doc_height(a->doc),
+                     ie_doc_mode(a->doc) == IE_CANVAS_WRAP ? " seamless" : "", zoom, pos);
     ImGui::SameLine(ImGui::GetFontSize() * 24.0f);
     ImGui::TextUnformatted(a->status);
 }
@@ -708,14 +844,20 @@ static void popups(App *a) {
 
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_NEW], NULL, fl)) {
-        ImGui::InputInt("Width", &a->new_w, 0);
-        ImGui::InputInt("Height", &a->new_h, 0);
+        ImGui::Combo("Canvas", &a->new_kind, "Fixed size\0Seamless texture\0Infinite\0");
+        const bool sized = a->new_kind != 2;
+        if (sized) {
+            ImGui::PushItemFlag(ImGuiItemFlags_LiveEditOnInputScalar, true);   /* Enter creates at once */
+            ImGui::InputInt("Width", &a->new_w, 0);
+            ImGui::InputInt("Height", &a->new_h, 0);
+            ImGui::PopItemFlag();
+        } else ImGui::TextUnformatted("No size and no zoom limit.");
         ImGui::Combo("Background", &a->new_bg, "White\0Transparent\0");
-        const bool ok = ie_doc_size_ok(a->new_w, a->new_h);
+        const bool ok = !sized || ie_doc_size_ok(a->new_w, a->new_h);
         if (!ok) ImGui::TextWrapped("Sizes run from 1 to %d pixels, up to %d megapixels.", IE_DOC_MAX_SIDE, IE_DOC_MAX_PIXELS / 1000000);
         ImGui::BeginDisabled(!ok);
         if (dialog_button("Create") || (enter && ok)) {
-            ie_doc *d = make_doc(a->new_w, a->new_h, a->new_bg == 1);
+            ie_doc *d = sized ? make_doc(a->new_w, a->new_h, a->new_bg == 1, a->new_kind == 1) : make_endless(a->new_bg == 1);
             if (d) { use_doc(a, d, NULL); set_status(a, "New image"); }
             else show_error(a, "There is not enough memory for an image of this size.");
             ImGui::CloseCurrentPopup();
@@ -748,7 +890,8 @@ static void popups(App *a) {
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_PATH], NULL, fl)) {
         const bool saving = a->dialog == DIALOG_SAVE;
-        ImGui::TextUnformatted(saving ? "Save to this path (.ora keeps layers; .png, .jpg, .bmp, .tga are flat):" : "Open this path:");
+        ImGui::TextUnformatted(!saving ? "Open this path:" : endless(a) ? "Save to this path (.iem keeps everything; .png, .jpg, .bmp, .tga show the view):"
+                                                                    : "Save to this path (.ora keeps layers; .png, .jpg, .bmp, .tga are flat):");
         ImGui::SetNextItemWidth(em * 34.0f);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         const bool go = ImGui::InputText("##path", a->path_input, sizeof a->path_input, ImGuiInputTextFlags_EnterReturnsTrue);
@@ -782,10 +925,14 @@ static void popups(App *a) {
         ImGui::TextUnformatted("MIT licence. Uses SDL3, Dear ImGui, stb, cgltf, ufbx and MikkTSpace.");
         ImGui::SeparatorText("Shortcuts");
         static const char *const KEYS[][2] = {
-            { "B  E  G  I  H", "Brush, eraser, fill, picker, pan" }, { "[  and  ]", "Brush size" },
+            { "B  E  G  I  H", "Brush, eraser, fill, picker, pan" },
+            { "R  O  L  W", "Select: rectangle, ellipse, lasso, wand" }, { "V  T  C", "Move, transform, crop" },
+            { "D  S  X", "Gradient, clone, text" }, { "Shift, Ctrl", "Add to, subtract from the selection" },
+            { "Ctrl+A, D, Shift+I", "Select all, none, invert" }, { "Ctrl+C, X, V", "Copy, cut, paste as layer" },
+            { "Ctrl+J, Ctrl+G", "Copy to new layer, group" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
             { "Space+drag", "Move the view (also middle-mouse drag)" }, { "Ctrl+0, Ctrl+1", "Fit, actual size" },
-            { "Ctrl+Z, Ctrl+Y", "Undo, redo" }, { "F6", "Material and shader workspace" }, { "Esc", "Cancel the current stroke" } };
+            { "Ctrl+Z, Ctrl+Y", "Undo, redo" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
         for (int i = 0; i < (int)SDL_arraysize(KEYS); i++) {
             ImGui::TextUnformatted(KEYS[i][0]);
             ImGui::SameLine(em * 11.0f);
@@ -824,7 +971,7 @@ static bool frame(App *a) {
     const ImGuiViewport *vp = ImGui::GetMainViewport();
     const float em = ImGui::GetFontSize(), bar = ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y;
     const ImVec2 o = vp->WorkPos, s = vp->WorkSize;
-    const float lw = em * 6.0f, rw = em * 19.0f;
+    const float lw = em * 7.0f, rw = em * 19.0f;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::SetNextWindowPos(o); ImGui::SetNextWindowSize(ImVec2(lw, SDL_max(1.0f, s.y - bar)));
     if (ImGui::Begin("tools", NULL, PANEL)) tool_panel(a);
@@ -841,10 +988,13 @@ static bool frame(App *a) {
     if (ImGui::Begin("status", NULL, PANEL | ImGuiWindowFlags_NoScrollbar)) status_bar(a);
     ImGui::End();
     ImGui::PopStyleVar();
+    const matws_host mat = material_host(a);
+    if (matws_is_open(a->material) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !a->popup_open && !in_canvas(a, io.MousePos.x, io.MousePos.y) &&
+        io.MousePos.x < o.x + s.x - rw && io.MousePos.x >= o.x + lw) ed_settle(a->ed);
     a->area = SDL_FRect{ o.x + lw, o.y, SDL_max(1.0f, s.x - lw - rw), SDL_max(1.0f, s.y - bar) };
-    const matws_host host = material_host(a);
-    const bool moving = matws_frame(a->material, &host, a->area);
+    const bool moving = matws_frame(a->material, &mat, a->area);
     popups(a);
+    ed_popups(a->ed);
     a->popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
     const float share = matws_canvas_share(a->material);
@@ -852,17 +1002,22 @@ static bool frame(App *a) {
     a->area.w = SDL_max(1.0f, a->area.w * share);
     /* The view follows the active layer: a normal layer shows the normal map. */
     const ie_layer_props *active = ie_doc_layer(a->doc, ie_doc_active(a->doc));
-    if (active) ie_doc_set_view_channel(a->doc, ie_channel_of_layer(active->name));
+    if (active) ie_doc_set_view_channel(a->doc, ie_doc_layer_channel(a->doc, ie_doc_active(a->doc)));
     const float k = density(a);
-    canvas_set_area(a->view, SDL_FRect{ SDL_roundf(a->area.x * k), SDL_roundf(a->area.y * k),
+    canvas_set_area(a->view, a->doc, SDL_FRect{ SDL_roundf(a->area.x * k), SDL_roundf(a->area.y * k),
                                         SDL_roundf(a->area.w * k), SDL_roundf(a->area.h * k) });
+    EdHost *host = ed_host(a->ed);
+    host->area = a->area;
+    host->density = k;
     if (a->fit_wanted) { canvas_fit(a->view, a->doc); a->fit_wanted = false; }
 
     const bool over = in_canvas(a, a->mx, a->my) && !a->popup_open && !io.WantCaptureMouse && SDL_GetMouseFocus() == a->win;
     set_cursor(a, over);
-    if ((over || ie_doc_in_stroke(a->doc)) && !a->panning && (a->tool == TOOL_BRUSH || a->tool == TOOL_ERASER)) {
+    ed_update(a->ed, !a->popup_open && a->dialog == DIALOG_NONE && !a->save_path && !matws_waiting(a->material));
+    ed_overlay(a->ed, a->mx, a->my, over);
+    if ((over || ie_doc_in_stroke(a->doc)) && !a->panning && (a->tool == TOOL_BRUSH || a->tool == TOOL_ERASER || edit_tool(a->tool) == ED_CLONE)) {
         /* Outline of the brush, dark and light so it shows on any colour. */
-        const float r = (float)(a->brush.size * 0.5 * canvas_zoom(a->view)) / k;
+        const float r = (float)(a->brush.size * 0.5 * (endless(a) ? 1.0 : canvas_zoom(a->view, a->doc))) / k;
         ImDrawList *dl = ImGui::GetBackgroundDrawList();
         dl->PushClipRect(ImVec2(a->area.x, a->area.y), ImVec2(a->area.x + a->area.w, a->area.y + a->area.h));
         if (r >= 2.0f) {
@@ -877,6 +1032,7 @@ static bool frame(App *a) {
     SDL_SetRenderDrawColor(a->ren, 43, 43, 46, 255);
     SDL_RenderClear(a->ren);
     const bool pending = canvas_draw(a->view, a->doc);
+    ed_draw_selection(a->ed);
     SDL_SetRenderScale(a->ren, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), a->ren);
     SDL_RenderPresent(a->ren);
@@ -936,7 +1092,7 @@ int main(int argc, char **argv) {
 
     a->view = canvas_new(a->ren);
     a->material = matws_new(a->win, a->ren);
-    a->doc = make_doc(1920, 1080, false);
+    a->doc = make_doc(1920, 1080, false, false);
     if (!a->view || !a->doc || !a->material) return fatal("Out of memory.");
     matws_document_changed(a->material, a->doc);
     a->canvas_share = 1;
@@ -948,6 +1104,14 @@ int main(int argc, char **argv) {
     a->new_w = 1920; a->new_h = 1080;
     a->rename = -1;
     a->running = a->fit_wanted = true;
+    EdHost host;
+    SDL_zero(host);
+    host.ren = a->ren; host.view = a->view; host.doc = a->doc; host.density = density(a);
+    host.colour = a->colour; host.brush = &a->brush;
+    host.status = a->status; host.status_cap = sizeof a->status;
+    host.fit_wanted = &a->fit_wanted; host.tool = ED_NONE;
+    a->ed = ed_new(&host);
+    if (!a->ed) return fatal("Out of memory.");
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -962,7 +1126,7 @@ int main(int argc, char **argv) {
     int frames = 5;                        /* frames to draw before sleeping */
     while (a->running) {
         SDL_Event e;
-        bool got = frames > 0 ? SDL_PollEvent(&e) : SDL_WaitEventTimeout(&e, 500);
+        bool got = frames > 0 ? SDL_PollEvent(&e) : SDL_WaitEventTimeout(&e, ed_animated(a->ed) ? 120 : 500);
         for (; a->running && got; got = a->running && SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) apply_scale(a);
             handle_event(a, &e);
@@ -984,6 +1148,7 @@ int main(int argc, char **argv) {
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
+    ed_free(a->ed);
     canvas_free(a->view);
     ie_doc_free(a->doc);
     SDL_free(a->path); SDL_free(a->next_path); SDL_free(a->overwrite_path);

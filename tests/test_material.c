@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 /* Texture channels, attachments, model files, painting on models and bakes. */
 #include "ie/ie_bake.h"
+#include "ie/ie_canvas.h"
 #include "ie/ie_doc.h"
+#include "ie/ie_edit.h"
 #include "ie/ie_export.h"
 #include "ie/ie_io.h"
 #include "ie/ie_mesh.h"
@@ -484,8 +486,79 @@ static void test_export(void) {
     ie_doc_free(d);
 }
 
+/* Channels together with groups, masks, adjustments, selections and resizing. */
+static void test_channel_tree(void) {
+    ie_doc *d = doc_white(300, 200);
+    uint8_t p[4], *px = (uint8_t *)malloc(300 * 200 * 4);
+    CHECK(px != NULL);
+    if (!px) return;
+    add_solid(d, "Wear", 100, 100, 100);
+    CHECK(ie_doc_group_layer(d, 1, "[roughness] Metal parts"));
+    CHECK(ie_doc_layer_channel(d, 1) == IE_CH_ROUGHNESS && ie_doc_layer_channel(d, 2) == IE_CH_ROUGHNESS && ie_doc_layer_channel(d, 0) == IE_CH_COLOUR);
+    CHECK(ie_doc_pick(d, 10, 10, p) && rgb_is(p, 255, 255, 255, 0));
+    ie_doc_set_view_channel(d, IE_CH_ROUGHNESS);
+    CHECK(ie_doc_pick(d, 10, 10, p) && rgb_is(p, 100, 100, 100, 0));
+    CHECK(ie_material_has_channel(d, IE_CH_ROUGHNESS) && ie_material_flatten(d, IE_CH_ROUGHNESS, px) && rgb_is(px, 100, 100, 100, 0));
+    /* A tag of its own takes a layer out of the group's channel, in one undo step. */
+    ie_layer_props q = *ie_doc_layer(d, 1);
+    snprintf(q.name, sizeof q.name, "[colour] Wear");
+    CHECK(ie_doc_set_props(d, 1, &q, NULL) && ie_doc_layer_channel(d, 1) == IE_CH_COLOUR);
+    CHECK(ie_doc_pick(d, 10, 10, p) && p[3] == 0 && !ie_material_has_channel(d, IE_CH_ROUGHNESS));
+    CHECK(!ie_doc_merge_group(d, 2));                 /* would lose a channel */
+    CHECK(ie_doc_undo(d) && ie_doc_pick(d, 10, 10, p) && rgb_is(p, 100, 100, 100, 0));
+    /* Inverting numbers is exact: no colour curve gets in the way. */
+    ie_doc_set_active(d, 1);
+    const ie_adjust inv = ie_adjust_default(IE_ADJUST_INVERT);
+    CHECK(ie_doc_add_adjustment(d, "Invert", &inv) && ie_doc_layer_channel(d, 2) == IE_CH_ROUGHNESS);
+    CHECK(ie_doc_pick(d, 10, 10, p) && rgb_is(p, 155, 155, 155, 1));
+    CHECK(ie_material_flatten(d, IE_CH_COLOUR, px) && rgb_is(px, 255, 255, 255, 0));
+    /* A stroke on a model stays inside the selection. */
+    ie_doc_set_active(d, 1);
+    CHECK(ie_doc_select_rect(d, 0, 0, 50, 200, IE_SEL_REPLACE));
+    ie_brush b = hard(10, 0, 0, 0);
+    uint16_t full[100];
+    for (int i = 0; i < 100; i++) full[i] = 65535;
+    CHECK(ie_doc_cover_begin(d, &b, "Paint on model"));
+    ie_doc_cover_span(d, 0, 20, 100, full);
+    ie_doc_stroke_end(d);
+    CHECK(rgb_is(layer_px(d, 1, 49, 20), 0, 0, 0, 0) && rgb_is(layer_px(d, 1, 50, 20), 100, 100, 100, 0));
+    CHECK(ie_doc_select_none(d));
+    /* On a mask: only the mask, and never the layers that are painted along. */
+    CHECK(ie_doc_add_mask(d, 1, IE_MASK_SHOW_ALL) && ie_doc_target(d) == IE_TARGET_MASK);
+    const ie_stroke_target also = { 0, { 1, 2, 3 } };
+    ie_doc_stroke_also(d, &also, 1);
+    CHECK(ie_doc_cover_begin(d, &b, "Paint on model"));
+    ie_doc_cover_span(d, 0, 30, 100, full);
+    ie_doc_stroke_end(d);
+    CHECK(rgb_is(layer_px(d, 0, 10, 30), 255, 255, 255, 0) && rgb_is(layer_px(d, 1, 10, 30), 100, 100, 100, 0));
+    CHECK(ie_material_flatten(d, IE_CH_ROUGHNESS, px));
+    CHECK(rgb_is(px + 30 * 300 * 4 + 40, 127, 127, 127, 1));      /* the default, inverted */
+    /* A hidden group takes its channel along. */
+    q = *ie_doc_layer(d, 3);
+    q.visible = false;
+    CHECK(ie_doc_set_props(d, 3, &q, NULL) && !ie_material_has_channel(d, IE_CH_ROUGHNESS));
+    CHECK(ie_doc_undo(d));
+    /* Flattening keeps one layer for each channel. */
+    CHECK(ie_doc_flatten_layers(d) && ie_doc_layer_count(d) == 2);
+    CHECK(ie_doc_layer_channel(d, 0) == IE_CH_COLOUR && ie_doc_layer_channel(d, 1) == IE_CH_ROUGHNESS && ie_doc_active(d) == 1);
+    CHECK(rgb_is(layer_px(d, 1, 10, 5), 155, 155, 155, 1) && rgb_is(layer_px(d, 0, 10, 5), 255, 255, 255, 0));
+    CHECK(ie_doc_undo(d) && ie_doc_layer_count(d) == 4);
+    /* Textures made for the old size do not touch a resized document. */
+    ie_material *m = ie_material_new(d, 4096);
+    CHECK(m && !ie_material_update(m, d, 100));
+    CHECK(ie_doc_scale_image(d, 700, 500, IE_FILTER_SMOOTH) && !ie_material_update(m, d, 100) && ie_material_width(m) == 300);
+    ie_material_free(m);
+    /* Infinite canvases refuse what needs a texture. */
+    ie_doc *e = ie_doc_to_infinite(d);
+    CHECK(e && !ie_doc_cover_begin(e, &b, "Paint on model") && !ie_doc_in_stroke(e));
+    ie_doc_free(e);
+    ie_doc_free(d);
+    free(px);
+}
+
 int main(void) {
     test_export();
+    test_channel_tree();
     test_shader_text();
     test_channel_names();
     test_channel_view();

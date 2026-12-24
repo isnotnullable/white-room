@@ -4,8 +4,11 @@
  * Sources: the OpenRaster specification (openraster.org), PKWARE's APPNOTE
  * for the ZIP container, the EXIF/TIFF 6.0 layout for the orientation tag.
  * PNG, JPEG, BMP, TGA and GIF go through stb_image / stb_image_write. */
+#include "ie/ie_canvas.h"
+#include "ie/ie_edit.h"
 #include "ie/ie_io.h"
 #include "ie/ie_export.h"
+#include "infinite_io.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -76,6 +79,7 @@ ie_file_kind ie_io_kind_from_path(const char *path) {
     }
     if (!dot) return IE_FILE_UNKNOWN;
     if (ext_is(dot, "ora")) return IE_FILE_ORA;
+    if (ext_is(dot, "iem")) return IE_FILE_IEM;
     if (ext_is(dot, "png")) return IE_FILE_PNG;
     if (ext_is(dot, "jpg") || ext_is(dot, "jpeg")) return IE_FILE_JPEG;
     if (ext_is(dot, "bmp")) return IE_FILE_BMP;
@@ -189,7 +193,7 @@ static uint8_t *decode_flat(const uint8_t *data, size_t len, int *w, int *h, cha
 
 /* ---- CRC-32 (ISO 3309), as ZIP uses it ---- */
 
-static uint32_t crc32_of(const uint8_t *p, size_t n) {
+uint32_t ie_io_crc32(const uint8_t *p, size_t n) {
     static uint32_t table[256];
     static bool ready = false;
     if (!ready) {
@@ -216,7 +220,7 @@ typedef struct zip_out {
 static void zip_add(zip_out *z, const char *name, const uint8_t *data, size_t n) {
     /* No ZIP64: everything must stay below 4 GB. */
     if (n > 0xF0000000u || z->out->len > 0xF0000000u - n || z->count >= 65000) { z->out->failed = true; return; }
-    const uint32_t at = (uint32_t)z->out->len, crc = crc32_of(data, n);
+    const uint32_t at = (uint32_t)z->out->len, crc = ie_io_crc32(data, n);
     const unsigned nl = (unsigned)strlen(name);
     buf_u32(z->out, 0x04034b50);
     buf_u16(z->out, 20); buf_u16(z->out, 0); buf_u16(z->out, 0);
@@ -283,7 +287,7 @@ static uint8_t *zip_read(const uint8_t *z, size_t n, const char *name, size_t *o
         else if (stbi_zlib_decode_noheader_buffer((char *)buf, (int)us, (const char *)z + at, (int)cs) != (int)us) {
             free(buf); return NULL;
         }
-        if (crc32_of(buf, us) != crc) { free(buf); return NULL; }
+        if (ie_io_crc32(buf, us) != crc) { free(buf); return NULL; }
         buf[us] = 0;
         *out_len = us;
         return buf;
@@ -328,6 +332,12 @@ typedef struct tag {
     long w, h, x, y;
     float opacity;
     bool visible, closing, selfclosing;
+    /* Our own attributes, see encode_ora. */
+    bool wrap, pass_through, has_adjust, has_text, mask_off;
+    char mask[64];
+    long mask_x, mask_y;
+    ie_adjust adjust;
+    ie_text text;
 } tag;
 
 static void put_utf8(char *dst, size_t cap, size_t *n, unsigned long c) {
@@ -377,6 +387,30 @@ static double parse_num(const char *s) {
     return sign * v;
 }
 
+/* Names in project files. Do not change or reorder existing ones. */
+static const char *const ADJUSTS[IE_ADJUST_COUNT] = {
+    "brightness", "levels", "curves", "hue", "invert", "threshold", "posterize"
+};
+
+/* "name n n n ..." */
+static bool parse_adjust(const char *s, ie_adjust *a) {
+    const size_t nl = strcspn(s, " ");
+    memset(a, 0, sizeof *a);
+    for (a->type = 0; a->type < IE_ADJUST_COUNT; a->type++)
+        if (strlen(ADJUSTS[a->type]) == nl && !memcmp(ADJUSTS[a->type], s, nl)) break;
+    if (a->type == IE_ADJUST_COUNT) return false;
+    int n = 0;
+    for (s += nl; *s; n++) {
+        while (*s == ' ') s++;
+        if (!*s) break;
+        const float v = (float)parse_num(s);
+        if (a->type != IE_ADJUST_CURVES) { if (n < 5) a->v[n] = v; }
+        else if (n < IE_CURVE_MAX * 2) { if (n & 1) { a->py[n / 2] = v; a->npts = n / 2 + 1; } else a->px[n / 2] = v; }
+        while (*s && *s != ' ') s++;
+    }
+    return true;
+}
+
 /* Next element tag, or NULL at the end or on damage. */
 static const char *next_tag(const char *p, const char *end, tag *t) {
     for (;;) {
@@ -394,6 +428,7 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
     memset(t, 0, sizeof *t);
     t->opacity = 1.0f;
     t->visible = true;
+    t->text.line = 1.0f;
     p++;
     if (p < end && *p == '/') { t->closing = true; p++; }
     size_t n = 0;
@@ -415,7 +450,7 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
         const char *v = p;
         while (p < end && *p != q) p++;
         if (p >= end) return NULL;
-        char num[64];
+        char num[256];
         unescape(num, sizeof num, v, p);
 #define KEY(s) (kl == sizeof(s) - 1 && !memcmp(k, s, kl))
         if (KEY("src")) unescape(t->src, sizeof t->src, v, p);
@@ -423,10 +458,28 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
         else if (KEY("composite-op")) unescape(t->op, sizeof t->op, v, p);
         else if (KEY("visibility")) t->visible = strcmp(num, "hidden") != 0;
         else if (KEY("opacity")) t->opacity = (float)parse_num(num);
+        else if (KEY("iem:wrap")) t->wrap = num[0] == '1';
         else if (KEY("w")) t->w = clamp_long(parse_num(num));
         else if (KEY("h")) t->h = clamp_long(parse_num(num));
         else if (KEY("x")) t->x = clamp_long(parse_num(num));
         else if (KEY("y")) t->y = clamp_long(parse_num(num));
+        else if (KEY("isolation")) t->pass_through = !strcmp(num, "auto");
+        else if (KEY("iem:adjust")) t->has_adjust = parse_adjust(num, &t->adjust);
+        else if (KEY("iem:mask")) unescape(t->mask, sizeof t->mask, v, p);
+        else if (KEY("iem:mask-x")) t->mask_x = clamp_long(parse_num(num));
+        else if (KEY("iem:mask-y")) t->mask_y = clamp_long(parse_num(num));
+        else if (KEY("iem:mask-off")) t->mask_off = num[0] == '1';
+        else if (KEY("iem:text")) { unescape(t->text.text, sizeof t->text.text, v, p); t->has_text = true; }
+        else if (KEY("iem:font")) unescape(t->text.font, sizeof t->text.font, v, p);
+        else if (KEY("iem:text-x")) t->text.x = parse_num(num);
+        else if (KEY("iem:text-y")) t->text.y = parse_num(num);
+        else if (KEY("iem:text-size")) t->text.size = (float)parse_num(num);
+        else if (KEY("iem:text-line")) t->text.line = (float)parse_num(num);
+        else if (KEY("iem:text-align")) t->text.align = (int32_t)clamp_long(parse_num(num));
+        else if (KEY("iem:text-colour")) {
+            const long c = clamp_long(parse_num(num));
+            t->text.rgb[0] = (uint8_t)(c >> 16); t->text.rgb[1] = (uint8_t)(c >> 8); t->text.rgb[2] = (uint8_t)c;
+        }
 #undef KEY
         p++;
     }
@@ -438,7 +491,24 @@ static const char *const OPS[IE_BLEND_COUNT] = {
 
 /* ---- OpenRaster ---- */
 
-#define MAX_DEPTH 32
+#define MAX_DEPTH (IE_DOC_MAX_DEPTH + 1)
+
+/* The mask picture is grey: white shows, black hides. */
+static bool load_mask(ie_doc *d, const uint8_t *data, size_t len, const tag *t, long x, long y, char *err, size_t errlen) {
+    size_t pn = 0;
+    int w = 0, h = 0;
+    uint8_t *png = zip_read(data, len, t->mask, &pn);
+    if (!png) { set_err(err, errlen, "The project file is damaged: the mask of layer \"%.64s\" is missing.", t->label); return false; }
+    uint8_t *px = decode_flat(png, pn, &w, &h, err, errlen);
+    free(png);
+    if (!px) return false;
+    const size_t n = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < n; i++) px[i] = (uint8_t)(255 - px[i * 4]);
+    const bool ok = ie_doc_load_mask(d, (int)(t->mask_x + x), (int)(t->mask_y + y), w, h, px);
+    stbi_image_free(px);
+    if (!ok) set_err(err, errlen, "Out of memory.");
+    return ok;
+}
 
 static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, char *err, size_t errlen) {
     size_t xn = 0;
@@ -449,11 +519,11 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
     ie_doc *d = NULL;
     /* stack.xml lists the top layer first, so remember positions and load
      * from the last one up. */
-    struct ref { const char *at; float opacity; bool visible; long x, y; } *refs = NULL;
+    struct ref { const char *at; int depth; long x, y; } *refs = NULL;
     int count = 0;
-    struct { float opacity; bool visible; long x, y; } group[MAX_DEPTH];
+    struct { long x, y; } group[MAX_DEPTH + 1];
     int depth = 0;
-    group[0].opacity = 1.0f; group[0].visible = true; group[0].x = group[0].y = 0;
+    group[0].x = group[0].y = 0;
 
     refs = (struct ref *)malloc(IE_DOC_MAX_LAYERS * sizeof *refs);
     if (!refs) { set_err(err, errlen, "Out of memory."); goto fail; }
@@ -464,22 +534,26 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         if (!strcmp(t.name, "image") && !t.closing && !d) {
             if (!ie_doc_size_ok(t.w, t.h)) { set_err(err, errlen, "The project's canvas size, %ld x %ld, is not supported.", t.w, t.h); goto fail; }
             d = ie_doc_new((int)t.w, (int)t.h);
-            if (!d) { set_err(err, errlen, "Out of memory."); goto fail; }
+            if (!d || !ie_doc_set_wrap(d, t.wrap)) { set_err(err, errlen, "Out of memory."); goto fail; }
         } else if (!strcmp(t.name, "stack")) {
             if (t.closing) { if (depth > 0) depth--; continue; }
+            if (depth > 0) {                                 /* a group; the outermost stack is the image */
+                if (count == IE_DOC_MAX_LAYERS) { set_err(err, errlen, "The project has more than %d layers.", IE_DOC_MAX_LAYERS); goto fail; }
+                refs[count].at = at;
+                refs[count].depth = depth - 1;
+                refs[count].x = group[depth].x;
+                refs[count].y = group[depth].y;
+                count++;
+            }
             if (t.selfclosing) continue;
-            if (depth > 0) *simplified = true;               /* a group */
-            if (depth + 1 >= MAX_DEPTH) { set_err(err, errlen, "The project's layer groups are nested too deeply."); goto fail; }
+            if (depth >= MAX_DEPTH) { set_err(err, errlen, "The project's layer groups are nested too deeply."); goto fail; }
             depth++;
-            group[depth].opacity = group[depth - 1].opacity * t.opacity;
-            group[depth].visible = group[depth - 1].visible && t.visible;
             group[depth].x = group[depth - 1].x + t.x;
             group[depth].y = group[depth - 1].y + t.y;
         } else if (!strcmp(t.name, "layer") && !t.closing) {
             if (count == IE_DOC_MAX_LAYERS) { set_err(err, errlen, "The project has more than %d layers.", IE_DOC_MAX_LAYERS); goto fail; }
             refs[count].at = at;
-            refs[count].opacity = group[depth].opacity;
-            refs[count].visible = group[depth].visible;
+            refs[count].depth = depth > 0 ? depth - 1 : 0;
             refs[count].x = group[depth].x;
             refs[count].y = group[depth].y;
             count++;
@@ -488,26 +562,38 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
     if (!d || count == 0) { set_err(err, errlen, "The project file has no layers."); goto fail; }
     for (int i = count - 1; i >= 0; i--) {
         if (!next_tag(refs[i].at, end, &t)) goto fail;       /* parsed before */
-        size_t pn = 0;
-        uint8_t *png = zip_read(data, len, t.src, &pn);
-        if (!png) { set_err(err, errlen, "The project file is damaged: layer \"%.64s\" is missing.", t.label); goto fail; }
-        int w = 0, h = 0;
-        uint8_t *px = decode_flat(png, pn, &w, &h, err, errlen);
-        if (png_simplified(png, pn)) *simplified = true;
-        free(png);
-        if (!px) goto fail;
+        const bool is_group = !strcmp(t.name, "stack");
+        const ie_layer_kind kind = is_group ? IE_LAYER_GROUP : t.has_adjust ? IE_LAYER_ADJUST : IE_LAYER_RASTER;
         ie_layer_props props;
         memset(&props, 0, sizeof props);
-        snprintf(props.name, sizeof props.name, "%.127s", t.label[0] ? t.label : "Layer");
-        props.opacity = t.opacity * refs[i].opacity;
-        props.visible = t.visible && refs[i].visible;
+        snprintf(props.name, sizeof props.name, "%.127s", t.label[0] ? t.label : is_group ? "Group" : "Layer");
+        props.opacity = t.opacity;
+        props.visible = t.visible;
+        props.pass_through = is_group && t.pass_through;
+        props.mask_off = t.mask_off;
+        props.adjust = t.adjust;
         bool known = t.op[0] == 0;
         for (int b = 0; b < IE_BLEND_COUNT; b++) if (!strcmp(t.op, OPS[b])) { props.blend = (ie_blend)b; known = true; }
+        if (!known) *simplified = true;
         const long x = t.x + refs[i].x, y = t.y + refs[i].y;
-        if (!known || x < 0 || y < 0 || x + w > ie_doc_width(d) || y + h > ie_doc_height(d)) *simplified = true;
-        const bool ok = ie_doc_load_layer(d, &props, (int)x, (int)y, w, h, px);
+        int w = 0, h = 0;
+        uint8_t *px = NULL;
+        if (kind == IE_LAYER_RASTER) {
+            size_t pn = 0;
+            uint8_t *png = zip_read(data, len, t.src, &pn);
+            if (!png) { set_err(err, errlen, "The project file is damaged: layer \"%.64s\" is missing.", t.label); goto fail; }
+            px = decode_flat(png, pn, &w, &h, err, errlen);
+            if (png_simplified(png, pn)) *simplified = true;
+            free(png);
+            if (!px) goto fail;
+            if (labs(x) > IE_DOC_MAX_SIDE * 4 || labs(y) > IE_DOC_MAX_SIDE * 4) { *simplified = true; w = h = 0; }   /* nowhere near */
+        }
+        const bool ok = ie_doc_load_entry(d, kind, refs[i].depth, &props, (int)x, (int)y, w, h, px) &&
+                        (!t.has_text || ie_doc_load_text(d, &t.text));
         stbi_image_free(px);
         if (!ok) { set_err(err, errlen, "Out of memory."); goto fail; }
+        if (t.mask[0] && labs(t.mask_x + refs[i].x) <= IE_DOC_MAX_SIDE * 4 && labs(t.mask_y + refs[i].y) <= IE_DOC_MAX_SIDE * 4 &&
+            !load_mask(d, data, len, &t, refs[i].x, refs[i].y, err, errlen)) goto fail;
     }
     if (!load_extras(d, data, len)) *simplified = true;
     ie_doc_mark_saved(d);
@@ -526,6 +612,7 @@ ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bo
     if (!simplified) simplified = &unused;
     *simplified = png_simplified(data, len);
     if (len >= 4 && rd32(data) == 0x04034b50) return decode_ora(data, len, simplified, err, errlen);
+    if (iem_is(data, len)) return iem_decode(data, len, simplified, err, errlen);
     int w = 0, h = 0;
     uint8_t *px = decode_flat(data, len, &w, &h, err, errlen);
     if (!px) return NULL;
@@ -545,13 +632,19 @@ ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bo
 
 bool ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name, char *err, size_t errlen) {
     int w = 0, h = 0;
-    if (len >= 4 && rd32(data) == 0x04034b50) {
+    if ((len >= 4 && rd32(data) == 0x04034b50) || iem_is(data, len)) {
         set_err(err, errlen, "Projects cannot be imported as a layer yet. Open it instead.");
         return false;
     }
     uint8_t *px = decode_flat(data, len, &w, &h, err, errlen);
     if (!px) return false;
-    const bool ok = ie_doc_add_image_layer(d, layer_name, (ie_doc_width(d) - w) / 2, (ie_doc_height(d) - h) / 2, w, h, px);
+    int x = (ie_doc_width(d) - w) / 2, y = (ie_doc_height(d) - h) / 2;
+    if (ie_doc_mode(d) == IE_CANVAS_INFINITE) {
+        const ie_view *v = ie_doc_view(d);
+        x = (int)floor(v->x + (v->w / v->zoom - w) * 0.5);
+        y = (int)floor(v->y + (v->h / v->zoom - h) * 0.5);
+    }
+    const bool ok = ie_doc_add_image_layer(d, layer_name, x, y, w, h, px);
     stbi_image_free(px);
     if (!ok) set_err(err, errlen, "The layer could not be added (layer limit or memory).");
     return ok;
@@ -572,6 +665,7 @@ static void xml_escape(ie_buf *b, const char *s) {
         case '<': buf_str(b, "&lt;"); break;
         case '>': buf_str(b, "&gt;"); break;
         case '"': buf_str(b, "&quot;"); break;
+        case '\n': buf_str(b, "&#10;"); break;
         default: if ((unsigned char)*s >= 0x20) ie_buf_append(b, s, 1); break;
         }
     }
@@ -587,29 +681,65 @@ static void bounds_visit(ie_tile_key k, const ie_tile *t, void *user) {
     if (k.ty + 1 > b->y1) b->y1 = k.ty + 1;
 }
 
-/* The used part of a layer as a contiguous image. */
-static uint8_t *layer_pixels(const ie_doc *d, int i, int *x, int *y, int *w, int *h) {
-    const ie_tile_store *s = ie_doc_layer_store(d, i);
-    bounds b = { INT_MAX, INT_MAX, 0, 0 };
+/* Is the last tile column clear from x on? The same for rows. */
+static bool part_empty(const ie_tile_store *s, const bounds *b, int from, bool row) {
+    const size_t bpp = ie_format_bpp(ie_tile_store_format(s));
+    const int64_t last = (row ? b->y1 : b->x1) - 1;
+    const int start = (int)(from - last * IE_TILE_SIZE);
+    for (int64_t i = row ? b->x0 : b->y0; i < (row ? b->x1 : b->y1); i++) {
+        const ie_tile *t = ie_tile_store_get(s, row ? ie_key(0, i, last) : ie_key(0, last, i));
+        if (!t) continue;
+        const uint8_t *p = (const uint8_t *)ie_tile_data(t) + bpp - 1;
+        for (int y = row ? start : 0; y < IE_TILE_SIZE; y++)
+            for (int x = row ? 0 : start; x < IE_TILE_SIZE; x++)
+                if (p[((size_t)y * IE_TILE_SIZE + (size_t)x) * bpp]) return false;
+    }
+    return true;
+}
+static bool column_empty(const ie_tile_store *s, const bounds *b, int x) { return part_empty(s, b, x, false); }
+static bool row_empty(const ie_tile_store *s, const bounds *b, int y) { return part_empty(s, b, y, true); }
+
+/* The used part of a layer, or of a mask as grey, as a contiguous image. Parts
+ * outside the canvas are included as long as the whole stays a legal image. */
+static uint8_t *store_pixels(const ie_doc *d, const ie_tile_store *s, int *x, int *y, int *w, int *h) {
+    const bool mask = ie_tile_store_format(s) == IE_FMT_A8;
+    bounds b = { INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN };
     ie_tile_store_foreach(s, bounds_visit, &b);
-    if (b.x0 >= b.x1) { *x = *y = 0; *w = *h = 1; return (uint8_t *)calloc(1, 4); }
-    *x = (int)b.x0 * IE_TILE_SIZE; *y = (int)b.y0 * IE_TILE_SIZE;
-    int x1 = (int)b.x1 * IE_TILE_SIZE, y1 = (int)b.y1 * IE_TILE_SIZE;
-    if (x1 > ie_doc_width(d)) x1 = ie_doc_width(d);
-    if (y1 > ie_doc_height(d)) y1 = ie_doc_height(d);
-    *w = x1 - *x; *h = y1 - *y;
+    if (b.x0 >= b.x1) {
+        *x = *y = 0; *w = *h = 1;
+        uint8_t *one = (uint8_t *)calloc(1, 4);
+        if (one && mask) memset(one, 255, 4);
+        return one;
+    }
+    int64_t x0 = b.x0 * IE_TILE_SIZE, y0 = b.y0 * IE_TILE_SIZE, x1 = b.x1 * IE_TILE_SIZE, y1 = b.y1 * IE_TILE_SIZE;
+    const int dw = ie_doc_width(d), dh = ie_doc_height(d);
+    if (b.x1 == (dw + IE_TILE_SIZE - 1) / IE_TILE_SIZE && column_empty(s, &b, dw)) x1 = dw;    /* the usual case: ends with the canvas */
+    if (b.y1 == (dh + IE_TILE_SIZE - 1) / IE_TILE_SIZE && row_empty(s, &b, dh)) y1 = dh;
+    if (!ie_doc_size_ok(x1 - x0, y1 - y0)) {
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > dw) x1 = dw;
+        if (y1 > dh) y1 = dh;
+        if (x0 >= x1 || y0 >= y1) { x0 = y0 = 0; x1 = y1 = 1; }
+    }
+    *x = (int)x0; *y = (int)y0;
+    *w = (int)(x1 - x0); *h = (int)(y1 - y0);
     uint8_t *px = (uint8_t *)calloc((size_t)*w * (size_t)*h, 4);
     if (!px) return NULL;
-    for (int64_t ty = b.y0; ty < b.y1; ty++) {
-        for (int64_t tx = b.x0; tx < b.x1; tx++) {
+    for (int64_t ty = ie_floordiv(y0, IE_TILE_SIZE); ty * IE_TILE_SIZE < y1; ty++) {
+        for (int64_t tx = ie_floordiv(x0, IE_TILE_SIZE); tx * IE_TILE_SIZE < x1; tx++) {
             const ie_tile *t = ie_tile_store_get(s, ie_key(0, tx, ty));
-            if (!t) continue;
-            const int ox = (int)tx * IE_TILE_SIZE - *x, oy = (int)ty * IE_TILE_SIZE - *y;
-            const int cw = *w - ox < IE_TILE_SIZE ? *w - ox : IE_TILE_SIZE;
-            const int ch = *h - oy < IE_TILE_SIZE ? *h - oy : IE_TILE_SIZE;
-            for (int r = 0; r < ch; r++)
-                memcpy(px + ((size_t)(oy + r) * (size_t)*w + (size_t)ox) * 4,
-                       (const uint8_t *)ie_tile_data(t) + (size_t)r * IE_TILE_SIZE * 4, (size_t)cw * 4);
+            if (!t && !mask) continue;
+            const int64_t ox = tx * IE_TILE_SIZE - x0, oy = ty * IE_TILE_SIZE - y0;
+            const int sx = ox < 0 ? (int)-ox : 0, sy = oy < 0 ? (int)-oy : 0;
+            const int cw = *w - ox < IE_TILE_SIZE ? (int)(*w - ox) : IE_TILE_SIZE;
+            const int ch = *h - oy < IE_TILE_SIZE ? (int)(*h - oy) : IE_TILE_SIZE;
+            for (int r = sy; r < ch; r++) {
+                uint8_t *o = px + ((size_t)(oy + r) * (size_t)*w + (size_t)(ox + sx)) * 4;
+                if (!mask) { memcpy(o, (const uint8_t *)ie_tile_data(t) + ((size_t)r * IE_TILE_SIZE + (size_t)sx) * 4, (size_t)(cw - sx) * 4); continue; }
+                const uint8_t *m = t ? (const uint8_t *)ie_tile_data(t) + (size_t)r * IE_TILE_SIZE : NULL;
+                for (int c = sx; c < cw; c++, o += 4) { o[0] = o[1] = o[2] = (uint8_t)(255 - (m ? m[c] : 0)); o[3] = 255; }
+            }
         }
     }
     return px;
@@ -644,6 +774,44 @@ static uint8_t *thumbnail(const uint8_t *px, int w, int h, int *tw, int *th) {
     return out;
 }
 
+/* Written digit by digit so no locale can turn the point into a comma. */
+static void buf_num(ie_buf *b, double v) {
+    char s[48];
+    const long long n = llrint(fabs(v) * 1000000.0);
+    snprintf(s, sizeof s, "%s%lld.%06lld", v < 0 && n ? "-" : "", n / 1000000, n % 1000000);
+    buf_str(b, s);
+}
+
+/* What OpenRaster has no word for goes into attributes of our own, prefixed
+ * "iem:". Other programs ignore them: they show a text layer's pixels, no
+ * masks, and an adjustment as an empty layer. */
+static void own_attributes(ie_buf *b, const ie_doc *d, int i) {
+    const ie_layer_props *p = ie_doc_layer(d, i);
+    const ie_text *t = ie_doc_text(d, i);
+    char s[96];
+    if (ie_doc_layer_kind(d, i) == IE_LAYER_ADJUST) {
+        const ie_adjust *a = &p->adjust;
+        const int n = a->type == IE_ADJUST_CURVES ? a->npts * 2 : 5;
+        buf_str(b, " iem:adjust=\"");
+        buf_str(b, ADJUSTS[a->type]);
+        for (int k = 0; k < n; k++) {
+            buf_str(b, " ");
+            buf_num(b, a->type != IE_ADJUST_CURVES ? a->v[k] : k & 1 ? a->py[k / 2] : a->px[k / 2]);
+        }
+        buf_str(b, "\"");
+    }
+    if (t) {
+        buf_str(b, " iem:text=\""); xml_escape(b, t->text);
+        buf_str(b, "\" iem:font=\""); xml_escape(b, t->font);
+        buf_str(b, "\" iem:text-x=\""); buf_num(b, t->x);
+        buf_str(b, "\" iem:text-y=\""); buf_num(b, t->y);
+        buf_str(b, "\" iem:text-size=\""); buf_num(b, t->size);
+        buf_str(b, "\" iem:text-line=\""); buf_num(b, t->line);
+        snprintf(s, sizeof s, "\" iem:text-align=\"%d\" iem:text-colour=\"%d\"", (int)t->align, t->rgb[0] << 16 | t->rgb[1] << 8 | t->rgb[2]);
+        buf_str(b, s);
+    }
+}
+
 /* Takes over `flat` and frees it before the layers, to keep the peak low. */
 static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     const int w = ie_doc_width(d), h = ie_doc_height(d);
@@ -666,26 +834,50 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
         free(t);
     }
     free(flat);
-    snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" w=\"%d\" h=\"%d\">\n <stack>\n", w, h);
+    snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" xmlns:iem=\"urn:img-edit-modern:1\" w=\"%d\" h=\"%d\"%s>\n <stack>\n", w, h,
+             ie_doc_mode(d) == IE_CANVAS_WRAP ? " iem:wrap=\"1\"" : "");
     buf_str(&xml, line);
+    int depth = 0;
     for (int i = ie_doc_layer_count(d) - 1; ok && i >= 0; i--) {
         const ie_layer_props *p = ie_doc_layer(d, i);
-        int lx, ly, lw, lh;
-        uint8_t *px = layer_pixels(d, i, &lx, &ly, &lw, &lh);
-        png.len = 0;
-        ok = px && encode_png(px, lw, lh, &png);
-        free(px);
-        if (!ok) break;
-        snprintf(file, sizeof file, "data/layer%d.png", i);
-        zip_add(&z, file, png.data, png.len);
-        buf_str(&xml, "  <layer name=\"");
+        const ie_layer_kind kind = ie_doc_layer_kind(d, i);
+        const bool group = kind == IE_LAYER_GROUP;
+        for (; depth > ie_doc_layer_depth(d, i); depth--) buf_str(&xml, "  </stack>\n");
+        buf_str(&xml, group ? "  <stack name=\"" : "  <layer name=\"");
         xml_escape(&xml, p->name);
-        /* Written digit by digit so no locale can turn the point into a comma. */
-        const int o = (int)lrintf(p->opacity * 1000000.0f);
-        snprintf(line, sizeof line, "\" src=\"%s\" x=\"%d\" y=\"%d\" opacity=\"%d.%06d\" visibility=\"%s\" composite-op=\"%s\"/>\n",
-                 file, lx, ly, o / 1000000, o % 1000000, p->visible ? "visible" : "hidden", OPS[p->blend]);
+        if (!group) {
+            int lx, ly, lw, lh;
+            uint8_t *px = store_pixels(d, ie_doc_layer_store(d, i), &lx, &ly, &lw, &lh);
+            png.len = 0;
+            ok = px && encode_png(px, lw, lh, &png);
+            free(px);
+            if (!ok) break;
+            snprintf(file, sizeof file, "data/layer%d.png", i);
+            zip_add(&z, file, png.data, png.len);
+            snprintf(line, sizeof line, "\" src=\"%s\" x=\"%d\" y=\"%d", file, lx, ly);
+            buf_str(&xml, line);
+        } else buf_str(&xml, p->pass_through ? "\" isolation=\"auto" : "\" isolation=\"isolate");
+        buf_str(&xml, "\" opacity=\"");
+        buf_num(&xml, p->opacity);
+        snprintf(line, sizeof line, "\" visibility=\"%s\" composite-op=\"%s\"", p->visible ? "visible" : "hidden", OPS[p->blend]);
         buf_str(&xml, line);
+        own_attributes(&xml, d, i);
+        if (ie_doc_has_mask(d, i)) {
+            int mx, my, mw, mh;
+            uint8_t *px = store_pixels(d, ie_doc_mask_store(d, i), &mx, &my, &mw, &mh);
+            png.len = 0;
+            ok = px && encode_png(px, mw, mh, &png);
+            free(px);
+            if (!ok) break;
+            snprintf(file, sizeof file, "data/mask%d.png", i);
+            zip_add(&z, file, png.data, png.len);
+            snprintf(line, sizeof line, " iem:mask=\"%s\" iem:mask-x=\"%d\" iem:mask-y=\"%d\" iem:mask-off=\"%d\"", file, mx, my, p->mask_off ? 1 : 0);
+            buf_str(&xml, line);
+        }
+        buf_str(&xml, group ? ">\n" : "/>\n");
+        if (group) depth++;
     }
+    for (; depth > 0; depth--) buf_str(&xml, "  </stack>\n");
     buf_str(&xml, " </stack>\n</image>\n");
     if (ok && !xml.failed) zip_add(&z, "stack.xml", xml.data, xml.len);
     for (int i = 0; ok && i < ie_doc_attachment_count(d); i++) {
@@ -703,6 +895,16 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
 }
 
 bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, char *err, size_t errlen) {
+    if ((ie_doc_mode(d) == IE_CANVAS_INFINITE) != (kind == IE_FILE_IEM)) {
+        set_err(err, errlen, kind == IE_FILE_IEM ? "Only infinite canvases are saved as .iem. Use .ora for this image."
+                                                 : "An infinite canvas is saved as .iem.");
+        return false;
+    }
+    if (kind == IE_FILE_IEM) {
+        if (!iem_encode(d, out)) { set_err(err, errlen, "Out of memory."); return false; }
+        if (complete) *complete = true;
+        return true;
+    }
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     const size_t n = (size_t)w * (size_t)h;
     uint8_t *px = (uint8_t *)malloc(n * 4);
@@ -736,6 +938,7 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
         break;
     }
     case IE_FILE_TGA: ok = stbi_write_tga_to_func(stb_sink, out, w, h, 4, px); break;
+    case IE_FILE_IEM:
     case IE_FILE_UNKNOWN:
     default: set_err(err, errlen, "Unknown file type."); free(px); return false;
     }

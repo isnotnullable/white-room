@@ -27,7 +27,7 @@ const char *ie_export_preset_name(ie_export_preset p);
 /* The files a document gives: only channels that have layers. */
 int         ie_export_list(const ie_doc *d, ie_export_preset p, ie_export_file *out, int cap);
 /* The pixels of one of them, W*H*4 bytes. */
-bool        ie_export_pixels(const ie_doc *d, ie_export_preset p, const char *suffix, uint8_t *rgba);
+bool        ie_export_pixels(ie_doc *d, ie_export_preset p, const char *suffix, uint8_t *rgba);
 
 /* KTX2 with all mip levels, RGBA8 without compression. `normal_map` keeps the
  * smaller levels at unit length. */
