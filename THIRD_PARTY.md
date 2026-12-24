@@ -12,7 +12,7 @@
 | ufbx | 0.25.0 | MIT or public domain | `third_party/ufbx` |
 | MikkTSpace | from the author's repository | zlib | `third_party/mikktspace` |
 | libwebp | 1.6.0 | BSD 3-clause | `third_party/libwebp`, without its MIPS code |
-| LunaSVG and PlutoVG | 3.5.0 | MIT | `third_party/lunasvg`; changed so that a drawing cannot load other files |
+| LunaSVG and PlutoVG | 3.5.0 | MIT | `third_party/lunasvg`; changed so that a drawing cannot load other files, and so that copying a `<use>` does not copy what it already copied |
 | FreeType rasterizer and stroker | inside PlutoVG | FreeType License | `third_party/lunasvg/plutovg/source/plutovg-ft-*` |
 | glslang | 16.7.0 (vulkan-sdk-1.4.370.0) | BSD 3-clause and 2-clause, MIT, Apache 2.0, NVIDIA (preprocessor) | `third_party/glslang`, without its GLSL parser |
 | SPIRV-Cross | vulkan-sdk-1.4.370.0 | MIT (also offered under Apache 2.0) | `third_party/spirv_cross`, the Metal part; used on Apple systems |

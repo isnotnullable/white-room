@@ -73,6 +73,7 @@ static bool nesting_ok(const uint8_t *d, size_t n) {
 
 static bool draw(const uint8_t *d, size_t n, fmt_image *im, fmt_err e) {
     if (!nesting_ok(d, n)) return fmt_fail(e, "The SVG drawing is nested too deeply.");
+    if (!svg_guard(d, n, e)) return false;
     std::unique_ptr<lunasvg::Document> doc = lunasvg::Document::loadFromData((const char *)d, n);
     if (!doc) return fmt_fail(e, "The SVG drawing is damaged.");
     const double w = doc->width(), h = doc->height();

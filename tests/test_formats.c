@@ -187,6 +187,89 @@ static void test_svg(void) {
     free(deep);
 }
 
+#define SVG_OPEN "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"600\" height=\"600\">"
+
+/* A drawing where each part holds `fan` copies of the part before it. */
+static char *svg_chain(int depth, int fan, const char *how, size_t *len) {
+    char *t = malloc(200 + (size_t)depth * (60 + (size_t)fan * 60));
+    size_t n = (size_t)sprintf(t, SVG_OPEN "<defs><g id=\"a0\"><rect width=\"300\" height=\"600\" fill=\"#0000ff\" fill-opacity=\"0.5\"/></g>");
+    for (int i = 1; i <= depth; i++) {
+        n += (size_t)sprintf(t + n, "<g id=\"a%d\">", i);
+        for (int k = 0; k < fan; k++) n += (size_t)sprintf(t + n, how, i - 1);
+        n += (size_t)sprintf(t + n, "</g>");
+    }
+    n += (size_t)sprintf(t + n, "</defs><use xlink:href=\"#a%d\"/></svg>", depth);
+    *len = n;
+    return t;
+}
+
+static void test_svg_limits(void) {
+    char err[200] = "";
+    uint8_t c[4];
+    size_t n = 0;
+
+    /* Parts inside parts: drawn once each, not once more at every level. */
+    char *t = svg_chain(6, 1, "<use xlink:href=\"#a%d\"/>", &n);
+    ie_doc *d = ie_io_decode((const uint8_t *)t, n, NULL, NULL, err, sizeof err);
+    CHECK(d && ie_doc_pick(d, 100, 100, c) && c[2] == 255 && c[3] >= 127 && c[3] <= 128);
+    CHECK(d && ie_doc_pick(d, 400, 100, c) && c[3] == 0);
+    ie_doc_free(d);
+    free(t);
+
+    /* A few kilobytes that ask for a hundred million shapes. */
+    static const char *const HOW[] = {
+        "<use xlink:href=\"#a%d\"/>", "<use href='#a%d'/>", "<use href=\" #a%d\"/>",
+        "<rect width=\"9\" height=\"9\" fill=\"url(#a%d)\"/>", "<rect width=\"9\" height=\"9\" style=\"mask: url( '#a%d' )\"/>" };
+    for (size_t i = 0; i < sizeof HOW / sizeof HOW[0]; i++) {
+        t = svg_chain(27, 2, HOW[i], &n);
+        CHECK(!ie_io_decode((const uint8_t *)t, n, NULL, NULL, err, sizeof err) && strstr(err, "too many times"));
+        free(t);
+    }
+    t = svg_chain(100, 1, "<use xlink:href=\"#a%d\"/>", &n);              /* a long chain is a deep drawing */
+    d = ie_io_decode((const uint8_t *)t, n, NULL, NULL, err, sizeof err);
+    CHECK(d != NULL);
+    ie_doc_free(d);
+    free(t);
+    t = svg_chain(100000, 1, "<use xlink:href=\"#a%d\"/>", &n);
+    CHECK(!ie_io_decode((const uint8_t *)t, n, NULL, NULL, err, sizeof err));
+    free(t);
+    /* Not to be weighed: a name written in code, a part made of itself, and two
+     * parts with one name, of which the second closes a circle. */
+    static const char *const ODD[] = {
+        SVG_OPEN "<g id=\"a\"><rect width=\"9\" height=\"9\"/></g><use href=\"&#35;a\"/></svg>",
+        SVG_OPEN "<g id=\"a\"><use href=\"#b\"/></g><g id=\"b\"><use href=\"#a\"/></g><use href=\"#a\"/></svg>",
+        SVG_OPEN "<g id=\"a\"><rect width=\"9\" height=\"9\"/></g><g id=\"b\"><use href=\"#a\"/></g><g id=\"a\"><use href=\"#b\"/></g></svg>" };
+    for (size_t i = 0; i < sizeof ODD / sizeof ODD[0]; i++)
+        CHECK(!ie_io_decode((const uint8_t *)ODD[i], strlen(ODD[i]), NULL, NULL, err, sizeof err) && strstr(err, "not supported"));
+    /* A hyperlink to the page it is on is no circle. */
+    static const char LINK[] = "<svg id=\"top\" xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"600\"><a href=\"#top\"><rect width=\"9\" height=\"9\"/></a></svg>";
+    d = ie_io_decode((const uint8_t *)LINK, sizeof LINK - 1, NULL, NULL, err, sizeof err);
+    CHECK(d != NULL);
+    ie_doc_free(d);
+
+    /* One gradient for many shapes is ordinary. */
+    t = malloc(400 + 3000 * 80);
+    n = (size_t)sprintf(t, SVG_OPEN "<defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#f00\"/><stop offset=\"1\" stop-color=\"#00f\"/></linearGradient></defs>");
+    for (int i = 0; i < 3000; i++) n += (size_t)sprintf(t + n, "<rect x=\"%d\" width=\"1\" height=\"600\" fill=\"url(#g)\"/>", i % 600);
+    n += (size_t)sprintf(t + n, "</svg>");
+    d = ie_io_decode((const uint8_t *)t, n, NULL, NULL, err, sizeof err);
+    CHECK(d != NULL);
+    ie_doc_free(d);
+    free(t);
+
+    /* Dashes: fine on a line of ordinary length, refused by the billion. */
+    static const char DASHED[] = SVG_OPEN "<path d=\"M0 300 L600 300\" stroke=\"#000\" stroke-width=\"20\" stroke-dasharray=\"5 5\"/></svg>";
+    d = ie_io_decode((const uint8_t *)DASHED, sizeof DASHED - 1, NULL, NULL, err, sizeof err);
+    CHECK(d && ie_doc_pick(d, 2, 300, c) && c[3] == 255 && ie_doc_pick(d, 7, 300, c) && c[3] == 0);
+    ie_doc_free(d);
+    static const char *const ENDLESS[] = {
+        SVG_OPEN "<path d=\"M0 0 L 1e9 1e9\" stroke=\"#000\" stroke-dasharray=\"0.0001 0.0001\"/></svg>",
+        SVG_OPEN "<line x2=\"900000000\" y2=\"5\" stroke=\"#000\" style=\"stroke-dasharray: .001\"/></svg>",
+        SVG_OPEN "<style>line { stroke-dasharray: 1e-3, 1e-3 }</style><line x2=\"9e8\" y2=\"5\" stroke=\"#000\"/></svg>" };
+    for (size_t i = 0; i < sizeof ENDLESS / sizeof ENDLESS[0]; i++)
+        CHECK(!ie_io_decode((const uint8_t *)ENDLESS[i], strlen(ENDLESS[i]), NULL, NULL, err, sizeof err) && strstr(err, "dashes"));
+}
+
 /* ---- raw photos: a small DNG made here ---- */
 
 static void le16(ie_buf *b, unsigned v) { const uint8_t p[2] = { (uint8_t)v, (uint8_t)(v >> 8) }; ie_buf_append(b, p, 2); }
@@ -304,6 +387,7 @@ int main(void) {
     test_gif_colours();
     test_psd_layers();
     test_svg();
+    test_svg_limits();
     test_raw();
     test_tiff_kinds();
     CHECK(ie_tile_live_count() == 0);
