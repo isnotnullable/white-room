@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 #include "render3d.h"
 #include "shader_compile.h"
+#include "ie/ie_composite.h"
 
 #define MAX_TEXTURE 8192
+#define MAX_LEVELS 14              /* 8192 down to 1 */
 #define PIECE 1024                 /* image shaders run in squares of this size, so
                                     * that a slow one cannot block the GPU for long */
 
@@ -17,7 +19,8 @@ typedef struct frame_constants {   /* IeFrame in shaders/before.hlsl */
     float region[4];
 } frame_constants;
 
-typedef struct channel_texture { SDL_GPUTexture *tex; int w, h, levels; bool has; } channel_texture;
+/* small[k] is the texture at half the size of the level before, for k from 1. */
+typedef struct channel_texture { SDL_GPUTexture *tex; int w, h, levels; bool has; uint8_t *small[MAX_LEVELS]; } channel_texture;
 
 struct r3d {
     SDL_GPUDevice       *dev;
@@ -124,12 +127,18 @@ static void free_mesh(r3d *r) {
     r->part_count = 0;
 }
 
+static void free_channel(r3d *r, channel_texture *t) {
+    if (t->tex) SDL_ReleaseGPUTexture(r->dev, t->tex);
+    for (int k = 1; k < MAX_LEVELS; k++) SDL_free(t->small[k]);
+    SDL_zerop(t);
+}
+
 void r3d_free(r3d *r) {
     if (!r) return;
     SDL_WaitForGPUIdle(r->dev);
     free_targets(r);
     free_mesh(r);
-    for (int c = 0; c < IE_CH_COUNT; c++) if (r->ch[c].tex) SDL_ReleaseGPUTexture(r->dev, r->ch[c].tex);
+    for (int c = 0; c < IE_CH_COUNT; c++) free_channel(r, &r->ch[c]);
     if (r->down) SDL_ReleaseGPUTransferBuffer(r->dev, r->down);
     if (r->sampler) SDL_ReleaseGPUSampler(r->dev, r->sampler);
     if (r->point) SDL_ReleaseGPUSampler(r->dev, r->point);
@@ -176,33 +185,69 @@ bool r3d_set_mesh(r3d *r, const ie_mesh *m) {
     return true;
 }
 
-/* Copies a rectangle of an image into level 0 of a texture. */
-static bool upload(r3d *r, SDL_GPUTexture *tex, const uint8_t *px, int stride, const ie_mat_rect *q, bool mips) {
-    const size_t row = (size_t)q->w * 4, n = row * (size_t)q->h;
+typedef struct level { const uint8_t *px; int stride; ie_mat_rect q; } level;
+
+/* Copies a rectangle of each level of a texture. */
+static bool upload(r3d *r, SDL_GPUTexture *tex, const level *v, int levels) {
+    size_t n = 0;
+    for (int k = 0; k < levels; k++) n += (size_t)v[k].q.w * (size_t)v[k].q.h * 4;
     const SDL_GPUTransferBufferCreateInfo ti = { SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, (Uint32)n, 0 };
     SDL_GPUTransferBuffer *up = SDL_CreateGPUTransferBuffer(r->dev, &ti);
     uint8_t *p = up ? (uint8_t *)SDL_MapGPUTransferBuffer(r->dev, up, false) : NULL;
     bool ok = false;
     if (p) {
-        for (int y = 0; y < q->h; y++)
-            SDL_memcpy(p + (size_t)y * row, px + ((size_t)(q->y + y) * (size_t)stride + (size_t)q->x) * 4, row);
+        for (int k = 0; k < levels; k++) {
+            const ie_mat_rect *q = &v[k].q;
+            const size_t row = (size_t)q->w * 4;
+            for (int y = 0; y < q->h; y++, p += row)
+                SDL_memcpy(p, v[k].px + ((size_t)(q->y + y) * (size_t)v[k].stride + (size_t)q->x) * 4, row);
+        }
         SDL_UnmapGPUTransferBuffer(r->dev, up);
         SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(r->dev);
         if (cb) {
             SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb);
-            const SDL_GPUTextureTransferInfo from = { up, 0, (Uint32)q->w, (Uint32)q->h };
-            SDL_GPUTextureRegion to;
-            SDL_zero(to);
-            to.texture = tex;
-            to.x = (Uint32)q->x; to.y = (Uint32)q->y; to.w = (Uint32)q->w; to.h = (Uint32)q->h; to.d = 1;
-            SDL_UploadToGPUTexture(cp, &from, &to, false);
+            Uint32 at = 0;
+            for (int k = 0; k < levels; k++) {
+                const ie_mat_rect *q = &v[k].q;
+                const SDL_GPUTextureTransferInfo from = { up, at, (Uint32)q->w, (Uint32)q->h };
+                SDL_GPUTextureRegion to;
+                SDL_zero(to);
+                to.texture = tex;
+                to.mip_level = (Uint32)k;
+                to.x = (Uint32)q->x; to.y = (Uint32)q->y; to.w = (Uint32)q->w; to.h = (Uint32)q->h; to.d = 1;
+                SDL_UploadToGPUTexture(cp, &from, &to, false);
+                at += (Uint32)q->w * (Uint32)q->h * 4;
+            }
             SDL_EndGPUCopyPass(cp);
-            if (mips) SDL_GenerateMipmapsForGPUTexture(cb, tex);
             ok = SDL_SubmitGPUCommandBuffer(cb);
         }
     }
     if (up) SDL_ReleaseGPUTransferBuffer(r->dev, up);
     return ok || fail(r);
+}
+
+/* Redoes the part of the next smaller level (dw x dh) that rectangle q of a level (w x h)
+ * covers, and returns that part. The last pixel of an odd side takes in three. */
+static ie_mat_rect halve(const uint8_t *src, int w, int h, const ie_mat_rect *q, uint8_t *dst, int dw, int dh, bool colour) {
+    const float   *lin = ie_srgb8_to_linear_table();
+    const uint8_t *enc = ie_linear_to_srgb8_table();
+    const int x0 = SDL_min(q->x / 2, dw - 1), x1 = SDL_min((q->x + q->w - 1) / 2, dw - 1);
+    const int y0 = SDL_min(q->y / 2, dh - 1), y1 = SDL_min((q->y + q->h - 1) / 2, dh - 1);
+    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+        const int ex = x == dw - 1 ? w : x * 2 + 2, ey = y == dh - 1 ? h : y * 2 + 2;
+        uint8_t *d = dst + ((size_t)y * (size_t)dw + (size_t)x) * 4;
+        float light[3] = { 0, 0, 0 };
+        int sum[4] = { 0, 0, 0, 0 }, n = 0;
+        for (int sy = y * 2; sy < ey; sy++) for (int sx = x * 2; sx < ex; sx++, n++) {
+            const uint8_t *s = src + ((size_t)sy * (size_t)w + (size_t)sx) * 4;
+            for (int c = 0; c < 4; c++) sum[c] += s[c];
+            if (colour) for (int c = 0; c < 3; c++) light[c] += lin[s[c]];
+        }
+        for (int c = 0; c < 4; c++) d[c] = (uint8_t)((sum[c] + n / 2) / n);
+        if (colour) for (int c = 0; c < 3; c++) d[c] = enc[(int)(light[c] / (float)n * 65535.0f + 0.5f)];
+    }
+    const ie_mat_rect out = { x0, y0, x1 - x0 + 1, y1 - y0 + 1 };
+    return out;
 }
 
 bool r3d_set_channel(r3d *r, ie_channel ch, const uint8_t *px, int w, int h, const ie_mat_rect *dirty) {
@@ -211,15 +256,19 @@ bool r3d_set_channel(r3d *r, ie_channel ch, const uint8_t *px, int w, int h, con
     if (w > MAX_TEXTURE || h > MAX_TEXTURE) { SDL_SetError("The texture is too large."); return false; }
     ie_mat_rect all = { 0, 0, w, h };
     if (!t->tex || t->w != w || t->h != h) {
-        if (t->tex) SDL_ReleaseGPUTexture(r->dev, t->tex);
+        free_channel(r, t);
         SDL_GPUTextureCreateInfo ci;
         SDL_zero(ci);
         ci.type = SDL_GPU_TEXTURETYPE_2D;
         ci.format = ie_channel_is_colour(ch) ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        ci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;    /* the second for mipmaps */
+        ci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
         ci.width = (Uint32)w; ci.height = (Uint32)h; ci.layer_count_or_depth = 1;
         ci.num_levels = 1;
         for (int s = SDL_max(w, h); s > 1; s >>= 1) ci.num_levels++;
+        for (Uint32 k = 1; k < ci.num_levels; k++) {
+            t->small[k] = (uint8_t *)SDL_malloc((size_t)SDL_max(w >> k, 1) * (size_t)SDL_max(h >> k, 1) * 4);
+            if (!t->small[k]) { free_channel(r, t); return false; }
+        }
         t->tex = SDL_CreateGPUTexture(r->dev, &ci);
         t->levels = (int)ci.num_levels;
         t->w = w; t->h = h;
@@ -227,7 +276,16 @@ bool r3d_set_channel(r3d *r, ie_channel ch, const uint8_t *px, int w, int h, con
         dirty = NULL;
     }
     t->has = true;
-    return upload(r, t->tex, px, w, dirty ? dirty : &all, t->levels > 1);
+    /* The smaller levels are made here and not by SDL_GenerateMipmapsForGPUTexture,
+     * which left them empty with Direct3D 12 under Wine. */
+    level v[MAX_LEVELS];
+    v[0].px = px; v[0].stride = w; v[0].q = dirty ? *dirty : all;
+    for (int k = 1; k < t->levels; k++) {
+        const int dw = SDL_max(w >> k, 1), dh = SDL_max(h >> k, 1);
+        v[k].q = halve(v[k - 1].px, v[k - 1].stride, SDL_max(h >> (k - 1), 1), &v[k - 1].q, t->small[k], dw, dh, ie_channel_is_colour(ch));
+        v[k].px = t->small[k]; v[k].stride = dw;
+    }
+    return upload(r, t->tex, v, t->levels);
 }
 
 /* ---- shaders ---- */
@@ -498,8 +556,8 @@ bool r3d_run_image(r3d *r, const r3d_program *p, const uint8_t *src, int w, int 
     if (w > MAX_TEXTURE || h > MAX_TEXTURE) { SDL_SetError("Image shaders work on images up to %d pixels on a side.", MAX_TEXTURE); return false; }
     SDL_GPUTexture *in = target(r, w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1);
     SDL_GPUTexture *to = target(r, PIECE, PIECE, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_SAMPLECOUNT_1);
-    const ie_mat_rect all = { 0, 0, w, h };
-    bool ok = in && to && need_download(r, (size_t)PIECE * PIECE * 4) && upload(r, in, src, w, &all, false);
+    const level whole = { src, w, { 0, 0, w, h } };
+    bool ok = in && to && need_download(r, (size_t)PIECE * PIECE * 4) && upload(r, in, &whole, 1);
     for (int y = 0; ok && y < h; y += PIECE) {
         for (int x = 0; ok && x < w; x += PIECE) {
             frame_constants f;

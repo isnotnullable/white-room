@@ -125,6 +125,25 @@ int main(int argc, char **argv) {
     CHECK(r3d_set_channel(r, IE_CH_HEIGHT, g_tex, T, T, NULL) && r3d_draw(r, std, &s, g_px));
     CHECK(at(W / 2, H / 2)[1] > 190);
     s.height_strength = 0;
+
+    /* A texture much larger than the picture is read from its small copies, also after a stroke. */
+    const int lw = 1920, lh = 1080;
+    uint8_t *large = (uint8_t *)malloc((size_t)lw * (size_t)lh * 4);
+    for (int i = 0; i < lw * lh; i++) { large[i * 4] = 255; large[i * 4 + 1] = 128; large[i * 4 + 2] = 0; large[i * 4 + 3] = 255; }
+    s.view = R3D_VIEW_COLOUR;
+    CHECK(r3d_set_channel(r, IE_CH_COLOUR, large, lw, lh, NULL) && r3d_draw(r, std, &s, g_px));
+    dump("large", g_px, W, H);
+    CHECK(at(W / 2, H / 2)[0] == 255 && abs(at(W / 2, H / 2)[1] - 128) <= 1 && at(W / 2, H / 2)[2] == 0);
+    const ie_mat_rect stroke = { lw / 2 - 200, lh / 2 - 200, 400, 400 };
+    for (int y = stroke.y; y < stroke.y + stroke.h; y++) for (int x = stroke.x; x < stroke.x + stroke.w; x++) {
+        uint8_t *p = large + (y * lw + x) * 4;
+        p[0] = 0; p[1] = 0; p[2] = 255;
+    }
+    CHECK(r3d_set_channel(r, IE_CH_COLOUR, large, lw, lh, &stroke) && r3d_draw(r, std, &s, g_px));
+    dump("stroke", g_px, W, H);
+    CHECK(at(W / 2, H / 2)[0] == 0 && at(W / 2, H / 2)[2] == 255);
+    CHECK(r3d_set_channel(r, IE_CH_COLOUR, NULL, 0, 0, NULL));
+    free(large);
     s.view = R3D_VIEW_SHADED;
 
     s.wireframe = true;
