@@ -142,7 +142,7 @@ bool ie_write_ktx2(const uint8_t *rgba, int w, int h, bool colour, bool normal_m
     for (int s = w > h ? w : h; s > 1; s >>= 1) levels++;
     const size_t dfd_at = HEAD + (size_t)levels * 24, kv_at = dfd_at + DFD;
     static const char KV[] = "KTXwriter\0img_edit_modern";
-    const size_t kv_len = 4 + sizeof KV;
+    const size_t kv_len = (4 + sizeof KV + 3) & ~(size_t)3;     /* with padding */
     uint8_t *head = (uint8_t *)calloc(kv_at + kv_len, 1), *mip[16] = { NULL };
     int mw[16], mh[16];
     if (!head || levels > 16) { free(head); return false; }

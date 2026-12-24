@@ -51,8 +51,8 @@ add_library(ie_stb STATIC src/core/stb_impl.c src/core/deflate.c src/core/mesh_v
   third_party/ufbx/ufbx.c third_party/mikktspace/mikktspace.c)
 target_include_directories(ie_stb SYSTEM PUBLIC third_party)
 if(NOT MSVC)
-  # Its random number generator shifts by 32 bits, which compilers rotate as meant.
-  set_source_files_properties(third_party/mikktspace/mikktspace.c PROPERTIES COMPILE_OPTIONS "-fno-sanitize=shift")
+  # Both rely on how processors shift by a whole word or more, and mask the result.
+  set_source_files_properties(third_party/mikktspace/mikktspace.c third_party/ufbx/ufbx.c PROPERTIES COMPILE_OPTIONS "-fno-sanitize=shift")
 endif()
 target_link_libraries(ie_core PRIVATE ie_stb)
 if(UNIX)

@@ -290,7 +290,7 @@ static void set_model_file(matws *m, const matws_host *h, const char *path) {
     if (!ie_mesh_save_glb(mesh, NULL, &b) || !ie_doc_set_attachment(h->doc, KEY_MODEL, b.data, b.len, "Load model"))
         h->error(h->user, "The model does not fit into memory.");
     else if (!mesh->has_uv) say(h, "Loaded %s. It has no texture coordinates: use the triplanar shader, or unwrap it first.", app_basename(path));
-    else say(h, "Loaded %s: %u triangles, %u materials", app_basename(path), mesh->index_count / 3, mesh->part_count);
+    else say(h, "Loaded %s: %u triangles", app_basename(path), mesh->index_count / 3);
     ie_buf_free(&b);
     ie_mesh_free(mesh);
     m->open = true;
@@ -973,7 +973,7 @@ static void tab_channels(matws *m, const matws_host *h) {
         ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Layers");
         ImGui::TableSetupColumn("Paint along");
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, em * 7);
+        ImGui::TableSetupColumn("With value", ImGuiTableColumnFlags_WidthFixed, em * 7);
         ImGui::TableHeadersRow();
         const ie_channel own = p ? ie_channel_of_layer(ie_doc_layer(d, act)->name) : IE_CH_COLOUR;
         for (int c = 0; c < IE_CH_COUNT; c++) {

@@ -337,7 +337,7 @@ static matws_host material_host(App *a) {
     matws_host h;
     h.doc = a->doc; h.path = a->path; h.brush = &b;
     h.can_paint = a->tool == TOOL_BRUSH || a->tool == TOOL_ERASER;
-    h.busy = a->dialog != DIALOG_NONE || a->save_path || a->popup_open;
+    h.busy = a->dialog != DIALOG_NONE || a->save_path;
     h.pressure = a->pen_pressure;
     h.status = host_status; h.error = host_error; h.user = a;
     return h;
