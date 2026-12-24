@@ -73,7 +73,7 @@ endif()
 
 # ---- tests ----
 if(IE_BUILD_TESTS)
-    add_executable(ie_tests tests/test_main.c)
+  add_executable(ie_tests tests/test_main.c)
   target_link_libraries(ie_tests PRIVATE ie_core)
   target_compile_options(ie_tests PRIVATE ${IE_WARNINGS})
   add_dependencies(ie_tests ie_classic_maps)

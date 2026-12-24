@@ -41,6 +41,9 @@ if(IE_BUILD_TESTS)
   if(Python3_Interpreter_FOUND)
     add_test(NAME ai_hosted COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/fake_ai_server.py
       $<TARGET_FILE:ie_ai_tests> ${CMAKE_BINARY_DIR}/plugins --hosted)
+    # Each request runs in a process that ends without tidying up, which is no
+    # leak. Other sanitizer errors still fail the test.
+    set_tests_properties(ai_hosted PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
   endif()
   # The local models need files that are not part of this repository.
   set(IE_TEST_ORT "" CACHE FILEPATH "ONNX Runtime library for the local model test")
