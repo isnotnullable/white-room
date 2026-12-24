@@ -2,7 +2,7 @@
 
 A clean-room, MIT-licensed raster image editor for Windows, Linux and macOS.
 
-**Status: 0.1.0-alpha.** You can open an image, pan and zoom, paint, erase,
+**Status: 0.2.0-alpha.** You can open an image, pan and zoom, paint, erase,
 fill, work with layers and blend modes, undo, and save. See
 [docs/ALPHA_TESTING.md](docs/ALPHA_TESTING.md) for what to try and the known
 limits.
