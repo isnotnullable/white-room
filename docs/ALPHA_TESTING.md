@@ -28,11 +28,18 @@ If the picture area looks wrong, start with `--renderer software`.
 6. Use a pen tablet if you have one: pressure can drive size and opacity.
 7. Try a very large image. The limit is 16384 pixels on a side and 134
    megapixels in total.
+8. AI > Texture maps, Make seamless and Upscale work without any model. For
+   better results open AI > Models and keys and get a model, or add a server
+   or service. Mark an area with the Mask tool (K), then AI > Fill masked area.
+   See [AI_MODELS.md](AI_MODELS.md).
 
 ## Known limits
 
 - No selections, move, crop, resize, text or filters yet.
-- The infinite canvas, AI models and the shader workspace are not in the app.
+- The infinite canvas and the shader workspace are not in the app.
+- The connections to OpenAI, Google and Stability AI were tested against a
+  stand-in server, not yet with real accounts. Check the first bill.
+- AI models on a graphics card are untested. The processor always works.
 - 8 bits per channel. Colour profiles and photo metadata are dropped on save.
 - Saving a large image blocks the window for some seconds.
 - Layer names outside Latin scripts show as question marks, but save correctly.

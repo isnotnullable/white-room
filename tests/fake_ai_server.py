@@ -134,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
             if "mask" in f:
                 same_size(image, f["mask"])
                 mw, mh, ch, rows = png_read(f["mask"])
-                assert ch == 4 and 0 in rows[mh // 2][3::4], "mask has no transparent part"
+                assert ch == 4 and any(0 in r[3::4] for r in rows), "mask has no transparent part"
             return self.answer(200, {"created": 1, "data": [{"b64_json": b64(invert(image))}]})
         if path == "/openai/images/generations":
             self.bearer()
