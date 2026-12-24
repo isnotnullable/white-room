@@ -175,7 +175,9 @@ ie_tile *ie_tile_store_swap(ie_tile_store *s, ie_tile_key k, ie_tile *t) {
     }
     if (!t) return NULL;
     if ((s->count + 1) * 10 > s->cap * 7) {
-        if (!grow(s)) return NULL;
+        /* If growing fails, carry on in the current table as long as one slot
+         * stays empty, which lookups need to terminate. */
+        if (!grow(s) && s->count + 2 > s->cap) { ie_tile_unref(t); return NULL; }
         i = find_slot(s, k);
     }
     s->slots[i].key = k;
@@ -191,7 +193,7 @@ void *ie_tile_store_write(ie_tile_store *s, ie_tile_key k) {
         t = ie_tile_new(s->fmt);
         if (!t) return NULL;
         ie_tile_store_swap(s, k, t);
-        return tile_pixels(t);
+        return ie_tile_store_get(s, k) ? tile_pixels(t) : NULL;
     }
     if (ie_tile_refcount(t) > 1) {           /* shared: copy on write */
         ie_tile *c = ie_tile_clone(t);

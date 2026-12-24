@@ -1,0 +1,81 @@
+/* SPDX-License-Identifier: MIT */
+#include "files.h"
+
+#include <SDL3/SDL.h>
+
+const char *app_basename(const char *path) {
+    const char *b = path;
+    for (const char *p = path; *p; p++) {
+        if (*p == '/') b = p + 1;
+#if defined(_WIN32)
+        if (*p == '\\') b = p + 1;
+#endif
+    }
+    return b;
+}
+
+bool app_file_exists(const char *path) { return SDL_GetPathInfo(path, NULL); }
+
+static void *read_file(const char *path, size_t *n, char *err, size_t errlen) {
+    SDL_PathInfo info;
+    if (SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY) {
+        SDL_snprintf(err, errlen, "\"%s\" is a folder.", app_basename(path));
+        return NULL;
+    }
+    void *data = SDL_LoadFile(path, n);
+    if (!data) SDL_snprintf(err, errlen, "Could not read \"%s\": %s", app_basename(path), SDL_GetError());
+    return data;
+}
+
+static void name_without_ext(const char *path, char *out, size_t cap) {
+    SDL_strlcpy(out, app_basename(path), cap);
+    char *dot = SDL_strrchr(out, '.');
+    if (dot && dot != out) *dot = 0;
+}
+
+ie_doc *app_load(const char *path, char *err, size_t errlen) {
+    size_t n = 0;
+    char name[IE_LAYER_NAME_MAX];
+    void *data = read_file(path, &n, err, errlen);
+    if (!data) return NULL;
+    name_without_ext(path, name, sizeof name);
+    ie_doc *d = ie_io_decode((const uint8_t *)data, n, name, err, errlen);
+    SDL_free(data);
+    return d;
+}
+
+bool app_import_layer(ie_doc *d, const char *path, char *err, size_t errlen) {
+    size_t n = 0;
+    char name[IE_LAYER_NAME_MAX];
+    void *data = read_file(path, &n, err, errlen);
+    if (!data) return false;
+    name_without_ext(path, name, sizeof name);
+    const bool ok = ie_io_import_layer(d, (const uint8_t *)data, n, name, err, errlen);
+    SDL_free(data);
+    return ok;
+}
+
+bool app_save(ie_doc *d, const char *path, ie_file_kind kind, char *err, size_t errlen) {
+    ie_buf out;
+    SDL_zero(out);
+    if (!ie_io_encode(d, kind, &out, err, errlen)) { ie_buf_free(&out); return false; }
+    char *tmp = NULL;
+    bool ok = false;
+    /* A name of our own, so that no existing file is overwritten. */
+    if (SDL_asprintf(&tmp, "%s.%08x.tmp", path, (unsigned)SDL_rand_bits()) >= 0 && tmp) {
+        SDL_IOStream *f = SDL_IOFromFile(tmp, "wb");
+        if (f) {
+            ok = SDL_WriteIO(f, out.data, out.len) == out.len;
+            ok = SDL_FlushIO(f) && ok;
+            ok = SDL_CloseIO(f) && ok;
+            if (ok) ok = SDL_RenamePath(tmp, path);
+            if (!ok) {
+                SDL_snprintf(err, errlen, "Could not save \"%s\": %s", app_basename(path), SDL_GetError());
+                SDL_RemovePath(tmp);
+            }
+        } else SDL_snprintf(err, errlen, "Could not save \"%s\": %s", app_basename(path), SDL_GetError());
+    } else SDL_snprintf(err, errlen, "Out of memory.");
+    SDL_free(tmp);
+    ie_buf_free(&out);
+    return ok;
+}

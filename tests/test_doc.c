@@ -1,0 +1,297 @@
+/* SPDX-License-Identifier: MIT */
+/* Documents, painting, history and file round trips. */
+#include "ie/ie_doc.h"
+#include "ie/ie_io.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_failed = 0, g_checks = 0;
+#define CHECK(cond) do { g_checks++; if (!(cond)) { g_failed++; \
+    fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+static const uint8_t WHITE[4] = { 255, 255, 255, 255 }, CLEAR[4] = { 0, 0, 0, 0 };
+static const uint8_t RED[4] = { 255, 0, 0, 255 };
+
+static uint8_t *flat(ie_doc *d) {
+    uint8_t *p = malloc((size_t)ie_doc_width(d) * (size_t)ie_doc_height(d) * 4);
+    CHECK(p && ie_doc_flatten(d, p));
+    return p;
+}
+static bool same(ie_doc *d, const uint8_t *want) {
+    uint8_t *p = flat(d);
+    bool eq = memcmp(p, want, (size_t)ie_doc_width(d) * (size_t)ie_doc_height(d) * 4) == 0;
+    free(p);
+    return eq;
+}
+static bool px_is(ie_doc *d, int x, int y, const uint8_t want[4], int tol) {
+    uint8_t p[4];
+    if (!ie_doc_pick(d, x, y, p)) return false;
+    for (int c = 0; c < 4; c++) if (abs(p[c] - want[c]) > tol) return false;
+    return true;
+}
+static ie_doc *doc_white(int w, int h) {
+    ie_doc *d = ie_doc_new(w, h);
+    CHECK(d && ie_doc_load_solid_layer(d, "Background", WHITE));
+    return d;
+}
+static ie_brush hard(float size) {
+    ie_brush b;
+    memset(&b, 0, sizeof b);
+    b.size = size; b.hardness = 1; b.opacity = 1; b.rgb[0] = 255;
+    return b;
+}
+
+static void test_tables(void) {
+    const float *lin = ie_srgb8_to_linear_table();
+    const uint8_t *enc = ie_linear_to_srgb8_table();
+    bool ok = true;
+    for (int i = 0; i < 256; i++) ok = ok && enc[(int)(lin[i] * 65535.0f + 0.5f)] == i;
+    CHECK(ok);
+    CHECK(ie_doc_new(0, 5) == NULL);
+    CHECK(ie_doc_new(16385, 5) == NULL);
+    CHECK(ie_doc_new(16384, 16384) == NULL);
+}
+
+static void test_stroke(void) {
+    ie_doc *d = doc_white(700, 500);
+    uint8_t *before = flat(d);
+    CHECK(!ie_doc_modified(d));
+    ie_brush b = hard(20);
+    CHECK(ie_doc_stroke_begin(d, &b, 50, 250, 1));
+    CHECK(!ie_doc_undo(d));                          /* blocked mid-stroke */
+    ie_doc_stroke_to(d, 300, 250, 1);
+    ie_doc_stroke_to(d, 650, 250, 1);
+    ie_doc_stroke_end(d);
+    CHECK(px_is(d, 50, 250, RED, 0) && px_is(d, 256, 250, RED, 0) && px_is(d, 649, 250, RED, 0));
+    CHECK(px_is(d, 300, 262, WHITE, 0) && px_is(d, 300, 238, WHITE, 0));
+    CHECK(ie_doc_modified(d));
+    uint8_t *after = flat(d);
+    CHECK(ie_doc_undo(d) && same(d, before) && !ie_doc_modified(d));
+    CHECK(ie_doc_redo(d) && same(d, after));
+    /* Cancel restores everything, including the redo branch. */
+    CHECK(ie_doc_undo(d));
+    CHECK(ie_doc_stroke_begin(d, &b, 10, 10, 1));
+    ie_doc_stroke_to(d, 600, 400, 1);
+    ie_doc_stroke_cancel(d);
+    CHECK(same(d, before) && ie_doc_can_redo(d));
+    /* Opacity is a limit for the stroke, however often it crosses itself. */
+    b.opacity = 0.5f;
+    CHECK(ie_doc_stroke_begin(d, &b, 100, 100, 1));
+    for (int i = 0; i < 10; i++) ie_doc_stroke_to(d, i & 1 ? 100 : 200, 100, 1);
+    ie_doc_stroke_end(d);
+    const uint8_t half[4] = { 255, 188, 188, 255 };  /* linear-light mix of red and white */
+    CHECK(px_is(d, 150, 100, half, 1));
+    /* Eraser. */
+    b.opacity = 1; b.erase = true;
+    CHECK(ie_doc_stroke_begin(d, &b, 400, 100, 1));
+    ie_doc_stroke_end(d);
+    CHECK(px_is(d, 400, 100, CLEAR, 0));
+    /* Wild coordinates must neither crash nor hang. */
+    b.erase = false;
+    CHECK(ie_doc_stroke_begin(d, &b, -1e12, NAN, 1));
+    ie_doc_stroke_to(d, 1e300, -1e300, NAN);
+    ie_doc_stroke_to(d, 5, 5, 2);
+    ie_doc_stroke_end(d);
+    /* Pressure. */
+    ie_doc *e = doc_white(200, 200);
+    b = hard(100); b.pressure_size = true;
+    CHECK(ie_doc_stroke_begin(e, &b, 100, 100, 0.2f));
+    ie_doc_stroke_end(e);
+    CHECK(px_is(e, 100, 100, RED, 0) && px_is(e, 100, 115, WHITE, 0));
+    ie_doc_free(e);
+    free(before); free(after);
+    ie_doc_free(d);
+}
+
+static void test_layers(void) {
+    ie_doc *d = doc_white(300, 300);
+    uint8_t *start = flat(d);
+    CHECK(!ie_doc_delete_layer(d, 0));
+    CHECK(ie_doc_add_layer(d, "Paint") && ie_doc_active(d) == 1);
+    ie_brush b = hard(40);
+    b.rgb[0] = 0; b.rgb[1] = 128;
+    CHECK(ie_doc_stroke_begin(d, &b, 150, 150, 1));
+    ie_doc_stroke_end(d);
+    const uint8_t green[4] = { 0, 128, 0, 255 };
+    CHECK(px_is(d, 150, 150, green, 0));
+    ie_layer_props p = *ie_doc_layer(d, 1);
+    p.blend = IE_BLEND_MULTIPLY;
+    CHECK(ie_doc_set_props(d, 1, &p, NULL));
+    p.visible = false;
+    CHECK(ie_doc_set_props(d, 1, &p, NULL) && px_is(d, 150, 150, WHITE, 0));
+    CHECK(ie_doc_undo(d) && px_is(d, 150, 150, green, 0));
+    /* A slider drag is one step. */
+    for (int i = 9; i >= 5; i--) { p = *ie_doc_layer(d, 1); p.opacity = (float)i / 10; CHECK(ie_doc_preview_props(d, 1, &p)); }
+    ie_doc_commit_preview(d, "Opacity");
+    CHECK(fabsf(ie_doc_layer(d, 1)->opacity - 0.5f) < 1e-6f);
+    /* Merge must not change the picture. */
+    uint8_t *look = flat(d);
+    CHECK(ie_doc_merge_down(d, 1) && ie_doc_layer_count(d) == 1);
+    CHECK(same(d, look));
+    CHECK(ie_doc_undo(d) && ie_doc_layer_count(d) == 2 && same(d, look));
+    CHECK(ie_doc_undo(d) && ie_doc_layer(d, 1)->opacity == 1.0f);
+    /* Reorder, duplicate, delete, then all the way back and forward. */
+    CHECK(ie_doc_duplicate_layer(d, 1) && ie_doc_layer_count(d) == 3);
+    CHECK(ie_doc_move_layer(d, 0, 2) && px_is(d, 150, 150, WHITE, 0));
+    CHECK(ie_doc_delete_layer(d, 2) && ie_doc_layer_count(d) == 2);
+    CHECK(px_is(d, 5, 5, CLEAR, 0));
+    uint8_t *last = flat(d);
+    int n = 0;
+    while (ie_doc_undo(d)) n++;
+    CHECK(same(d, start) && !ie_doc_modified(d));
+    for (int i = 0; i < n; i++) CHECK(ie_doc_redo(d));
+    CHECK(same(d, last) && !ie_doc_can_redo(d));
+    /* Names are cut on a character boundary. */
+    p = *ie_doc_layer(d, 0);
+    for (int i = 0; i + 2 < IE_LAYER_NAME_MAX; i += 2) memcpy(p.name + i, "\xC3\xA9", 2);
+    p.name[126] = '\xC3'; p.name[127] = 0;
+    CHECK(ie_doc_set_props(d, 0, &p, NULL) && strlen(ie_doc_layer(d, 0)->name) == 126);
+    free(start); free(look); free(last);
+    ie_doc_free(d);
+}
+
+static void test_budget(void) {
+    ie_doc *d = doc_white(1024, 1024);
+    ie_doc_set_undo_budget(d, 4 * 256 * 256 * 4);
+    ie_brush b = hard(10);
+    for (int i = 0; i < 12; i++) {
+        CHECK(ie_doc_stroke_begin(d, &b, 100, 20 + i * 10, 1));
+        ie_doc_stroke_end(d);
+    }
+    int n = 0;
+    while (ie_doc_undo(d)) n++;
+    CHECK(n == 4);
+    CHECK(ie_doc_modified(d));                       /* the saved state is out of reach */
+    ie_doc_free(d);
+}
+
+static void test_fill(void) {
+    ie_doc *d = doc_white(600, 300);
+    ie_brush b = hard(6);
+    CHECK(ie_doc_stroke_begin(d, &b, 300, -10, 1));  /* wall down the middle */
+    ie_doc_stroke_to(d, 300, 310, 1);
+    ie_doc_stroke_end(d);
+    const uint8_t blue[4] = { 0, 0, 255, 255 };
+    CHECK(ie_doc_fill(d, 10, 10, blue, 10));
+    CHECK(px_is(d, 0, 0, blue, 0) && px_is(d, 280, 299, blue, 0));
+    CHECK(px_is(d, 310, 10, WHITE, 0) && px_is(d, 599, 299, WHITE, 0) && px_is(d, 300, 150, RED, 0));
+    CHECK(ie_doc_undo(d) && px_is(d, 0, 0, WHITE, 0));
+    ie_doc_free(d);
+}
+
+static void test_mips(void) {
+    ie_doc *d = doc_white(3000, 1000);
+    int budget = 3;
+    const int top = ie_doc_min_level(d);
+    CHECK(top == -4);
+    CHECK(!ie_doc_view_prepare(d, top, 0, 0, &budget) && budget == 0);
+    budget = 1000;
+    CHECK(ie_doc_view_prepare(d, top, 0, 0, &budget));
+    const uint32_t v = ie_doc_view_version(d, top, 0, 0);
+    ie_brush b = hard(64);
+    CHECK(ie_doc_stroke_begin(d, &b, 1600, 800, 1));
+    ie_doc_stroke_end(d);
+    CHECK(ie_doc_view_version(d, top, 0, 0) != v);
+    budget = 1000;
+    CHECK(ie_doc_view_prepare(d, top, 0, 0, &budget) && budget >= 995);  /* only what changed */
+    const uint8_t *t = ie_doc_view_tile(d, top, 0, 0);
+    CHECK(t && t[(50 * 256 + 100) * 4 + 1] == 0 && t[(10 * 256 + 10) * 4 + 1] == 255);
+    ie_doc_free(d);
+}
+
+static void test_files(void) {
+    char err[256] = "";
+    ie_doc *d = doc_white(500, 400);
+    CHECK(ie_doc_add_layer(d, "Ink <&\"'> \xC3\xA9"));
+    ie_brush b = hard(30); b.hardness = 0.2f;
+    CHECK(ie_doc_stroke_begin(d, &b, 300, 300, 1));
+    ie_doc_stroke_to(d, 420, 350, 1);
+    ie_doc_stroke_end(d);
+    ie_layer_props p = *ie_doc_layer(d, 1);
+    p.opacity = 0.75f; p.blend = IE_BLEND_OVERLAY;
+    CHECK(ie_doc_set_props(d, 1, &p, NULL));
+    CHECK(ie_doc_add_layer(d, "Empty"));
+    p = *ie_doc_layer(d, 2); p.visible = false;
+    CHECK(ie_doc_set_props(d, 2, &p, NULL));
+    uint8_t *look = flat(d);
+
+    ie_buf ora; memset(&ora, 0, sizeof ora);
+    CHECK(ie_io_encode(d, IE_FILE_ORA, &ora, err, sizeof err));
+    ie_doc *e = ie_io_decode(ora.data, ora.len, NULL, err, sizeof err);
+    CHECK(e != NULL);
+    if (e) {
+        CHECK(ie_doc_layer_count(e) == 3 && !ie_doc_modified(e) && same(e, look));
+        CHECK(!strcmp(ie_doc_layer(e, 1)->name, "Ink <&\"'> \xC3\xA9"));
+        CHECK(ie_doc_layer(e, 1)->opacity == 0.75f && ie_doc_layer(e, 1)->blend == IE_BLEND_OVERLAY);
+        CHECK(!ie_doc_layer(e, 2)->visible);
+        ie_doc_free(e);
+    }
+    /* PNG is lossless; the others come back at the right size. */
+    const ie_file_kind kinds[] = { IE_FILE_PNG, IE_FILE_JPEG, IE_FILE_BMP, IE_FILE_TGA };
+    for (int i = 0; i < 4; i++) {
+        ie_buf o; memset(&o, 0, sizeof o);
+        CHECK(ie_io_encode(d, kinds[i], &o, err, sizeof err));
+        e = ie_io_decode(o.data, o.len, "x", err, sizeof err);
+        CHECK(e && ie_doc_width(e) == 500 && ie_doc_height(e) == 400);
+        if (e && kinds[i] != IE_FILE_JPEG) CHECK(same(e, look));
+        ie_doc_free(e);
+        if (kinds[i] == IE_FILE_JPEG && o.len > 2) {
+            /* Add an EXIF block that says "rotate 90 degrees clockwise". */
+            static const uint8_t exif[] = { 0xFF, 0xE1, 0, 34, 'E','x','i','f',0,0, 'M','M',0,42,0,0,0,8,
+                0,1, 1,0x12,0,3,0,0,0,1,0,6,0,0, 0,0,0,0 };
+            ie_buf r; memset(&r, 0, sizeof r);
+            ie_buf_append(&r, o.data, 2);
+            ie_buf_append(&r, exif, sizeof exif);
+            ie_buf_append(&r, o.data + 2, o.len - 2);
+            e = ie_io_decode(r.data, r.len, "x", err, sizeof err);
+            CHECK(e && ie_doc_width(e) == 400 && ie_doc_height(e) == 500);
+            /* source (300,300) lands at (400-1-300, 300) */
+            uint8_t a[4], c[4];
+            if (e && ie_doc_pick(e, 99, 300, a)) { memcpy(c, look + (300 * 500 + 300) * 4, 4); CHECK(abs(a[1] - c[1]) < 12); }
+            ie_doc_free(e);
+            ie_buf_free(&r);
+        }
+        ie_buf_free(&o);
+    }
+    CHECK(ie_io_import_layer(d, ora.data, ora.len, "x", err, sizeof err) == false);
+    CHECK(ie_io_decode((const uint8_t *)"hello", 5, NULL, err, sizeof err) == NULL && err[0]);
+    CHECK(ie_io_decode((const uint8_t *)"", 0, NULL, err, sizeof err) == NULL);
+    CHECK(ie_io_kind_from_path("C:\\a.b\\photo.JPeG") == IE_FILE_JPEG);
+    CHECK(ie_io_kind_from_path("a.png/file") == IE_FILE_UNKNOWN);
+
+    /* Damaged projects must fail cleanly. Sanitizer builds make this useful. */
+    uint32_t rng = 12345;
+    uint8_t *copy = malloc(ora.len);
+    for (int i = 0; copy && i < 400; i++) {
+        memcpy(copy, ora.data, ora.len);
+        size_t n = ora.len;
+        for (int k = 0; k < 4; k++) {
+            rng = rng * 1664525u + 1013904223u;
+            /* Aim at the headers near the end half of the time. */
+            size_t at = (rng >> 8) % ((i & 1) ? 600 : ora.len);
+            copy[(i & 1) ? ora.len - 1 - at : at] = (uint8_t)(rng >> 3);
+        }
+        if (i % 5 == 0) n = (rng >> 8) % ora.len;
+        ie_doc_free(ie_io_decode(copy, n, NULL, err, sizeof err));
+    }
+    free(copy);
+    ie_buf_free(&ora);
+    free(look);
+    ie_doc_free(d);
+}
+
+int main(void) {
+    test_tables();
+    test_stroke();
+    test_layers();
+    test_budget();
+    test_fill();
+    test_mips();
+    test_files();
+    CHECK(ie_tile_live_count() == 0);
+    printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

@@ -1,40 +1,45 @@
-# Imageeditor (working name)
+# img_edit_modern
 
 A clean-room, MIT-licensed raster image editor for Windows, Linux and macOS.
 
-- C11 core with a stable C API; the app layer may use C-style C++ only where a
-  dependency requires it.
-- Tile-based document: bounded W×H canvases, wrap-around (seamless texture)
-  canvases, and infinite canvases with unbounded zoom levels.
-- Inference providers (local ONNX Runtime or remote HTTP) behind a C plugin
-  ABI, for inpainting, upscaling, seamless textures and PBR map generation.
+**Status: 0.1.0-alpha.** You can open an image, pan and zoom, paint, erase,
+fill, work with layers and blend modes, undo, and save. See
+[docs/ALPHA_TESTING.md](docs/ALPHA_TESTING.md) for what to try and the known
+limits.
 
-See `CLEANROOM.md` before contributing.
+- C11 core with a stable C API. The app layer uses C-style C++, only for the
+  Dear ImGui panels.
+- Tile-based documents with copy-on-write undo.
+- Planned: infinite canvases, wrap-around textures, a shader workspace, and
+  inference providers (local or hosted models) behind the C plugin interface.
+
+See [CLEANROOM.md](CLEANROOM.md) and [CONTRIBUTING.md](CONTRIBUTING.md) before
+contributing.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `include/ie/` | Public C headers: core types, tiles, undo, compositing, coordinates, plugin ABI |
-| `src/core/` | Tile store (copy-on-write, `(level, tx, ty)` keys), LOD downsampling, compositor, undo |
-| `src/platform/` | OS wrappers (dynamic library loading so far) |
-| `src/app/` | SDL3 window + GPU device stub (built when SDL3 is found or fetched) |
-| `plugins/classic_maps/` | Example provider plugin: normal map from height, no model needed |
-| `tests/` | Unit tests for the core and the plugin ABI |
+| `include/ie/` | Public C headers |
+| `src/core/` | Tiles, undo, compositing, documents, painting, file formats. No window or GPU calls |
+| `src/platform/` | OS wrappers (dynamic library loading) |
+| `src/app/` | The application: SDL3 window, canvas drawing, Dear ImGui panels |
+| `plugins/classic_maps/` | Example provider plugin: normal map from height, no model needed. Not used by the app yet |
+| `tests/` | Unit tests for the core, file formats and the plugin interface |
+| `third_party/` | Vendored Dear ImGui and stb, see [THIRD_PARTY.md](THIRD_PARTY.md) |
 
 ## Build
 
+You need CMake 3.24 or newer and a C11 / C++17 compiler. On Linux, also the
+development packages listed in `.github/workflows/ci.yml`.
+
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
 ```
 
 Options:
 
-- `-DIE_BUILD_APP=OFF` skips the SDL3 app (core, plugin and tests only).
-- `-DIE_FETCH_DEPS=OFF` uses only installed dependencies (`find_package(SDL3)`).
-
-## Status
-
-Phase 0 scaffold. See the architecture doc for the roadmap.
+- `-DIE_BUILD_APP=OFF` builds only the core, plugin and tests.
+- `-DIE_FETCH_DEPS=OFF` uses an installed SDL3 instead of downloading it.

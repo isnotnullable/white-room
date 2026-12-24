@@ -1,0 +1,9 @@
+/build*/
+/dist/
+/out/
+.vs/
+.vscode/
+.idea/
+CMakeUserPresets.json
+*.user
+.DS_Store

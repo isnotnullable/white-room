@@ -1,0 +1,114 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef IE_DOC_H
+#define IE_DOC_H
+
+#include "ie_composite.h"
+#include "ie_tile.h"
+#include "ie_undo.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* A bounded W x H document: an ordered list of raster layers (index 0 is the
+ * bottom), one undo history, and a cached composite with mip levels for
+ * display. All functions must be called from one thread. */
+#define IE_DOC_MAX_SIDE   16384
+#define IE_DOC_MAX_PIXELS (128 * 1024 * 1024)
+#define IE_DOC_MAX_LAYERS 256
+#define IE_LAYER_NAME_MAX 128
+
+typedef struct ie_doc ie_doc;
+
+typedef struct ie_layer_props {
+    char     name[IE_LAYER_NAME_MAX];  /* UTF-8, NUL-terminated */
+    float    opacity;                  /* 0..1 */
+    bool     visible;
+    ie_blend blend;
+} ie_layer_props;
+
+typedef struct ie_brush {
+    float   size;              /* diameter in document pixels, >= 1 */
+    float   hardness;          /* 0 = soft, 1 = hard edge */
+    float   opacity;           /* limit for the whole stroke, 0..1 */
+    bool    erase;
+    bool    pressure_size;     /* pen pressure scales the size */
+    bool    pressure_opacity;  /* pen pressure scales the opacity */
+    uint8_t rgb[3];            /* sRGB */
+} ie_brush;
+
+bool        ie_doc_size_ok(int64_t w, int64_t h);
+ie_doc     *ie_doc_new(int w, int h);              /* no layers; NULL on bad size */
+void        ie_doc_free(ie_doc *d);
+int         ie_doc_width(const ie_doc *d);
+int         ie_doc_height(const ie_doc *d);
+
+/* ---- layers ---- */
+int                   ie_doc_layer_count(const ie_doc *d);
+const ie_layer_props *ie_doc_layer(const ie_doc *d, int i);
+const ie_tile_store  *ie_doc_layer_store(const ie_doc *d, int i);
+int                   ie_doc_active(const ie_doc *d);   /* -1 when there are no layers */
+void                  ie_doc_set_active(ie_doc *d, int i);
+
+/* Each of these is one undo step. They return false and change nothing when
+ * the request makes no sense (bad index, layer limit) or memory runs out. */
+bool        ie_doc_add_layer(ie_doc *d, const char *name);        /* above the active layer */
+bool        ie_doc_add_image_layer(ie_doc *d, const char *name, int x, int y,
+                                   int w, int h, const uint8_t *rgba);
+bool        ie_doc_delete_layer(ie_doc *d, int i);                /* keeps the last layer */
+bool        ie_doc_duplicate_layer(ie_doc *d, int i);
+bool        ie_doc_move_layer(ie_doc *d, int from, int to);
+bool        ie_doc_merge_down(ie_doc *d, int i);                  /* i is merged into i-1 */
+bool        ie_doc_set_props(ie_doc *d, int i, const ie_layer_props *p, const char *label);
+
+/* Live property changes, for sliders: preview as often as needed, then commit
+ * once to get a single undo step. Any other edit commits a pending preview. */
+bool        ie_doc_preview_props(ie_doc *d, int i, const ie_layer_props *p);
+void        ie_doc_commit_preview(ie_doc *d, const char *label);
+
+/* Appends a layer on top without recording history. For file loaders. */
+bool        ie_doc_load_layer(ie_doc *d, const ie_layer_props *p, int x, int y,
+                              int w, int h, const uint8_t *rgba);
+bool        ie_doc_load_solid_layer(ie_doc *d, const char *name, const uint8_t rgba[4]);
+
+/* ---- painting on the active layer ---- */
+bool        ie_doc_stroke_begin(ie_doc *d, const ie_brush *b, double x, double y, float pressure);
+void        ie_doc_stroke_to(ie_doc *d, double x, double y, float pressure);
+void        ie_doc_stroke_end(ie_doc *d);
+void        ie_doc_stroke_cancel(ie_doc *d);
+bool        ie_doc_in_stroke(const ie_doc *d);
+
+/* Fill the connected area around (x, y) whose pixels differ from the pixel
+ * there by at most `tolerance` (0..255) in every channel. */
+bool        ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance);
+
+/* ---- history ---- */
+bool        ie_doc_undo(ie_doc *d);
+bool        ie_doc_redo(ie_doc *d);
+bool        ie_doc_can_undo(const ie_doc *d);
+bool        ie_doc_can_redo(const ie_doc *d);
+const char *ie_doc_undo_label(const ie_doc *d);
+/* True when the document differs from the state last marked as saved. */
+bool        ie_doc_modified(const ie_doc *d);
+void        ie_doc_mark_saved(ie_doc *d);
+void        ie_doc_set_undo_budget(ie_doc *d, size_t bytes);
+
+/* ---- composited result ---- */
+/* Levels run from 0 (full size) down to ie_doc_min_level (one tile). */
+int            ie_doc_min_level(const ie_doc *d);
+/* Changes whenever the tile's content may have changed. */
+uint32_t       ie_doc_view_version(const ie_doc *d, int level, int tx, int ty);
+/* Bring one tile up to date, spending at most *budget level-0 tile
+ * composites. Returns false when the budget ran out first; call again later. */
+bool           ie_doc_view_prepare(ie_doc *d, int level, int tx, int ty, int *budget);
+/* The tile as RGBA8 straight alpha, NULL when fully transparent. Valid only
+ * after prepare returned true and until the next edit. */
+const uint8_t *ie_doc_view_tile(const ie_doc *d, int level, int tx, int ty);
+
+bool        ie_doc_pick(ie_doc *d, int x, int y, uint8_t rgba[4]);
+bool        ie_doc_flatten(ie_doc *d, uint8_t *rgba);      /* W*H*4 bytes, straight alpha */
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -19,6 +19,8 @@ typedef struct txn {
     char  *label;
     entry *entries;
     size_t count, cap;
+    size_t bytes;      /* pixel memory held by tile entries, counted at commit */
+    uint64_t id;       /* unique per committed step */
 } txn;
 
 struct ie_undo {
@@ -26,6 +28,11 @@ struct ie_undo {
     size_t count, done, cap, max_steps;
     txn    open;
     bool   in_txn;
+    size_t   max_bytes;    /* 0 = no limit */
+    uint64_t next_id;      /* ids handed out so far */
+    uint64_t base_id;      /* state before steps[0] */
+    ie_undo_tile_fn on_tile;
+    void    *on_tile_user;
 };
 
 static char *dup_str(const char *s) {
@@ -79,6 +86,50 @@ void ie_undo_begin(ie_undo *u, const char *label) {
 
 bool ie_undo_in_transaction(const ie_undo *u) { return u->in_txn; }
 
+static void swap_tile(ie_undo *u, entry *e) {
+    /* Put the stored state back and keep the current one for the reverse. */
+    e->u.t.tile = ie_tile_store_swap(e->u.t.store, e->u.t.key, e->u.t.tile);
+    if (u->on_tile) u->on_tile(e->u.t.store, e->u.t.key, u->on_tile_user);
+}
+
+static void revert_txn(ie_undo *u, txn *t) {
+    for (size_t i = t->count; i-- > 0;) {
+        entry *e = &t->entries[i];
+        if (e->kind == ENTRY_TILE) swap_tile(u, e);
+        else e->u.c.cmd.revert(e->u.c.data);
+    }
+}
+
+static void drop_oldest(ie_undo *u) {
+    u->base_id = u->steps[0].id;
+    txn_free(&u->steps[0]);
+    memmove(u->steps, u->steps + 1, (u->count - 1) * sizeof(txn));
+    u->count--;
+    u->done--;
+}
+
+/* Tiles that only the history holds cost memory; the live document's own
+ * tiles are counted by nobody here. */
+static size_t txn_bytes(const txn *t) {
+    size_t n = 0;
+    for (size_t i = 0; i < t->count; i++)
+        if (t->entries[i].kind == ENTRY_TILE && t->entries[i].u.t.tile)
+            n += ie_tile_bytes(t->entries[i].u.t.tile);
+    return n;
+}
+
+/* Keep the pixel memory of the undo side within budget, but always keep the
+ * newest step. */
+static void trim(ie_undo *u) {
+    if (!u->max_bytes) return;
+    size_t total = 0;
+    for (size_t i = 0; i < u->count; i++) total += u->steps[i].bytes;
+    while (total > u->max_bytes && u->done > 1) {
+        total -= u->steps[0].bytes;
+        drop_oldest(u);
+    }
+}
+
 void ie_undo_end(ie_undo *u) {
     assert(u->in_txn);
     u->in_txn = false;
@@ -86,20 +137,41 @@ void ie_undo_end(ie_undo *u) {
     /* A new edit discards the redo branch. */
     for (size_t i = u->done; i < u->count; i++) txn_free(&u->steps[i]);
     u->count = u->done;
-    if (u->count == u->max_steps) {
-        txn_free(&u->steps[0]);
-        memmove(u->steps, u->steps + 1, (u->count - 1) * sizeof(txn));
-        u->count--;
-    }
+    if (u->count == u->max_steps) drop_oldest(u);
     if (u->count == u->cap) {
         size_t cap = u->cap ? u->cap * 2 : 32;
         txn *s = (txn *)realloc(u->steps, cap * sizeof(txn));
-        if (!s) { txn_free(&u->open); return; }
-        u->steps = s; u->cap = cap;
+        if (s) { u->steps = s; u->cap = cap; }
+        else if (u->count) drop_oldest(u);            /* reuse the oldest slot */
+        else { u->base_id = ++u->next_id; txn_free(&u->open); return; }
     }
+    u->open.id = ++u->next_id;
+    u->open.bytes = txn_bytes(&u->open);
     u->steps[u->count++] = u->open;
     u->done = u->count;
     memset(&u->open, 0, sizeof u->open);
+    trim(u);
+}
+
+void ie_undo_set_budget(ie_undo *u, size_t max_bytes) {
+    u->max_bytes = max_bytes;
+    if (!u->in_txn) trim(u);
+}
+
+void ie_undo_cancel(ie_undo *u) {
+    assert(u->in_txn);
+    u->in_txn = false;
+    revert_txn(u, &u->open);
+    txn_free(&u->open);
+}
+
+void ie_undo_set_tile_listener(ie_undo *u, ie_undo_tile_fn fn, void *user) {
+    u->on_tile = fn;
+    u->on_tile_user = user;
+}
+
+uint64_t ie_undo_state_id(const ie_undo *u) {
+    return u->done ? u->steps[u->done - 1].id : u->base_id;
 }
 
 void *ie_undo_write_tile(ie_undo *u, ie_tile_store *s, ie_tile_key k) {
@@ -134,19 +206,9 @@ void ie_undo_record_command(ie_undo *u, const ie_undo_command *cmd, void *data) 
     e->u.c.data = data;
 }
 
-static void swap_tile(entry *e) {
-    /* Put the stored state back and keep the current one for the reverse. */
-    e->u.t.tile = ie_tile_store_swap(e->u.t.store, e->u.t.key, e->u.t.tile);
-}
-
 bool ie_undo_undo(ie_undo *u) {
     if (u->in_txn || u->done == 0) return false;
-    txn *t = &u->steps[--u->done];
-    for (size_t i = t->count; i-- > 0;) {
-        entry *e = &t->entries[i];
-        if (e->kind == ENTRY_TILE) swap_tile(e);
-        else e->u.c.cmd.revert(e->u.c.data);
-    }
+    revert_txn(u, &u->steps[--u->done]);
     return true;
 }
 
@@ -155,7 +217,7 @@ bool ie_undo_redo(ie_undo *u) {
     txn *t = &u->steps[u->done++];
     for (size_t i = 0; i < t->count; i++) {
         entry *e = &t->entries[i];
-        if (e->kind == ENTRY_TILE) swap_tile(e);
+        if (e->kind == ENTRY_TILE) swap_tile(u, e);
         else e->u.c.cmd.apply(e->u.c.data);
     }
     return true;

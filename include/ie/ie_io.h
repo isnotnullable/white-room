@@ -1,0 +1,45 @@
+/* SPDX-License-Identifier: MIT */
+#ifndef IE_IO_H
+#define IE_IO_H
+
+#include "ie_doc.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* File formats, memory to memory. The caller does the disk access, so paths
+ * and their encodings never reach this layer. */
+typedef enum ie_file_kind {
+    IE_FILE_UNKNOWN = 0,
+    IE_FILE_ORA,        /* OpenRaster: keeps layers */
+    IE_FILE_PNG,
+    IE_FILE_JPEG,       /* flattened on white, quality 92 */
+    IE_FILE_BMP,
+    IE_FILE_TGA
+} ie_file_kind;
+
+typedef struct ie_buf {
+    uint8_t *data;
+    size_t   len, cap;
+    bool     failed;    /* an append ran out of memory */
+} ie_buf;
+
+void         ie_buf_append(ie_buf *b, const void *p, size_t n);
+void         ie_buf_free(ie_buf *b);
+
+/* By file name extension, ignoring case. */
+ie_file_kind ie_io_kind_from_path(const char *path);
+
+/* Decode a file (type detected from content) into a new document. */
+ie_doc      *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name,
+                          char *err, size_t errlen);
+/* Decode an image and add it as a layer, centred. One undo step. */
+bool         ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name,
+                                char *err, size_t errlen);
+bool         ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, char *err, size_t errlen);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -18,15 +18,32 @@ float ie_linear_to_srgb(float v) {
 
 static float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 
-void ie_rgba8_to_f32(float *dst, const uint8_t *src, size_t npix) {
-    /* 256-entry LUT built once; tables are deterministic and thread-safe to
-     * rebuild if two threads race on first use. */
+/* Lookup tables, filled on first use. The first call must not race with
+ * another; ie_doc_new makes it before any document exists. The 65536-entry
+ * inverse is fine enough to return every 8-bit value unchanged. */
+const float *ie_srgb8_to_linear_table(void) {
     static float lut[256];
-    static int ready = 0;
+    static bool ready = false;
     if (!ready) {
         for (int i = 0; i < 256; i++) lut[i] = ie_srgb_to_linear((float)i / 255.0f);
-        ready = 1;
+        ready = true;
     }
+    return lut;
+}
+
+const uint8_t *ie_linear_to_srgb8_table(void) {
+    static uint8_t lut[65536];
+    static bool ready = false;
+    if (!ready) {
+        for (int i = 0; i < 65536; i++)
+            lut[i] = (uint8_t)lrintf(ie_linear_to_srgb((float)i / 65535.0f) * 255.0f);
+        ready = true;
+    }
+    return lut;
+}
+
+void ie_rgba8_to_f32(float *dst, const uint8_t *src, size_t npix) {
+    const float *lut = ie_srgb8_to_linear_table();
     for (size_t i = 0; i < npix; i++) {
         float a = (float)src[i * 4 + 3] / 255.0f;
         dst[i * 4 + 0] = lut[src[i * 4 + 0]] * a;
@@ -37,11 +54,12 @@ void ie_rgba8_to_f32(float *dst, const uint8_t *src, size_t npix) {
 }
 
 void ie_f32_to_rgba8(uint8_t *dst, const float *src, size_t npix) {
+    const uint8_t *enc = ie_linear_to_srgb8_table();
     for (size_t i = 0; i < npix; i++) {
         float a = clamp01(src[i * 4 + 3]);
         for (int c = 0; c < 3; c++) {
             float v = a > 0.0f ? clamp01(src[i * 4 + (size_t)c] / a) : 0.0f;
-            dst[i * 4 + (size_t)c] = (uint8_t)lrintf(ie_linear_to_srgb(v) * 255.0f);
+            dst[i * 4 + (size_t)c] = enc[(int)(v * 65535.0f + 0.5f)];
         }
         dst[i * 4 + 3] = (uint8_t)lrintf(a * 255.0f);
     }

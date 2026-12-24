@@ -24,6 +24,11 @@ typedef enum ie_blend {
 float ie_srgb_to_linear(float v);
 float ie_linear_to_srgb(float v);
 
+/* The same as tables: [256] sRGB byte to linear, and [65536] linear * 65535
+ * to sRGB byte. */
+const float   *ie_srgb8_to_linear_table(void);
+const uint8_t *ie_linear_to_srgb8_table(void);
+
 /* Convert straight-alpha sRGB RGBA8 to premultiplied linear RGBA32F and back. */
 void  ie_rgba8_to_f32(float *dst, const uint8_t *src, size_t npix);
 void  ie_f32_to_rgba8(uint8_t *dst, const float *src, size_t npix);
