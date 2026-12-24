@@ -35,6 +35,14 @@ float       ip_number(const char *text, float def);
 /* The request's pixels as an image that shares them. Do not free it. */
 ie_image    ip_input(const ie_infer_request *q);
 
+/* Phones have no plugin files: there each provider is part of the program,
+ * under a name of its own, and src/platform/static_plugins.c finds it. */
+#ifdef IE_STATIC_PLUGIN
+#  define IP_JOIN2(a, b) a##b
+#  define IP_JOIN(a, b) IP_JOIN2(a, b)
+#  define ie_plugin_entry IP_JOIN(ie_plugin_entry_, IE_STATIC_PLUGIN)
+#endif
+
 #define IP_DEFINE_PLUGIN(desc) \
     IE_PLUGIN_EXPORT bool ie_plugin_entry(uint32_t host_api_version, ie_provider *out); \
     IE_PLUGIN_EXPORT bool ie_plugin_entry(uint32_t host_api_version, ie_provider *out) { return ip_entry(&(desc), host_api_version, out); }

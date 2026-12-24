@@ -19,6 +19,11 @@
 #include "theme.h"
 #include "titlebar.h"
 #include "print_ui.h"
+#include "touch.h"
+#if defined(IE_MOBILE)
+#include "mobile.h"
+#include "phone_files.h"
+#endif
 #include "ie/ie_doc.h"
 #include "ie/ie_io.h"
 #include "ie/ie_print.h"
@@ -102,7 +107,18 @@ struct App {
     char     rename_text[IE_LAYER_NAME_MAX];
     bool     running, quit_wanted;
     bool     drawing;              /* inside frame() */
+    bool     asleep;               /* in the background */
     int      drawn_w, drawn_h;     /* window size of the last frame */
+
+    touch    fingers;
+    bool     pen_seen;
+    bool     menus_open, menu_used;
+    bool     fitted;               /* the whole picture shows, and should go on showing */
+    bool     touch_ui;             /* sizes for fingers */
+    int      sheet;                /* the phone layout's open panel, see phone_layout */
+    ImRect   sheet_hold;           /* dragging here never scrolls */
+    char     told[256];            /* the status that shows over the picture, */
+    Uint64   told_at;              /* and since when, in ms */
 };
 
 /* ---- small helpers ---- */
@@ -199,6 +215,11 @@ static void open_path(App *a, const char *path) {
     bool simplified = false;
     ie_doc *d = app_load(path, &simplified, err, sizeof err);
     if (!d) { show_error(a, err); return; }
+#if defined(IE_MOBILE)
+    char home[1400];                       /* a file that was brought in gets a place of its own */
+    phone_files_home(path, home, sizeof home);
+    path = home;
+#endif
     use_doc(a, d, path);
     a->simplified = simplified;
     if (err[0]) set_status(a, "Opened %s. %s", app_basename(path), err);         /* a remark, not an error */
@@ -252,6 +273,14 @@ static void start_dialog(App *a, Dialog kind) {
     if (a->dialog != DIALOG_NONE) return;
     ed_settle(a->ed);
     a->dialog = kind;
+#if defined(IE_MOBILE)
+    if (kind != DIALOG_SAVE) { phone_files_open(a->ev_dialog); return; }
+    char name[1024];
+    suggest_name(a, name, sizeof name);
+    if (endless(a)) phone_files_save(a->ev_dialog, name, SAVE_FILTERS_ENDLESS, SAVE_EXT_ENDLESS, SAVE_TYPES);
+    else phone_files_save(a->ev_dialog, name, SAVE_FILTERS + (doc_is_flat(a) ? 1 : 0), SAVE_EXT + (doc_is_flat(a) ? 1 : 0), SAVE_TYPES);
+    return;
+#endif
     if (kind != DIALOG_SAVE) {
         SDL_ShowOpenFileDialog(dialog_done, a, a->win, OPEN_FILTERS, SDL_arraysize(OPEN_FILTERS), a->path, false);
         return;
@@ -295,6 +324,14 @@ static void write_file(App *a, const char *path) {
     const bool saved = app_save(shot ? shot : a->doc, path, kind, &complete, err, sizeof err);
     if (shot) { ie_doc_free(shot); complete = false; }
     if (!saved) { a->next = NEXT_NONE; a->status[0] = 0; show_error(a, err); return; }
+#if defined(IE_MOBILE)
+    if (phone_files_is_export(path)) {     /* where it ends up is not known here, so this is only a copy */
+        if (phone_files_export(path)) set_status(a, "Exporting %s", app_basename(path));
+        else { a->status[0] = 0; show_error(a, "This device could not take the file."); }
+        if (a->next != NEXT_NONE) a->want_popup = POPUP_UNSAVED;
+        return;
+    }
+#endif
     if (complete) {
         ie_doc_mark_saved(a->doc);
         a->simplified = false;
@@ -492,6 +529,7 @@ static void resize_brush(App *a, float dir) {
 }
 
 static void zoom_centre(App *a, double factor) {
+    a->fitted = false;
     const float k = density(a);
     canvas_zoom_by(a->view, a->doc, factor, (a->area.x + a->area.w * 0.5f) * k, (a->area.y + a->area.h * 0.5f) * k);
 }
@@ -557,7 +595,7 @@ static void key_down(App *a, const SDL_KeyboardEvent *e) {
         case SDLK_Z: if (shift) redo(a); else undo(a); break;
         case SDLK_Y: redo(a); break;
         case SDLK_0: a->fit_wanted = true; break;
-        case SDLK_1: canvas_actual_size(a->view, a->doc); break;
+        case SDLK_1: { a->fitted = false; canvas_actual_size(a->view, a->doc); } break;
         case SDLK_EQUALS: case SDLK_PLUS: case SDLK_KP_PLUS: zoom_centre(a, 1.25); break;
         case SDLK_MINUS: case SDLK_KP_MINUS: zoom_centre(a, 0.8); break;
         default: break;
@@ -581,7 +619,87 @@ static void key_down(App *a, const SDL_KeyboardEvent *e) {
     }
 }
 
+/* ---- touch ---- */
+
+static void handle_event(App *a, const SDL_Event *e);
+static void finger_mouse(void *user, const SDL_Event *e) { handle_event((App *)user, e); }
+
+static bool finger_on_canvas(void *user, float x, float y) {
+    const App *a = (const App *)user;
+    /* In the material workspace the 3D view is next door and takes a mouse. */
+    if (!in_canvas(a, x, y) || a->popup_open || a->want_popup != POPUP_NONE || ai_ui_covers(x, y)) return false;
+    const ImGuiWindow *w = NULL;
+    ImGui::FindHoveredWindowEx(ImVec2(x, y), false, (ImGuiWindow **)&w, NULL);
+    return !w;
+}
+
+static void finger_view(void *user, float dx, float dy, float zoom, float cx, float cy) {
+    App *a = (App *)user;
+    const float k = density(a);
+    a->fitted = false;
+    canvas_pan(a->view, a->doc, dx * k, dy * k);
+    if (zoom != 1.0f) canvas_zoom_by(a->view, a->doc, zoom, cx * k, cy * k);
+}
+
+static void finger_cancel(void *user) {
+    App *a = (App *)user;
+    if (ie_doc_in_stroke(a->doc)) ie_doc_stroke_cancel(a->doc);
+    if (ed_dragging(a->ed)) ed_abort(a->ed);
+    a->panning = a->picking = a->masking = false;
+}
+
+static void finger_tap(void *user, int fingers) {
+    App *a = (App *)user;
+    if (a->dialog != DIALOG_NONE || a->popup_open) return;
+    if (fingers == 2) undo(a); else redo(a);
+}
+
+/* Drag a panel with a finger to scroll it, as on any phone. */
+static void finger_scroll(App *a) {
+    static ImGuiID moving;
+    static bool across;
+    const ImGuiIO &io = ImGui::GetIO();
+    if (!io.MouseDown[0]) { moving = 0; return; }
+    if (!moving) {
+        const ImVec2 from = io.MouseClickedPos[0], d(io.MousePos.x - from.x, io.MousePos.y - from.y);
+        const float far = SDL_max(SDL_fabsf(d.x), SDL_fabsf(d.y));
+        if (far < a->fingers.slop || a->fingers.mode != TOUCH_UI || a->sheet_hold.Contains(from) || io.WantTextInput) return;
+        across = SDL_fabsf(d.x) > SDL_fabsf(d.y);
+        ImGuiWindow *w = NULL;
+        ImGui::FindHoveredWindowEx(from, false, &w, NULL);
+        while (w && (across ? w->ScrollMax.x : w->ScrollMax.y) <= 0 && (w->Flags & ImGuiWindowFlags_ChildWindow)) w = w->ParentWindow;
+        if (!w || (across ? w->ScrollMax.x : w->ScrollMax.y) <= 0) return;
+        moving = w->ID;
+        ImGui::ClearActiveID();            /* so that the button under the finger does nothing */
+    }
+    ImGuiWindow *w = ImGui::FindWindowByID(moving);
+    if (!w) return;
+    if (across) ImGui::SetScrollX(w, w->Scroll.x - io.MouseDelta.x);
+    else ImGui::SetScrollY(w, w->Scroll.y - io.MouseDelta.y);
+}
+
+static void go_back(App *a) {
+    if (a->popup_open) {                   /* every dialog takes Escape as a no */
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+    } else if (a->menus_open) a->menus_open = false;
+    else if (a->sheet) a->sheet = 0;
+    else if (!ed_abort(a->ed)) {
+#if defined(IE_MOBILE)
+        mobile_leave(a->win);
+#endif
+    }
+}
+
 static void handle_event(App *a, const SDL_Event *e) {
+    if (e->type >= SDL_EVENT_FINGER_DOWN && e->type <= SDL_EVENT_FINGER_CANCELED) {
+        int w = 0, h = 0;
+        SDL_GetWindowSize(a->win, &w, &h);
+        const EditTool t = edit_tool(a->tool);
+        a->fingers.tap_only = a->tool == TOOL_FILL || t == ED_WAND || t == ED_TEXT;
+        touch_event(&a->fingers, e, (float)w, (float)h);
+        return;
+    }
     if (e->type == a->ev_dialog) {
         dialog_result(a, (char *)e->user.data1, e->user.code, e->user.data2 != NULL);
         SDL_free(e->user.data1);
@@ -602,6 +720,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         ie_doc_stroke_end(a->doc);
         if (ed_dragging(a->ed)) ed_release(a->ed);
         a->panning = a->picking = a->masking = a->space = false;
+        touch_reset(&a->fingers);
         break;
     case SDL_EVENT_DROP_FILE:
         if (e->drop.data && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE) {
@@ -610,6 +729,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         }
         break;
     case SDL_EVENT_KEY_DOWN:
+        if (e->key.key == SDLK_AC_BACK) { go_back(a); break; }
         if (!io.WantTextInput && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE) key_down(a, &e->key);
         break;
     case SDL_EVENT_KEY_UP:
@@ -617,6 +737,10 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     case SDL_EVENT_PEN_AXIS:
         if (e->paxis.axis == SDL_PEN_AXIS_PRESSURE) a->pen_pressure = e->paxis.value;
+        break;
+    case SDL_EVENT_PEN_DOWN:
+        /* Whoever has a pen rests a hand on the screen. The View menu can undo this. */
+        if (a->touch_ui && !a->pen_seen) { a->pen_seen = true; a->fingers.draw = false; touch_reset(&a->fingers); set_status(a, "The pen draws now, and fingers move the view"); }
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         a->mx = e->button.x; a->my = e->button.y;
@@ -626,7 +750,7 @@ static void handle_event(App *a, const SDL_Event *e) {
     case SDL_EVENT_MOUSE_MOTION: {
         const float k = density(a);
         a->mx = e->motion.x; a->my = e->motion.y;
-        if (a->panning) canvas_pan(a->view, a->doc, e->motion.xrel * k, e->motion.yrel * k);
+        if (a->panning) a->fitted = false, canvas_pan(a->view, a->doc, e->motion.xrel * k, e->motion.yrel * k);
         else if (a->picking) pick_at(a, e->motion.x, e->motion.y);
         else if (a->masking) {
             double x, y;
@@ -669,8 +793,7 @@ static void handle_event(App *a, const SDL_Event *e) {
 
 /* ---- user interface ---- */
 
-static void menu_bar(App *a) {
-    if (!titlebar_begin()) return;
+static void menus(App *a) {
     const bool idle = a->dialog == DIALOG_NONE;
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("New...", "Ctrl+N", false, idle)) request(a, NEXT_NEW, NULL);
@@ -679,10 +802,12 @@ static void menu_bar(App *a) {
         ImGui::Separator();
         if (ImGui::MenuItem("Save", "Ctrl+S", false, idle)) save(a, false);
         if (ImGui::MenuItem("Save as / Export...", "Ctrl+Shift+S", false, idle)) save(a, true);
+#if !defined(IE_MOBILE)
         ImGui::Separator();
         if (ImGui::MenuItem("Print...", "Ctrl+P", false, idle)) start_print(a);
         ImGui::Separator();
         if (ImGui::MenuItem("Quit", "Ctrl+Q", false, idle)) request(a, NEXT_QUIT, NULL);
+#endif
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {
@@ -719,18 +844,27 @@ static void menu_bar(App *a) {
     ai_ui_menu(a->doc);
     if (ImGui::BeginMenu("View")) {
         if (ImGui::MenuItem("Fit in window", "Ctrl+0")) a->fit_wanted = true;
-        if (ImGui::MenuItem("Actual size", "Ctrl+1")) canvas_actual_size(a->view, a->doc);
+        if (ImGui::MenuItem("Actual size", "Ctrl+1")) { a->fitted = false; canvas_actual_size(a->view, a->doc); }
         if (ImGui::MenuItem("Go to start", NULL, false, endless(a))) ie_view_home(a->doc);
         if (ImGui::MenuItem("Zoom in", "Ctrl++")) zoom_centre(a, 1.25);
         if (ImGui::MenuItem("Zoom out", "Ctrl+-")) zoom_centre(a, 0.8);
+        if (a->touch_ui) {                 /* there is no room for a Help menu */
+            ImGui::MenuItem("Draw with fingers", NULL, &a->fingers.draw);
+            if (ImGui::MenuItem("Gestures and version")) a->want_popup = POPUP_ABOUT;
+        }
         ImGui::Separator();
         if (ImGui::MenuItem("Material and shader workspace", "F6", matws_is_open(a->material), !endless(a))) matws_toggle(a->material);
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("Help")) {
+    if (!a->touch_ui && ImGui::BeginMenu("Help")) {
         if (ImGui::MenuItem("Shortcuts and version")) a->want_popup = POPUP_ABOUT;
         ImGui::EndMenu();
     }
+}
+
+static void menu_bar(App *a) {
+    if (!titlebar_begin()) return;
+    menus(a);
     titlebar_end();
 }
 
@@ -765,8 +899,7 @@ static bool percent_slider(const char *label, float *v, float lo) {
     return true;
 }
 
-static void colour_and_brush(App *a) {
-    ImGui::SeparatorText("Colour");
+static void colour_section(App *a) {
     const Tool shown = a->sampling ? a->sample_back : a->tool;
     const EditTool et = edit_tool(shown);
     const bool opacity_used = shown == TOOL_BRUSH || shown == TOOL_ERASER || shown == TOOL_FILL || et == ED_GRADIENT || et == ED_CLONE;
@@ -778,7 +911,9 @@ static void colour_and_brush(App *a) {
             if (a->tool == TOOL_PICKER) { a->sampling = true; a->sample_back = back; }
         }
     }
-    ImGui::SeparatorText(TOOLS[a->tool].name);
+}
+
+static void tool_section(App *a) {
     ImGui::PushItemWidth(ImGui::GetFontSize() * 9.0f);
     switch (a->tool) {
     case TOOL_BRUSH:
@@ -791,8 +926,8 @@ static void colour_and_brush(App *a) {
     case TOOL_FILL:
         ImGui::SliderInt("Tolerance", &a->fill_tolerance, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp);
         break;
-    case TOOL_PICKER: ImGui::TextWrapped("Click the image to take a colour."); break;
-    case TOOL_PAN: ImGui::TextWrapped("Drag to move. Scroll to zoom."); break;
+    case TOOL_PICKER: ImGui::TextWrapped(a->touch_ui ? "Tap the image to take a colour." : "Click the image to take a colour."); break;
+    case TOOL_PAN: ImGui::TextWrapped(a->touch_ui ? "Drag to move. Pinch to zoom." : "Drag to move. Scroll to zoom."); break;
     case TOOL_MASK:
         ImGui::SliderFloat("Size", &a->brush.size, 1.0f, 1000.0f, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
         ai_ui_mask_options(a->doc);
@@ -802,9 +937,15 @@ static void colour_and_brush(App *a) {
     ImGui::PopItemWidth();
 }
 
+static void colour_and_brush(App *a) {
+    ImGui::SeparatorText("Colour");
+    colour_section(a);
+    ImGui::SeparatorText(TOOLS[a->tool].name);
+    tool_section(a);
+}
+
 static void layer_panel(App *a) {
     ie_doc *d = a->doc;
-    ImGui::SeparatorText("Layers");
     /* A click here is about another layer or another setting. */
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
         ImGui::GetMousePos().y > ImGui::GetCursorScreenPos().y) ed_settle(a->ed);
@@ -915,8 +1056,9 @@ static void status_bar(App *a) {
 }
 
 /* The first button of a dialog, which does what the dialog is about. */
-static bool dialog_main(const char *label) { return theme_primary(label, ImVec2(ImGui::GetFontSize() * 7.0f, 0)); }
-static bool dialog_button(const char *label) { return ImGui::Button(label, ImVec2(ImGui::GetFontSize() * 7.0f, 0)); }
+static float dialog_button_width(void) { return SDL_min(ImGui::GetFontSize() * 7.0f, ImGui::GetMainViewport()->WorkSize.x * 0.27f); }
+static bool dialog_main(const char *label) { return theme_primary(label, ImVec2(dialog_button_width(), 0)); }
+static bool dialog_button(const char *label) { return ImGui::Button(label, ImVec2(dialog_button_width(), 0)); }
 
 static void popups(App *a) {
     static const char *const NAMES[] = { NULL, "New image", "Unsaved changes", "Something went wrong", "File path",
@@ -993,7 +1135,7 @@ static void popups(App *a) {
     }
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_ERROR], NULL, fl)) {
-        ImGui::PushTextWrapPos(em * 30.0f);
+        ImGui::PushTextWrapPos(SDL_min(em * 30.0f, ImGui::GetMainViewport()->WorkSize.x - em * 3));
         ImGui::TextUnformatted(a->message);
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
@@ -1035,8 +1177,16 @@ static void popups(App *a) {
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_ABOUT], NULL, fl)) {
         ImGui::Text("%s %s   (graphics: %s)", APP_NAME, IE_VERSION, SDL_GetRendererName(a->ren));
-        ImGui::TextUnformatted("MIT licence. Uses SDL3, Dear ImGui, stb, cgltf, ufbx, MikkTSpace and yyjson.");
-        ImGui::SeparatorText("Shortcuts");
+        ImGui::TextWrapped("MIT licence. Uses SDL3, Dear ImGui, stb, cgltf, ufbx, MikkTSpace and yyjson.");
+        static const char *const TAPS[][2] = {
+            { "Two fingers", "Move and zoom" }, { "Tap with two", "Undo" }, { "Tap with three", "Redo" },
+            { "Tap the tool again", "Its settings" }, { "Pen", "Draws, while fingers move the view" } };
+        ImGui::SeparatorText(a->touch_ui ? "Gestures" : "Shortcuts");
+        for (int i = 0; a->touch_ui && i < (int)SDL_arraysize(TAPS); i++) {
+            ImGui::TextUnformatted(TAPS[i][0]);
+            ImGui::SameLine(em * 8.5f);
+            ImGui::TextWrapped("%s", TAPS[i][1]);
+        }
         static const char *const KEYS[][2] = {
             { "B  E  G  I  H", "Brush, eraser, fill, picker, pan" },
             { "R  O  L  W", "Select: rectangle, ellipse, lasso, wand" }, { "V  T  C", "Move, transform, crop" },
@@ -1046,7 +1196,7 @@ static void popups(App *a) {
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
             { "Space+drag", "Move the view (also middle-mouse drag)" }, { "Ctrl+0, Ctrl+1", "Fit, actual size" },
             { "Ctrl+Z, Ctrl+Y", "Undo, redo" }, { "Ctrl+P", "Print" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
-        for (int i = 0; i < (int)SDL_arraysize(KEYS); i++) {
+        for (int i = 0; !a->touch_ui && i < (int)SDL_arraysize(KEYS); i++) {
             ImGui::TextUnformatted(KEYS[i][0]);
             ImGui::SameLine(em * 11.0f);
             ImGui::TextUnformatted(KEYS[i][1]);
@@ -1081,16 +1231,9 @@ static void fill(SDL_Renderer *ren, ImU32 colour, const SDL_FRect *where) {
     if (where) SDL_RenderFillRect(ren, where); else SDL_RenderClear(ren);
 }
 
-/* Build and draw one frame. Returns true when another one is needed soon. */
-static bool frame(App *a) {
-    a->drawing = true;
-    SDL_GetWindowSize(a->win, &a->drawn_w, &a->drawn_h);
-    ImGuiIO &io = ImGui::GetIO();
-    ImGui_ImplSDLRenderer3_NewFrame();
-    ImGui_ImplSDL3_NewFrame();
-    ImGui::NewFrame();
-
+static void desk_layout(App *a) {
     menu_bar(a);
+    const ImGuiIO &io = ImGui::GetIO();
     const ImGuiViewport *vp = ImGui::GetMainViewport();
     const float em = ImGui::GetFontSize(), bar = SDL_ceilf(SDL_max(ImGui::GetFrameHeight() * 1.2f, ImGui::GetStyle().WindowMinSize.y)), gap = theme_gap();
     const ImVec2 o = vp->WorkPos, s = vp->WorkSize;
@@ -1108,6 +1251,7 @@ static bool frame(App *a) {
     if (ImGui::Begin("side", NULL, PANEL)) {
         ImGui::BeginDisabled(ie_doc_in_stroke(a->doc) || a->dialog != DIALOG_NONE);
         colour_and_brush(a);
+        ImGui::SeparatorText("Layers");
         layer_panel(a);
         ImGui::EndDisabled();
     }
@@ -1117,13 +1261,209 @@ static bool frame(App *a) {
     if (ImGui::Begin("status", NULL, PANEL | ImGuiWindowFlags_NoScrollbar)) status_bar(a);
     ImGui::End();
     ImGui::PopStyleVar();
-    const matws_host mat = material_host(a);
     if (matws_is_open(a->material) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !a->popup_open && !in_canvas(a, io.MousePos.x, io.MousePos.y) &&
         io.MousePos.x < o.x + s.x - rw - gap && io.MousePos.x >= o.x + lw + gap) ed_settle(a->ed);
     a->area = SDL_FRect{ o.x + lw + gap * 2, o.y + gap, across, tall };
+}
+
+/* ---- the phone layout ---- */
+
+static bool compact(void) {
+    const ImVec2 s = ImGui::GetMainViewport()->Size;
+    const float em = ImGui::GetFontSize();
+    return s.x < em * 45 || s.y < em * 30;
+}
+
+/* Keep clear of rounded corners, cameras and system bars. */
+static void inset(App *a) {
+    SDL_Rect safe;
+    int w = 0, h = 0;
+    if (!a->touch_ui || !SDL_GetWindowSafeArea(a->win, &safe) || !SDL_GetWindowSize(a->win, &w, &h)) return;
+    ImGuiViewportP *vp = (ImGuiViewportP *)ImGui::GetMainViewport();
+    vp->BuildWorkInsetMin = ImVec2((float)safe.x, (float)safe.y);
+    vp->BuildWorkInsetMax = ImVec2((float)SDL_max(0, w - safe.x - safe.w), (float)SDL_max(0, h - safe.y - safe.h));
+}
+
+enum Sheet { SHEET_NONE, SHEET_TOOL, SHEET_COLOUR, SHEET_LAYERS };
+
+static void card(const char *name, float x, float y, float w, float h, ImGuiWindowFlags more) {
+    ImGui::SetNextWindowPos(ImVec2(x, y));
+    ImGui::SetNextWindowSize(ImVec2(SDL_max(1.0f, w), SDL_max(1.0f, h)));
+    ImGui::Begin(name, NULL, PANEL | more);
+}
+
+static bool sheet_button(App *a, const char *label, Sheet which, float width) {
+    theme_push_choice(a->sheet == which);
+    const bool hit = ImGui::Button(label, ImVec2(width, 0));
+    theme_pop_choice();
+    if (hit) a->sheet = a->sheet == which ? SHEET_NONE : which;
+    return hit;
+}
+
+static void phone_bar(App *a) {
+    const bool idle = a->dialog == DIALOG_NONE && !ie_doc_in_stroke(a->doc);
+    const float em = ImGui::GetFontSize();
+    theme_push_choice(a->menus_open);
+    if (ImGui::Button("Menu")) { a->menus_open = !a->menus_open; a->menu_used = false; }
+    theme_pop_choice();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!idle || !ie_doc_can_undo(a->doc));
+    if (ImGui::Button("Undo")) undo(a);
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!idle || !ie_doc_can_redo(a->doc));
+    if (ImGui::Button("Redo")) redo(a);
+    ImGui::EndDisabled();
+    /* The colour in use and the layers, at the right. */
+    const ImGuiStyle &st = ImGui::GetStyle();
+    const float layers = ImGui::CalcTextSize("Layers").x + st.FramePadding.x * 2, swatch = em * 2.6f;
+    ImGui::SameLine(SDL_max(ImGui::GetCursorPosX() + em, ImGui::GetWindowWidth() - st.WindowPadding.x - layers - swatch - st.ItemSpacing.x));
+    if (ImGui::ColorButton("Colour", ImVec4(a->colour[0], a->colour[1], a->colour[2], 1), ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop,
+                           ImVec2(swatch, ImGui::GetFrameHeight()))) a->sheet = a->sheet == SHEET_COLOUR ? SHEET_NONE : SHEET_COLOUR;
+    ImGui::SameLine();
+    sheet_button(a, "Layers", SHEET_LAYERS, 0);
+}
+
+static void phone_tools(App *a, bool column) {
+    for (int i = 0; i < TOOL_COUNT; i++) {
+        const bool on = a->tool == i;
+        if (i && !column) ImGui::SameLine();
+        theme_push_choice(on);
+        ImGui::BeginDisabled(tool_problem(a, (Tool)i) != NULL);
+        if (ImGui::Button(TOOLS[i].name, ImVec2(column ? -1.0f : 0.0f, 0))) {
+            if (on) a->sheet = a->sheet == SHEET_TOOL ? SHEET_NONE : SHEET_TOOL;       /* a second tap shows its settings */
+            else pick_tool(a, (Tool)i);
+        }
+        ImGui::EndDisabled();
+        theme_pop_choice();
+    }
+}
+
+static void phone_sheet(App *a) {
+    static const char *const TITLES[] = { "", "Tool", "Colour", "Layers" };
+    const float close = ImGui::CalcTextSize("Close").x + ImGui::GetStyle().FramePadding.x * 2;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(a->sheet == SHEET_TOOL ? TOOLS[a->tool].name : TITLES[a->sheet]);
+    ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - close);
+    const bool done = ImGui::Button("Close");
+    ImGui::BeginChild("body");
+    ImGui::BeginDisabled(ie_doc_in_stroke(a->doc) || a->dialog != DIALOG_NONE);
+    a->sheet_hold = ImRect();
+    switch (a->sheet) {
+    case SHEET_TOOL: tool_section(a); break;
+    case SHEET_COLOUR:
+        ImGui::BeginGroup();
+        colour_section(a);
+        ImGui::EndGroup();
+        a->sheet_hold = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+        break;
+    default: layer_panel(a); break;
+    }
+    ImGui::EndDisabled();
+    ImGui::EndChild();
+    if (done) a->sheet = SHEET_NONE;
+}
+
+/* The menus in a row, so that each opens below its name and not under the finger. */
+static void phone_menus(App *a, float x, float y, float w, float h) {
+    const float em = ImGui::GetFontSize(), names = ImGui::CalcTextSize("FileEditImageLayerSelectAIView").x;
+    const ImVec2 pad = ImGui::GetStyle().WindowPadding;
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(SDL_clamp((w - pad.x * 2 - names) / 15, em * 0.1f, em * 1.4f), em * 1.1f));
+    ImGui::PushStyleColor(ImGuiCol_MenuBarBg, ImVec4(0, 0, 0, 0));
+    card("menus", x, y, w, h, ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoScrollbar);
+    if (ImGui::BeginMenuBar()) { menus(a); ImGui::EndMenuBar(); }
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    /* Gone again once something was chosen, or the menu was left. */
+    const bool open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    if (a->menu_used && !open) a->menus_open = false;
+    a->menu_used = open;
+}
+
+/* What the desktop shows in the status bar appears over the picture for a while. */
+static void phone_message(App *a) {
+    if (SDL_strcmp(a->told, a->status) != 0) { SDL_strlcpy(a->told, a->status, sizeof a->told); a->told_at = SDL_GetTicks(); }
+    if (!a->told[0]) return;
+    if (SDL_GetTicks() - a->told_at > 4000) { a->told[0] = a->status[0] = 0; return; }
+    const float em = ImGui::GetFontSize(), wrap = SDL_max(em, a->area.w - em * 3);
+    const ImVec2 size = ImGui::CalcTextSize(a->told, NULL, false, wrap), pad(em * 0.8f, em * 0.5f);
+    const ImVec2 at(SDL_roundf(a->area.x + (a->area.w - size.x) * 0.5f), SDL_roundf(a->area.y + em));
+    ImDrawList *dl = ImGui::GetBackgroundDrawList();
+    dl->AddRectFilled(ImVec2(at.x - pad.x, at.y - pad.y), ImVec2(at.x + size.x + pad.x, at.y + size.y + pad.y), IM_COL32(19, 21, 24, 225), em * 0.8f);
+    dl->AddText(NULL, 0, at, ImGui::GetColorU32(ImGuiCol_Text), a->told, NULL, wrap);
+}
+
+/* A bar on top, the tools along the bottom, or down the side when the phone
+ * lies flat, and one panel at a time over part of the picture's room. */
+static void phone_layout(App *a) {
+    const ImGuiViewport *vp = ImGui::GetMainViewport();
+    const ImVec2 o = vp->WorkPos, s = vp->WorkSize;
+    const ImGuiStyle &st = ImGui::GetStyle();
+    const float em = ImGui::GetFontSize(), gap = theme_gap(), line = ImGui::GetFrameHeight() + st.WindowPadding.y * 2;
+    const bool wide = s.x > s.y;
+    SDL_FRect room = { o.x + gap, o.y + line + gap * 2, s.x - gap * 2, s.y - line - gap * 3 };
+    card("bar", o.x + gap, o.y + gap, s.x - gap * 2, line, ImGuiWindowFlags_NoScrollbar);
+    phone_bar(a);
+    ImGui::End();
+    if (a->menus_open) {
+        const float h = ImGui::GetFrameHeight();
+        phone_menus(a, room.x, room.y, room.w, h);
+        room.y += h + gap; room.h -= h + gap;
+    }
+    if (wide) {
+        const float w = SDL_roundf(em * 7.5f);
+        card("tools", room.x, room.y, w, room.h, 0);
+        phone_tools(a, true);
+        ImGui::End();
+        room.x += w + gap; room.w -= w + gap;
+    } else {
+        ImGui::SetNextWindowContentSize(ImVec2(0, 0));
+        card("strip", room.x, room.y + room.h - line, room.w, line, ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollbar);
+        phone_tools(a, false);
+        ImGui::End();
+        room.h -= line + gap;
+    }
+    if (a->sheet) {
+        if (wide) {
+            const float w = SDL_roundf(SDL_min(em * 20, room.w * 0.55f));
+            card("sheet", room.x + room.w - w, room.y, w, room.h, 0);
+            room.w -= w + gap;
+        } else {
+            const float h = SDL_roundf(SDL_min(em * 24, room.h * 0.5f));
+            card("sheet", room.x, room.y + room.h - h, room.w, h, 0);
+            room.h -= h + gap;
+        }
+        phone_sheet(a);
+        ImGui::End();
+    }
+    const SDL_FRect area = { room.x, room.y, SDL_max(1.0f, room.w), SDL_max(1.0f, room.h) };
+    if (a->fitted && !endless(a) && (area.w != a->area.w || area.h != a->area.h)) a->fit_wanted = true;
+    a->area = area;
+    phone_message(a);
+}
+
+/* Build and draw one frame. Returns true when another one is needed soon. */
+static bool frame(App *a) {
+    a->drawing = true;
+    SDL_GetWindowSize(a->win, &a->drawn_w, &a->drawn_h);
+    ImGuiIO &io = ImGui::GetIO();
+    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+
+    inset(a);
+    if (compact()) phone_layout(a);
+    else desk_layout(a);
+    if (a->touch_ui) finger_scroll(a);
+
+    const matws_host mat = material_host(a);
     const bool moving = matws_frame(a->material, &mat, a->area);
     popups(a);
     ed_popups(a->ed);
+#if defined(IE_MOBILE)
+    phone_files_frame();
+#endif
     print_ui_frame(a->doc);
     if (print_ui_waiting()) set_status(a, "Printing...");
     ai_ui_windows(a->doc, a->dialog == DIALOG_NONE && !a->save_path && a->want_popup == POPUP_NONE && !ed_dragging(a->ed),
@@ -1131,7 +1471,7 @@ static bool frame(App *a) {
     if (const char *text = ai_ui_status()) set_status(a, "%s", text);
     a->popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
-    const float share = matws_canvas_share(a->material);
+    const float share = matws_canvas_share(a->material), gap = theme_gap();
     if (share != a->canvas_share) { a->canvas_share = share; a->fit_wanted = true; }
     a->area.w = SDL_max(1.0f, a->area.w * share - (share < 1.0f ? gap : 0));
     /* The view follows the active layer: a normal layer shows the normal map. */
@@ -1143,7 +1483,7 @@ static bool frame(App *a) {
     EdHost *host = ed_host(a->ed);
     host->area = a->area;
     host->density = k;
-    if (a->fit_wanted) { canvas_fit(a->view, a->doc); a->fit_wanted = false; }
+    if (a->fit_wanted) { canvas_fit(a->view, a->doc); a->fit_wanted = false; a->fitted = true; }
 
     const bool over = in_canvas(a, a->mx, a->my) && !a->popup_open && !io.WantCaptureMouse && SDL_GetMouseFocus() == a->win;
     set_cursor(a, over);
@@ -1190,12 +1530,58 @@ static bool SDLCALL while_resizing(void *user, SDL_Event *e) {
     return true;
 }
 
+#if defined(IE_MOBILE)
+/* The system may end an app in the background without a word, so unsaved work
+ * goes to a file first and comes back at the next start. */
+static void keep(App *a) {
+    char err[400] = "";
+    bool complete = false;
+    const bool inf = endless(a);
+    if (ie_doc_in_stroke(a->doc)) ie_doc_stroke_end(a->doc);
+    if (!ie_doc_modified(a->doc)) {
+        SDL_RemovePath(phone_files_recovery(false));
+        SDL_RemovePath(phone_files_recovery(true));
+        return;
+    }
+    if (app_save(a->doc, phone_files_recovery(inf), inf ? IE_FILE_IEM : IE_FILE_ORA, &complete, err, sizeof err)) SDL_RemovePath(phone_files_recovery(!inf));
+    else SDL_Log("Unsaved work could not be kept: %s", err);
+}
+
+static void recover(App *a) {
+    for (int i = 0; i < 2; i++) {
+        const char *path = phone_files_recovery(i == 1);
+        char err[400] = "";
+        if (!app_file_exists(path)) continue;
+        ie_doc *d = app_load(path, NULL, err, sizeof err);
+        if (!d) { SDL_Log("Unsaved work could not be read: %s", err); continue; }
+        use_doc(a, d, NULL);
+        ie_doc_mark_unsaved(d);
+        a->fit_wanted = true;
+        set_status(a, "Your unsaved work is back");
+        return;
+    }
+}
+
+/* These have to be dealt with before the system's call returns. */
+static bool SDLCALL app_moved(void *user, SDL_Event *e) {
+    App *a = (App *)user;
+    if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND || e->type == SDL_EVENT_TERMINATING) {
+        touch_reset(&a->fingers);
+        if (!a->drawing) keep(a);
+        a->asleep = true;
+    } else if (e->type == SDL_EVENT_DID_ENTER_FOREGROUND) a->asleep = false;
+    return true;
+}
+#endif
+
 static void apply_scale(App *a) {
     /* Window coordinates already include the pixel density on some systems. */
     const float s = SDL_GetWindowDisplayScale(a->win) / density(a);
     ImGuiStyle st;
     theme_apply(&st);
     st.FontSizeBase = 15.0f;
+    if (a->touch_ui) theme_for_fingers(&st);
+    a->fingers.slop = 8 * SDL_max(1.0f, s);
     if (s > 0.0f) { st.ScaleAllSizes(s); st.FontScaleDpi = s; }
     ImGui::GetStyle() = st;
 }
@@ -1213,16 +1599,27 @@ int main(int argc, char **argv) {
     /* Models run in a second process of this program, see src/infer/host.c. */
     if (argc > 1 && !SDL_strcmp(argv[1], "--ai-host")) return ie_host_main();
     const char *file = NULL, *driver = NULL;
+    int phone_w = 0, phone_h = 0;          /* a window that looks like a phone, for trying that layout */
     for (int i = 1; i < argc; i++) {
         if (!SDL_strcmp(argv[i], "--renderer") && i + 1 < argc) driver = argv[++i];
+        else if (!SDL_strcmp(argv[i], "--phone") && i + 2 < argc) { phone_w = SDL_atoi(argv[i + 1]); phone_h = SDL_atoi(argv[i + 2]); i += 2; }
         else file = argv[i];
     }
     SDL_SetAppMetadata(APP_NAME, IE_VERSION, NULL);
+#if defined(IE_MOBILE)
+    touch_hints();
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO)) return fatal("Could not start the graphics system.");
 
     static App app;
     App *a = &app;
     a->ev_dialog = SDL_RegisterEvents(1);
+#if defined(IE_MOBILE)
+    a->touch_ui = true;
+    mobile_init();
+#endif
     /* The panels grow with the display scale, so the window must too. */
     const SDL_DisplayID display = SDL_GetPrimaryDisplay();
     SDL_Rect room;
@@ -1236,7 +1633,16 @@ int main(int argc, char **argv) {
         SDL_SetWindowSize(a->win, SDL_min((int)(1280 * scale), room.w), SDL_min((int)(800 * scale), room.h));
     }
     SDL_SetWindowMinimumSize(a->win, SDL_min((int)(720 * scale), room.w), SDL_min((int)(480 * scale), room.h));
-    titlebar_init(a->win);
+    if (phone_w > 0 && phone_h > 0) {
+        a->touch_ui = true;
+        SDL_SetWindowMinimumSize(a->win, 1, 1);
+        SDL_SetWindowSize(a->win, phone_w, phone_h);
+    } else titlebar_init(a->win);
+    const touch_host fingers = { a, finger_mouse, finger_view, finger_cancel, finger_tap, finger_on_canvas };
+    touch_init(&a->fingers, &fingers, SDL_GetWindowID(a->win));
+#if defined(IE_MOBILE)
+    phone_files_init(a->win);
+#endif
     a->ren = SDL_CreateRenderer(a->win, driver);
     if (!a->ren) a->ren = SDL_CreateRenderer(a->win, "software");
     if (!a->ren) return fatal("Could not draw in the window.");
@@ -1278,6 +1684,10 @@ int main(int argc, char **argv) {
     SDL_ShowWindow(a->win);
     SDL_AddEventWatch(while_resizing, a);
     if (file) open_path(a, file);
+#if defined(IE_MOBILE)
+    else recover(a);
+    SDL_AddEventWatch(app_moved, a);
+#endif
 
     int frames = 5;                        /* frames to draw before sleeping */
     while (a->running) {
@@ -1289,6 +1699,10 @@ int main(int argc, char **argv) {
             frames = 3;
         }
         if (!a->running) break;
+        if (a->asleep) { SDL_Delay(50); continue; }       /* iPhones end apps that draw in the background */
+        touch_tick(&a->fingers, SDL_GetTicksNS());
+        if (touch_waiting(&a->fingers)) frames = SDL_max(frames, 2);
+        if (a->told[0]) frames = SDL_max(frames, 2);      /* until the message has gone */
         if (frame(a)) frames = 3; else frames--;
         if (a->save_path) { write_now(a); frames = 3; }
         if (print_ui_ready()) {

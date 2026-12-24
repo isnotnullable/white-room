@@ -1,12 +1,22 @@
 /* SPDX-License-Identifier: MIT */
+#if defined(IE_MOBILE) && !defined(__APPLE__)
+#  define _GNU_SOURCE
+#endif
 /* Sources: FIPS 180-4 (SHA-256), SDL3 process documentation. */
 #include "ai_jobs.h"
 
+#if defined(IE_MOBILE)
+#  include <errno.h>
+#  include <fcntl.h>
+#  include <signal.h>
+#  include <unistd.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 
 #include "ie/ie_http.h"
 #include "ie/ie_platform.h"
+#include "ie/ie_run.h"
 #include "yyjson/yyjson.h"
 
 struct ai_job {
@@ -165,20 +175,110 @@ static bool on_message(ai_job *j, SDL_IOStream *to, const char *tag, uint8_t **d
     return true;
 }
 
-static int SDLCALL host_thread(void *user) {
-    ai_job *j = (ai_job *)user;
+/* A model at work somewhere else, with a pipe in each direction. */
+typedef struct host { SDL_IOStream *to, *from; SDL_Process *process; } host;
+
+#if defined(IE_MOBILE)
+
+/* Phones do not let an app start a program, so the host runs on a thread. */
+static SDL_Mutex *g_one;            /* providers keep static state: one at a time */
+
+static int SDLCALL serve_thread(void *user) {
+    int *fd = (int *)user;
+    SDL_LockMutex(g_one);
+    ie_host_serve(fd[0], fd[1]);
+    SDL_UnlockMutex(g_one);
+    SDL_free(fd);
+    return 0;
+}
+
+static int fd_of(void *user) { return (int)(intptr_t)user - 1; }
+
+static size_t SDLCALL fd_read(void *user, void *data, size_t n, SDL_IOStatus *st) {
+    const ssize_t k = read(fd_of(user), data, n);
+    if (k > 0) return (size_t)k;
+    *st = k == 0 ? SDL_IO_STATUS_EOF : errno == EAGAIN || errno == EINTR ? SDL_IO_STATUS_NOT_READY : SDL_IO_STATUS_ERROR;
+    return 0;
+}
+
+static size_t SDLCALL fd_write(void *user, const void *data, size_t n, SDL_IOStatus *st) {
+    const ssize_t k = write(fd_of(user), data, n);
+    if (k >= 0) return (size_t)k;
+    *st = errno == EAGAIN || errno == EINTR ? SDL_IO_STATUS_NOT_READY : SDL_IO_STATUS_ERROR;
+    return 0;
+}
+
+static bool SDLCALL fd_close(void *user) { return close(fd_of(user)) == 0; }
+
+static SDL_IOStream *fd_stream(int fd) {
+    SDL_IOStreamInterface io;
+    SDL_INIT_INTERFACE(&io);
+    io.read = fd_read; io.write = fd_write; io.close = fd_close;
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    SDL_IOStream *s = SDL_OpenIO(&io, (void *)(intptr_t)(fd + 1));
+    if (!s) close(fd);
+    return s;
+}
+
+static bool host_start(host *h) {
+    int in[2], out[2];                      /* as the host sees them */
+    signal(SIGPIPE, SIG_IGN);               /* a job that is stopped closes its pipes */
+    if (!g_one || pipe(in) != 0) return false;
+    if (pipe(out) != 0) { close(in[0]); close(in[1]); return false; }
+    h->to = fd_stream(in[1]);
+    h->from = fd_stream(out[0]);
+    int *fd = (int *)SDL_malloc(2 * sizeof *fd);
+    SDL_Thread *t = NULL;
+    if (fd) { fd[0] = in[0]; fd[1] = out[1]; }
+    if (fd && h->to && h->from) t = SDL_CreateThread(serve_thread, "ai host", fd);
+    if (t) { SDL_DetachThread(t); return true; }
+    SDL_free(fd);
+    close(in[0]); close(out[1]);
+    if (h->to) SDL_CloseIO(h->to);
+    if (h->from) SDL_CloseIO(h->from);
+    return false;
+}
+
+/* The host notices the closed pipes, and a request that still waits for a
+ * server is cut off. A model in the middle of its sums finishes them first. */
+static void host_end(host *h, bool stopped) {
+    SDL_CloseIO(h->to);
+    SDL_CloseIO(h->from);
+    if (stopped) ie_http_stop();
+}
+
+#else
+
+static bool host_start(host *h) {
     char exe[2048];
-    if (!ie_exe_path(exe, sizeof exe)) { fail(j, "The model process could not be started."); return 0; }
+    if (!ie_exe_path(exe, sizeof exe)) return false;
     const char *args[] = { exe, "--ai-host", NULL };
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_NUMBER, SDL_PROCESS_STDIO_NULL);
-    SDL_Process *p = SDL_CreateProcessWithProperties(props);
+    h->process = SDL_CreateProcessWithProperties(props);
     SDL_DestroyProperties(props);
-    if (!p) { fail(j, "The model process could not be started."); return 0; }
-    SDL_IOStream *to = SDL_GetProcessInput(p), *from = SDL_GetProcessOutput(p);
+    if (!h->process) return false;
+    h->to = SDL_GetProcessInput(h->process);
+    h->from = SDL_GetProcessOutput(h->process);
+    return true;
+}
+
+static void host_end(host *h, bool stopped) {
+    (void)stopped;
+    SDL_KillProcess(h->process, true);
+    SDL_WaitProcess(h->process, true, NULL);
+    SDL_DestroyProcess(h->process);
+}
+#endif
+
+static int SDLCALL host_thread(void *user) {
+    ai_job *j = (ai_job *)user;
+    host h = { NULL, NULL, NULL };
+    if (!host_start(&h)) { fail(j, "The model process could not be started."); return 0; }
+    SDL_IOStream *to = h.to, *from = h.from;
     if (j->list) send_msg(j, to, "LIST", j->json, SDL_strlen(j->json));
     else if (send_msg(j, to, "JOB ", j->json, SDL_strlen(j->json)) && (!j->rgba || send_msg(j, to, "IMG ", j->rgba, j->rgba_len)) &&
              (!j->mask || send_msg(j, to, "MASK", j->mask, j->mask_len))) send_msg(j, to, "END ", NULL, 0);
@@ -195,9 +295,7 @@ static int SDLCALL host_thread(void *user) {
         free(data);
         if (!more) break;
     }
-    SDL_KillProcess(p, true);
-    SDL_WaitProcess(p, true, NULL);
-    SDL_DestroyProcess(p);
+    host_end(&h, SDL_GetAtomicInt(&j->stop) != 0);
     const ai_state s = ai_job_state(j);
     if (s != AI_DONE && s != AI_FAILED)
         fail(j, SDL_GetAtomicInt(&j->stop) ? "Cancelled." : "The model stopped unexpectedly, perhaps because memory ran out. Your document is not affected.");
@@ -313,6 +411,9 @@ static int SDLCALL download_thread(void *user) {
 static ai_job *job_new(Uint32 wake) {
     ai_job *j = (ai_job *)SDL_calloc(1, sizeof *j);
     if (!j) return NULL;
+#if defined(IE_MOBILE)
+    if (!g_one) g_one = SDL_CreateMutex();
+#endif
     j->wake = wake;
     if ((j->lock = SDL_CreateMutex())) return j;
     SDL_free(j);
