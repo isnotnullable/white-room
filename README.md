@@ -17,6 +17,8 @@ limits.
 - C11 core with a stable C API. The app layer uses C-style C++, only for the
   Dear ImGui panels.
 - Tile-based documents with copy-on-write undo.
+- Opens and saves PNG, JPEG, PSD, TIFF, WebP, GIF, BMP and TGA, and opens SVG
+  and raw photos. See [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md).
 - Three canvas types: fixed size, seamless (wrap-around) textures, and an
   infinite canvas with unlimited zoom (`include/ie/ie_canvas.h`).
 - Material and shader workspace (F6): layers belong to texture channels such as
@@ -44,7 +46,7 @@ contributing.
 | `data/ai_models.json` | Open models the editor offers to download |
 | `tools/` | Converts one model that is not published as ONNX |
 | `tests/` | Unit tests for the core, file formats and the plugin interface |
-| `third_party/` | Vendored Dear ImGui, stb, yyjson, cgltf, ufbx, MikkTSpace and the ONNX Runtime headers, see [THIRD_PARTY.md](THIRD_PARTY.md) |
+| `third_party/` | Vendored Dear ImGui, stb, libwebp, LunaSVG, yyjson, cgltf, ufbx, MikkTSpace and the ONNX Runtime headers, see [THIRD_PARTY.md](THIRD_PARTY.md) |
 
 ## Build
 

@@ -181,26 +181,31 @@ static void open_path(App *a, const char *path) {
     if (!d) { show_error(a, err); return; }
     use_doc(a, d, path);
     a->simplified = simplified;
-    if (simplified) set_status(a, "Opened %s, simplified: some of its features are not supported.", app_basename(path));
+    if (err[0]) set_status(a, "Opened %s. %s", app_basename(path), err);         /* a remark, not an error */
+    else if (simplified) set_status(a, "Opened %s, simplified: some of its features are not supported.", app_basename(path));
     else set_status(a, "Opened %s", app_basename(path));
 }
 
 static const SDL_DialogFileFilter OPEN_FILTERS[] = {
-    { "Images and projects", "ora;iem;png;jpg;jpeg;bmp;tga;gif" }, { "All files", "*" } };
+    { "Images and projects", "ora;iem;psd;psb;png;jpg;jpeg;webp;tif;tiff;svg;svgz;gif;bmp;tga;"
+                             "dng;cr2;cr3;nef;nrw;arw;sr2;raf;orf;rw2;pef;srw;3fr;iiq;x3f;mrw;erf;kdc;rwl" },
+    { "Raw photos", "dng;cr2;cr3;nef;nrw;arw;sr2;raf;orf;rw2;pef;srw;3fr;iiq;x3f;mrw;erf;kdc;rwl" }, { "All files", "*" } };
 /* The list repeats its first entry at the end. Documents with layers use
- * entries 0-4 (project first), flat ones 1-5 (PNG first), so that the type
+ * entries 0-8 (project first), flat ones 1-9 (PNG first), so that the type
  * shown in the dialog matches the suggested name. */
 static const SDL_DialogFileFilter SAVE_FILTERS[] = {
     { "OpenRaster project, keeps layers (*.ora)", "ora" }, { "PNG image (*.png)", "png" },
-    { "JPEG image (*.jpg)", "jpg;jpeg" }, { "BMP image (*.bmp)", "bmp" }, { "TGA image (*.tga)", "tga" },
+    { "JPEG image (*.jpg)", "jpg;jpeg" }, { "PSD document, keeps layers (*.psd)", "psd" }, { "TIFF image (*.tif)", "tif;tiff" },
+    { "WebP image, lossless (*.webp)", "webp" }, { "GIF image, 256 colours (*.gif)", "gif" }, { "BMP image (*.bmp)", "bmp" }, { "TGA image (*.tga)", "tga" },
     { "OpenRaster project, keeps layers (*.ora)", "ora" } };
-static const char *const SAVE_EXT[] = { ".ora", ".png", ".jpg", ".bmp", ".tga", ".ora" };
-enum { SAVE_TYPES = 5 };
+static const char *const SAVE_EXT[] = { ".ora", ".png", ".jpg", ".psd", ".tif", ".webp", ".gif", ".bmp", ".tga", ".ora" };
+enum { SAVE_TYPES = 9 };
 /* Infinite canvases: the project, or a picture of the current view. */
 static const SDL_DialogFileFilter SAVE_FILTERS_ENDLESS[] = {
     { "Infinite canvas project (*.iem)", "iem" }, { "PNG image of the view (*.png)", "png" },
-    { "JPEG image of the view (*.jpg)", "jpg;jpeg" }, { "BMP image of the view (*.bmp)", "bmp" }, { "TGA image of the view (*.tga)", "tga" } };
-static const char *const SAVE_EXT_ENDLESS[] = { ".iem", ".png", ".jpg", ".bmp", ".tga" };
+    { "JPEG image of the view (*.jpg)", "jpg;jpeg" }, { "PSD image of the view (*.psd)", "psd" }, { "TIFF image of the view (*.tif)", "tif;tiff" },
+    { "WebP image of the view (*.webp)", "webp" }, { "GIF image of the view (*.gif)", "gif" }, { "BMP image of the view (*.bmp)", "bmp" }, { "TGA image of the view (*.tga)", "tga" } };
+static const char *const SAVE_EXT_ENDLESS[] = { ".iem", ".png", ".jpg", ".psd", ".tif", ".webp", ".gif", ".bmp", ".tga" };
 
 /* Dialog results may arrive on another thread, so they travel as events:
  * code = filter index, data1 = path (NULL when cancelled), data2 = failed. */
@@ -279,8 +284,9 @@ static void write_file(App *a, const char *path) {
     } else {
         /* The layers or the transparency exist only in memory still, so this
          * does not count as saving the document. */
-        set_status(a, endless(a) ? "Exported the view to %s. Save as %s to keep everything." : "Exported a flat copy to %s. Save as %s to keep everything.",
-                   app_basename(path), full_ext(a));
+        set_status(a, endless(a) ? "Exported the view to %s. Save as %s to keep everything." :
+                      kind == IE_FILE_PSD ? "Exported a copy to %s, without what a PSD cannot hold. Save as %s to keep everything." : "Exported a flat copy to %s. Save as %s to keep everything.",
+                   app_basename(path), kind == IE_FILE_PSD && !endless(a) ? ".ora" : full_ext(a));
         if (a->next != NEXT_NONE) a->want_popup = POPUP_UNSAVED;
     }
 }
@@ -304,7 +310,9 @@ static void save(App *a, bool as) {
     ed_settle(a->ed);
     const ie_file_kind kind = a->path ? ie_io_kind_from_path(a->path) : IE_FILE_UNKNOWN;
     /* Ctrl+S writes straight to the file only when nothing would be lost. */
-    if (!as && !a->simplified && ((kind == (endless(a) ? IE_FILE_IEM : IE_FILE_ORA)) || (kind == IE_FILE_PNG && doc_is_flat(a)))) save_to(a, a->path);
+    const bool keeps_flat = kind == IE_FILE_PNG || kind == IE_FILE_TIFF || kind == IE_FILE_WEBP;
+    const bool keeps = endless(a) ? kind == IE_FILE_IEM : kind == IE_FILE_ORA || kind == IE_FILE_PSD || (keeps_flat && doc_is_flat(a));
+    if (!as && !a->simplified && keeps) save_to(a, a->path);
     else start_dialog(a, DIALOG_SAVE);
 }
 
@@ -355,7 +363,7 @@ static void dialog_result(App *a, char *path, int filter, bool failed) {
     case DIALOG_OPEN: open_path(a, path); break;
     case DIALOG_SAVE: save_chosen(a, path, filter); break;
     case DIALOG_IMPORT:
-        if (app_import_layer(a->doc, path, err, sizeof err)) set_status(a, "Imported %s as a layer", app_basename(path));
+        if (app_import_layer(a->doc, path, err, sizeof err)) set_status(a, err[0] ? "Imported %s as a layer. %s" : "Imported %s as a layer", app_basename(path), err);
         else show_error(a, err);
         break;
     case DIALOG_NONE: break;
@@ -916,8 +924,8 @@ static void popups(App *a) {
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_PATH], NULL, fl)) {
         const bool saving = a->dialog == DIALOG_SAVE;
-        ImGui::TextUnformatted(!saving ? "Open this path:" : endless(a) ? "Save to this path (.iem keeps everything; .png, .jpg, .bmp, .tga show the view):"
-                                                                    : "Save to this path (.ora keeps layers; .png, .jpg, .bmp, .tga are flat):");
+        ImGui::TextUnformatted(!saving ? "Open this path:" : endless(a) ? "Save to this path (.iem keeps everything; .png, .jpg, .webp, .tif and others show the view):"
+                                                                    : "Save to this path (.ora and .psd keep layers; .png, .jpg, .webp, .tif, .gif, .bmp, .tga are flat):");
         ImGui::SetNextItemWidth(em * 34.0f);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         const bool go = ImGui::InputText("##path", a->path_input, sizeof a->path_input, ImGuiInputTextFlags_EnterReturnsTrue);

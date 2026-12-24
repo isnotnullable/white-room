@@ -3,11 +3,13 @@
  *
  * Sources: the OpenRaster specification (openraster.org), PKWARE's APPNOTE
  * for the ZIP container, the EXIF/TIFF 6.0 layout for the orientation tag.
- * PNG, JPEG, BMP, TGA and GIF go through stb_image / stb_image_write. */
+ * PNG, JPEG, BMP and TGA go through stb_image / stb_image_write, and so does
+ * reading GIF. The other formats have files of their own, see formats.h. */
 #include "ie/ie_canvas.h"
 #include "ie/ie_edit.h"
 #include "ie/ie_io.h"
 #include "ie/ie_export.h"
+#include "formats.h"
 #include "infinite_io.h"
 
 #include <ctype.h>
@@ -84,14 +86,18 @@ ie_file_kind ie_io_kind_from_path(const char *path) {
     if (ext_is(dot, "jpg") || ext_is(dot, "jpeg")) return IE_FILE_JPEG;
     if (ext_is(dot, "bmp")) return IE_FILE_BMP;
     if (ext_is(dot, "tga")) return IE_FILE_TGA;
+    if (ext_is(dot, "psd")) return IE_FILE_PSD;
+    if (ext_is(dot, "webp")) return IE_FILE_WEBP;
+    if (ext_is(dot, "tif") || ext_is(dot, "tiff")) return IE_FILE_TIFF;
+    if (ext_is(dot, "gif")) return IE_FILE_GIF;
     return IE_FILE_UNKNOWN;
 }
 
 /* ---- flat images ---- */
 
-/* EXIF orientation 1..8 of a JPEG, 1 when absent or damaged. */
-static int jpeg_orientation(const uint8_t *d, size_t n) {
-    if (n < 4 || d[0] != 0xFF || d[1] != 0xD8) return 1;
+/* EXIF orientation 1..8 of a JPEG, 0 when absent or damaged. */
+int io_jpeg_orientation(const uint8_t *d, size_t n) {
+    if (n < 4 || d[0] != 0xFF || d[1] != 0xD8) return 0;
     size_t i = 2;
     while (i + 4 <= n && d[i] == 0xFF) {
         const uint8_t marker = d[i + 1];
@@ -99,36 +105,15 @@ static int jpeg_orientation(const uint8_t *d, size_t n) {
         if (marker == 0xDA || marker == 0xD9) break;           /* image data */
         const size_t len = ((size_t)d[i + 2] << 8) | d[i + 3];
         if (len < 2 || len > n - i - 2) break;
-        const uint8_t *s = d + i + 4;
-        const size_t sn = len - 2;
-        if (marker == 0xE1 && sn >= 14 && memcmp(s, "Exif\0\0", 6) == 0) {
-            const uint8_t *t = s + 6;
-            const size_t tn = sn - 6;
-            const bool le = t[0] == 'I';
-#define R16(o) (le ? (unsigned)(t[o] | t[(o) + 1] << 8) : (unsigned)(t[o] << 8 | t[(o) + 1]))
-            const uint32_t off = le ? R16(4) | (uint32_t)R16(6) << 16 : (uint32_t)R16(4) << 16 | R16(6);
-            if (off <= tn && tn - off >= 2) {
-                const unsigned count = R16(off);
-                for (unsigned e = 0; e < count; e++) {
-                    const size_t o = (size_t)off + 2 + (size_t)e * 12;
-                    if (o + 12 > tn) break;
-                    if (R16(o) == 0x0112) {
-                        const unsigned v = R16(o + 8);
-                        return v >= 1 && v <= 8 ? (int)v : 1;
-                    }
-                }
-            }
-#undef R16
-            return 1;
-        }
+        if (marker == 0xE1 && len >= 16 && memcmp(d + i + 4, "Exif\0\0", 6) == 0) return fmt_orientation(d + i + 10, len - 8);
         i += 2 + len;
     }
-    return 1;
+    return 0;
 }
 
 /* Returns a new upright image, the input when nothing needs doing, or NULL when
  * memory runs out. Takes over src. */
-static uint8_t *apply_orientation(uint8_t *src, int *w, int *h, int o) {
+uint8_t *io_orient(uint8_t *src, int *w, int *h, int o) {
     if (o <= 1) return src;
     const int sw = *w, sh = *h;
     const bool turn = o >= 5;
@@ -186,9 +171,29 @@ static uint8_t *decode_flat(const uint8_t *data, size_t len, int *w, int *h, cha
         set_err(err, errlen, "The image is damaged or not supported (%s).", why ? why : "unknown");
         return NULL;
     }
-    px = apply_orientation(px, w, h, jpeg_orientation(data, len));
+    px = io_orient(px, w, h, io_jpeg_orientation(data, len));
     if (!px) set_err(err, errlen, "Out of memory.");
     return px;
+}
+
+/* Any image file as one layer of pixels. */
+static bool decode_image(const uint8_t *data, size_t len, fmt_image *im, char *err, size_t errlen) {
+    const fmt_err e = { err, errlen };
+    const int known = fmt_decode(data, len, im, e);
+    if (known) return known > 0;
+    if (psd_is(data, len)) {
+        ie_doc *d = psd_decode(data, len, NULL, &im->simplified, im->note, sizeof im->note, e);
+        if (!d) return false;
+        im->w = ie_doc_width(d); im->h = ie_doc_height(d);
+        im->px = (uint8_t *)malloc((size_t)im->w * (size_t)im->h * 4);
+        const bool ok = im->px && ie_doc_flatten(d, im->px);
+        ie_doc_free(d);
+        if (!ok) { free(im->px); im->px = NULL; set_err(err, errlen, "Out of memory."); }
+        return ok;
+    }
+    im->simplified = png_simplified(data, len);
+    im->px = decode_flat(data, len, &im->w, &im->h, err, errlen);
+    return im->px != NULL;
 }
 
 /* ---- CRC-32 (ISO 3309), as ZIP uses it ---- */
@@ -619,43 +624,50 @@ fail:
 ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bool *simplified, char *err, size_t errlen) {
     bool unused;
     if (!simplified) simplified = &unused;
-    *simplified = png_simplified(data, len);
+    *simplified = false;
     if (len >= 4 && rd32(data) == 0x04034b50) return decode_ora(data, len, simplified, err, errlen);
     if (iem_is(data, len)) return iem_decode(data, len, simplified, err, errlen);
-    int w = 0, h = 0;
-    uint8_t *px = decode_flat(data, len, &w, &h, err, errlen);
-    if (!px) return NULL;
-    ie_layer_props p;
-    memset(&p, 0, sizeof p);
-    snprintf(p.name, sizeof p.name, "%s", layer_name && layer_name[0] ? layer_name : "Background");
-    p.opacity = 1.0f; p.visible = true;
-    ie_doc *d = ie_doc_new(w, h);
-    if (!d || !ie_doc_load_layer(d, &p, 0, 0, w, h, px)) {
-        ie_doc_free(d);
-        d = NULL;
-        set_err(err, errlen, "Out of memory.");
+    fmt_image im;
+    memset(&im, 0, sizeof im);
+    ie_doc *d = NULL;
+    if (psd_is(data, len)) {
+        const fmt_err e = { err, errlen };
+        d = psd_decode(data, len, layer_name, &im.simplified, im.note, sizeof im.note, e);
+    } else if (decode_image(data, len, &im, err, errlen)) {
+        ie_layer_props p;
+        memset(&p, 0, sizeof p);
+        snprintf(p.name, sizeof p.name, "%s", layer_name && layer_name[0] ? layer_name : "Background");
+        p.opacity = 1.0f; p.visible = true;
+        d = ie_doc_new(im.w, im.h);
+        if (!d || !ie_doc_load_layer(d, &p, 0, 0, im.w, im.h, im.px)) {
+            ie_doc_free(d);
+            d = NULL;
+            set_err(err, errlen, "Out of memory.");
+        }
+        free(im.px);
     }
-    stbi_image_free(px);
+    if (d) { *simplified = im.simplified; set_err(err, errlen, "%s", im.note); }
     return d;
 }
 
 bool ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name, char *err, size_t errlen) {
-    int w = 0, h = 0;
     if ((len >= 4 && rd32(data) == 0x04034b50) || iem_is(data, len)) {
         set_err(err, errlen, "Projects cannot be imported as a layer yet. Open it instead.");
         return false;
     }
-    uint8_t *px = decode_flat(data, len, &w, &h, err, errlen);
-    if (!px) return false;
-    int x = (ie_doc_width(d) - w) / 2, y = (ie_doc_height(d) - h) / 2;
+    fmt_image im;
+    memset(&im, 0, sizeof im);
+    if (!decode_image(data, len, &im, err, errlen)) return false;
+    int x = (ie_doc_width(d) - im.w) / 2, y = (ie_doc_height(d) - im.h) / 2;
     if (ie_doc_mode(d) == IE_CANVAS_INFINITE) {
         const ie_view *v = ie_doc_view(d);
-        x = (int)floor(v->x + (v->w / v->zoom - w) * 0.5);
-        y = (int)floor(v->y + (v->h / v->zoom - h) * 0.5);
+        x = (int)floor(v->x + (v->w / v->zoom - im.w) * 0.5);
+        y = (int)floor(v->y + (v->h / v->zoom - im.h) * 0.5);
     }
-    const bool ok = ie_doc_add_image_layer(d, layer_name, x, y, w, h, px);
-    stbi_image_free(px);
+    const bool ok = ie_doc_add_image_layer(d, layer_name, x, y, im.w, im.h, im.px);
+    free(im.px);
     if (!ok) set_err(err, errlen, "The layer could not be added (layer limit or memory).");
+    else set_err(err, errlen, "%s", im.note);
     return ok;
 }
 
@@ -710,7 +722,7 @@ static bool row_empty(const ie_tile_store *s, const bounds *b, int y) { return p
 
 /* The used part of a layer, or of a mask as grey, as a contiguous image. Parts
  * outside the canvas are included as long as the whole stays a legal image. */
-static uint8_t *store_pixels(const ie_doc *d, const ie_tile_store *s, int *x, int *y, int *w, int *h) {
+uint8_t *io_store_pixels(const ie_doc *d, const ie_tile_store *s, int *x, int *y, int *w, int *h) {
     const bool mask = ie_tile_store_format(s) == IE_FMT_A8;
     bounds b = { INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN };
     ie_tile_store_foreach(s, bounds_visit, &b);
@@ -858,7 +870,7 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
         xml_escape(&xml, p->name);
         if (!group) {
             int lx, ly, lw, lh;
-            uint8_t *px = store_pixels(d, ie_doc_layer_store(d, i), &lx, &ly, &lw, &lh);
+            uint8_t *px = io_store_pixels(d, ie_doc_layer_store(d, i), &lx, &ly, &lw, &lh);
             png.len = 0;
             ok = px && encode_png(px, lw, lh, &png);
             free(px);
@@ -875,7 +887,7 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
         own_attributes(&xml, d, i);
         if (ie_doc_has_mask(d, i)) {
             int mx, my, mw, mh;
-            uint8_t *px = store_pixels(d, ie_doc_mask_store(d, i), &mx, &my, &mw, &mh);
+            uint8_t *px = io_store_pixels(d, ie_doc_mask_store(d, i), &mx, &my, &mw, &mh);
             png.len = 0;
             ok = px && encode_png(px, mw, mh, &png);
             free(px);
@@ -921,7 +933,7 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
     uint8_t *px = (uint8_t *)malloc(n * 4);
     /* The preview inside a project always shows the colour channel. */
     const ie_channel shown = ie_doc_view_channel(d);
-    if (kind == IE_FILE_ORA) ie_doc_set_view_channel(d, IE_CH_COLOUR);
+    if (kind == IE_FILE_ORA || kind == IE_FILE_PSD) ie_doc_set_view_channel(d, IE_CH_COLOUR);
     const bool flat = px && ie_doc_flatten(d, px);
     ie_doc_set_view_channel(d, shown);
     if (!flat) { free(px); set_err(err, errlen, "Out of memory."); return false; }
@@ -949,12 +961,26 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
         break;
     }
     case IE_FILE_TGA: ok = stbi_write_tga_to_func(stb_sink, out, w, h, 4, px); break;
+    case IE_FILE_PSD: ok = psd_encode(d, px, out, &whole); break;
+    case IE_FILE_TIFF: ok = tiff_encode(px, w, h, out); break;
+    case IE_FILE_WEBP: {
+        const fmt_err e = { err, errlen };
+        if (!webp_encode(px, w, h, out, e)) { free(px); return false; }
+        ok = true;
+        break;
+    }
+    case IE_FILE_GIF: {
+        bool exact;
+        ok = gif_encode(px, w, h, out, &exact);
+        whole = whole && exact;
+        break;
+    }
     case IE_FILE_IEM:
     case IE_FILE_UNKNOWN:
     default: set_err(err, errlen, "Unknown file type."); free(px); return false;
     }
     free(px);
-    if (!ok || out->failed) { set_err(err, errlen, "The image could not be encoded (out of memory or over 4 GB)."); return false; }
+    if (!ok || out->failed) { set_err(err, errlen, "The image could not be encoded (out of memory or too large for this file type)."); return false; }
     if (complete) *complete = whole;
     return true;
 }

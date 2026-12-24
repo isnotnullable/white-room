@@ -43,6 +43,15 @@ add_library(ie_core STATIC
   src/core/select.c
   src/core/text.c
   src/core/io.c
+  src/core/formats.c
+  src/core/ccitt.c
+  src/core/gif.c
+  src/core/ljpeg.c
+  src/core/psd.c
+  src/core/raw.c
+  src/core/svg.cpp
+  src/core/tiff.c
+  src/core/webp.c
   src/core/material.c
   src/core/mesh.c
   src/core/mesh_io.c
@@ -58,6 +67,8 @@ if(IE_BUILD_TESTS)
   enable_testing()
 endif()
 
+include(cmake/formats.cmake)
+
 # ---- vendored codecs and model readers, kept apart so our warnings do not apply ----
 add_library(ie_stb STATIC src/core/stb_impl.c src/core/deflate.c src/core/truetype.c
   src/core/mesh_vendor.c third_party/ufbx/ufbx.c third_party/mikktspace/mikktspace.c)
@@ -66,7 +77,7 @@ if(NOT MSVC)
   # Both rely on how processors shift by a whole word or more, and mask the result.
   set_source_files_properties(third_party/mikktspace/mikktspace.c third_party/ufbx/ufbx.c PROPERTIES COMPILE_OPTIONS "-fno-sanitize=shift")
 endif()
-target_link_libraries(ie_core PRIVATE ie_stb)
+target_link_libraries(ie_core PRIVATE ie_stb ie_webp ie_svg)
 if(UNIX)
   target_link_libraries(ie_core PUBLIC m ${CMAKE_DL_LIBS})
 endif()
@@ -108,6 +119,15 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_edit_tests PRIVATE ie_core)
   target_compile_options(ie_edit_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME editing_tools COMMAND ie_edit_tests)
+  add_executable(ie_format_tests tests/test_formats.c)
+  target_link_libraries(ie_format_tests PRIVATE ie_core)
+  target_compile_options(ie_format_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME image_formats COMMAND ie_format_tests)
+  if(MINGW)                                # the SVG reader is C++
+    foreach(t ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_format_tests)
+      target_link_options(${t} PRIVATE -static)
+    endforeach()
+  endif()
 endif()
 
 # ---- app ----
@@ -177,7 +197,7 @@ if(IE_BUILD_APP)
     install(TARGETS img_edit_modern RUNTIME DESTINATION . BUNDLE DESTINATION .)
     install(TARGETS ${IE_PROVIDER_TARGETS} LIBRARY DESTINATION ${IE_DATA_DIR}/plugins RUNTIME DESTINATION ${IE_DATA_DIR}/plugins)
     install(FILES data/ai_models.json DESTINATION ${IE_DATA_DIR})
-    install(FILES LICENSE THIRD_PARTY.md docs/ALPHA_TESTING.md docs/AI_MODELS.md docs/AI_SERVER.md DESTINATION .)
+    install(FILES LICENSE THIRD_PARTY.md docs/ALPHA_TESTING.md docs/AI_MODELS.md docs/AI_SERVER.md docs/FILE_FORMATS.md DESTINATION .)
   else()
     message(FATAL_ERROR "SDL3 not found. Install it, set IE_FETCH_DEPS=ON, or set IE_BUILD_APP=OFF.")
   endif()

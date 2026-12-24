@@ -17,7 +17,11 @@ typedef enum ie_file_kind {
     IE_FILE_JPEG,       /* flattened on white, quality 92 */
     IE_FILE_BMP,
     IE_FILE_TGA,
-    IE_FILE_IEM         /* infinite documents, and only those */
+    IE_FILE_IEM,        /* infinite documents, and only those */
+    IE_FILE_PSD,        /* keeps layers, groups, masks and most adjustments */
+    IE_FILE_WEBP,       /* lossless */
+    IE_FILE_TIFF,       /* Deflate compression */
+    IE_FILE_GIF         /* at most 256 colours */
 } ie_file_kind;
 
 typedef struct ie_buf {
@@ -32,7 +36,10 @@ void         ie_buf_free(ie_buf *b);
 /* By file name extension, ignoring case. */
 ie_file_kind ie_io_kind_from_path(const char *path);
 
-/* Decode a file (type detected from content) into a new document. *simplified
+/* Decode a file (type detected from content) into a new document. Besides the
+ * kinds above it reads SVG drawings, DNG raw photos, the picture inside other
+ * raw photos, and PSB. On success err holds a remark for the user, or nothing.
+ * *simplified
  * (may be NULL) tells whether the file holds things the document cannot, such
  * as layer groups, 16-bit colour or a colour profile: writing the document
  * back over that file would lose them. */

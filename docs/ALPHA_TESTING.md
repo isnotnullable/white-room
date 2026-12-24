@@ -17,14 +17,16 @@ If the picture area looks wrong, start with `--renderer software`.
 
 ## What to try
 
-1. Open a photo (PNG, JPEG, BMP, TGA, GIF), scroll to zoom, hold Space and
-   drag to move.
+1. Open a photo (PNG, JPEG, WebP, TIFF, PSD, GIF, BMP, TGA, SVG or a raw photo),
+   scroll to zoom, hold Space and drag to move. What each type can hold is in
+   [FILE_FORMATS.md](FILE_FORMATS.md).
 2. Paint with the brush (B), change size with `[` and `]`, erase (E), fill
    (G), pick a colour (Alt+click).
 3. Undo and redo a long run of edits (Ctrl+Z, Ctrl+Y).
 4. Add layers. Change opacity and blend mode, reorder, rename (double-click),
    merge, hide.
-5. Save as `.ora` to keep layers, reopen it, and export a PNG or JPEG.
+5. Save as `.ora` to keep layers, reopen it, and export a PNG or JPEG. Try a
+   `.psd` as well, in both directions if you have another program that reads it.
 6. Use a pen tablet if you have one: pressure can drive size and opacity.
 7. Select with the rectangle (R), ellipse (O), lasso (L) or wand (W). Shift adds,
    Ctrl removes. Then paint, fill, move (V), copy and paste. The Select menu can
