@@ -48,6 +48,13 @@ typedef enum ie_task {
     IE_TASK_FILTER        = 1u << 8   /* generic image-to-image              */
 } ie_task;
 
+/* What a provider returns, so that the host can put the result back in place:
+ *   upscale              the input size times native_scale (or times `scale`)
+ *   text to image        any size; `input` has no data and gives the wanted size
+ *   background removal   the input size, with the cutout in the alpha channel
+ *   everything else      the input size, whatever size the model works at
+ * Outputs are RGBA8, or A8 for a single grey channel. */
+
 /* Output channel ids for IE_TASK_PBR_MAPS. */
 typedef enum ie_pbr_channel {
     IE_PBR_HEIGHT = 0, IE_PBR_NORMAL, IE_PBR_ROUGHNESS, IE_PBR_METALLIC,
@@ -94,6 +101,8 @@ typedef struct ie_model_info {
     ie_provider_kind kind;
     uint32_t    caps;          /* ie_model_caps bits */
     const char *version;       /* model version as the provider knows it; may be NULL */
+    int32_t     native_scale;  /* upscalers: the factor the model produces, 0 = any */
+    const char *destination;   /* host name pixels are sent to; NULL when they stay here */
 } ie_model_info;
 
 /* Estimated cost of one job, shown to the user before it runs. */
@@ -128,6 +137,7 @@ typedef struct ie_job_status {
     const ie_image_view *outputs;       /* valid when state == DONE */
     uint32_t             output_count;
     const char          *error;         /* valid when state == FAILED */
+    const uint32_t      *channels;      /* PBR maps: an ie_pbr_channel per output; NULL = in enum order */
 } ie_job_status;
 
 typedef uint64_t ie_job_id;             /* 0 = submit failed */
@@ -149,7 +159,10 @@ typedef struct ie_provider_vtbl {
     void     *(*session_open)(void *self, const char *model_id, char *err, size_t errlen);
     void      (*session_close)(void *session);
 
+    /* Cost of one request. Returns false when the provider cannot tell. */
     bool      (*estimate)(void *session, const ie_infer_request *req, ie_cost_estimate *out);
+    /* May run the whole job before it returns: the host process has nothing
+     * else to do, and the editor stops a job by ending that process. */
     ie_job_id (*submit)(void *session, const ie_infer_request *req);
     bool      (*poll)(void *session, ie_job_id job, ie_job_status *out);
     void      (*cancel)(void *session, ie_job_id job);

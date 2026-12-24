@@ -41,6 +41,10 @@ If the picture area looks wrong, start with `--renderer software`.
 13. Save all of that as `.ora` and reopen it.
 14. Try a very large image. The limit is 16384 pixels on a side and 134
    megapixels in total.
+15. AI > Texture maps, Make seamless and Upscale work without any model. For
+   better results open AI > Models and keys and get a model, or add a server
+   or service. Select an area, or paint it with the AI mask tool (K), then AI > Fill selected area.
+   See [AI_MODELS.md](AI_MODELS.md).
 
 ## Canvas types
 
@@ -79,7 +83,11 @@ File > New offers three, and the Image menu changes an open image.
 - While you transform a layer, it is shown on top of the layers above it. The
   applied result is in the right order.
 - Selections are not saved in the project file.
-- AI models and the shader workspace are not in the app.
+- The AI tools need a canvas with a size.
+- The connections to OpenAI, Google and Stability AI were tested against a
+  stand-in server, not yet with real accounts. Check the first bill.
+- AI models on a graphics card are untested. The processor always works.
+- The shader workspace is not in the app.
 - 8 bits per channel. Colour profiles and photo metadata are dropped on save.
 - Saving a large image blocks the window for some seconds.
 - Layer names outside Latin scripts show as question marks, but save correctly.

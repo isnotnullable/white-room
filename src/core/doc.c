@@ -25,7 +25,16 @@ layer_px *doc_px_new(ie_format fmt) {
 }
 
 void doc_px_unref(layer_px *l) {
-    if (l && --l->refs == 0) { ie_tile_store_free(l->store); free(l); }
+    if (l && --l->refs == 0) { ie_tile_store_free(l->store); free(l->recipe); free(l); }
+}
+
+static bool set_recipe(layer_px *l, const char *text) {
+    const size_t n = text ? strlen(text) : 0;
+    char *copy = n > 0 && n < IE_RECIPE_MAX ? (char *)malloc(n + 1) : NULL;
+    if (copy) memcpy(copy, text, n + 1);
+    free(l->recipe);
+    l->recipe = copy;
+    return n == 0 || copy;
 }
 
 void doc_text_unref(layer_text *t) { if (t && --t->refs == 0) free(t); }
@@ -709,6 +718,7 @@ static layer_px *px_copy(const layer_px *src) {
     if (!px) return NULL;
     ie_tile_store_foreach(src->store, share_visit, px->store);
     px->wide = src->wide;
+    set_recipe(px, src->recipe);
     if (ie_tile_store_count(px->store) == ie_tile_store_count(src->store)) return px;
     doc_px_unref(px);
     return NULL;
@@ -935,6 +945,39 @@ void ie_doc_commit_preview(ie_doc *d, const char *label) {
     list_free(&after);
 }
 
+/* ---- layers made by a model ---- */
+
+bool ie_doc_add_generated(ie_doc *d, const ie_generated *g, int count, bool hide_others, const char *label) {
+    if (count < 1 || doc_unfit(d) || d->list.count + count > IE_DOC_MAX_LAYERS || !doc_edit_begin(d, label)) return false;
+    int depth, at = doc_insert_place(d, &depth);
+    if (hide_others) {                     /* inside a group it would be hidden along with the group */
+        for (int i = 0; i < d->list.count; i++) if (d->list.items[i].depth == 0) d->list.items[i].props.visible = false;
+        at = d->list.count;
+        depth = 0;
+    }
+    for (int i = 0; i < count; i++) {
+        layer_px *px = doc_px_new(IE_FMT_RGBA8);
+        if (!px) return doc_edit_abort(d);
+        layer_item it = doc_item_new(px, IE_LAYER_RASTER, g[i].name);
+        it.props.visible = !g[i].hidden;
+        it.depth = depth;
+        /* What was made from the normal map stays in the normal map. */
+        if (d->channel != IE_CH_COLOUR && ie_channel_plain_name(it.props.name) == it.props.name)
+            ie_channel_layer_name(it.props.name, sizeof it.props.name, d->channel, g[i].name);
+        if (!doc_px_fill(d, px, g[i].x, g[i].y, g[i].w, g[i].h, g[i].rgba) || !set_recipe(px, g[i].recipe) ||
+            !doc_list_insert(&d->list, at + i, &it)) { doc_px_unref(px); return doc_edit_abort(d); }
+    }
+    d->list.active = at + count - 1;
+    d->edit_mask = false;
+    doc_invalidate_all(d);
+    return doc_edit_commit(d);
+}
+
+const char *ie_doc_layer_recipe(const ie_doc *d, int i) { return valid_index(d, i) ? d->list.items[i].px->recipe : NULL; }
+bool ie_doc_load_recipe(ie_doc *d, int i, const char *recipe) { return valid_index(d, i) && set_recipe(d->list.items[i].px, recipe); }
+bool ie_doc_local_only(const ie_doc *d) { return d->local_only; }
+void ie_doc_set_local_only(ie_doc *d, bool on) { d->local_only = on; }
+
 /* ---- history ---- */
 
 bool ie_doc_undo(ie_doc *d) {
@@ -956,13 +999,16 @@ const char *ie_doc_undo_label(const ie_doc *d) {
 }
 
 bool ie_doc_modified(const ie_doc *d) {
-    return d->stroke || d->preview_open || ie_undo_state_id(d->undo) != d->saved_id;
+    return d->stroke || d->preview_open || ie_undo_state_id(d->undo) != d->saved_id || d->local_only != d->saved_local_only;
 }
 
 void ie_doc_mark_saved(ie_doc *d) {
     ie_doc_commit_preview(d, NULL);
     d->saved_id = ie_undo_state_id(d->undo);
+    d->saved_local_only = d->local_only;
 }
+
+void ie_doc_mark_unsaved(ie_doc *d) { d->saved_id = UINT64_MAX; }
 
 void ie_doc_set_undo_budget(ie_doc *d, size_t bytes) { ie_undo_set_budget(d->undo, bytes); }
 

@@ -9,6 +9,7 @@
 typedef struct layer_px {       /* pixels, shared between list snapshots */
     int            refs;
     ie_tile_store *store;
+    char          *recipe;      /* how a model made these pixels, or NULL */
     bool           wide;        /* may have pixels outside the canvas */
 } layer_px;
 
@@ -73,6 +74,7 @@ struct ie_doc {
     uint32_t       extra_version;
     ie_stroke_target also[IE_CH_COUNT];     /* for the next stroke */
     int            nalso;
+    bool           local_only, saved_local_only;
     bool           wrap;        /* the edges join up */
     ie_space      *space;       /* infinite documents only; w, h and levels are 0 then */
     ie_view        cam;

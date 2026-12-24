@@ -384,6 +384,7 @@ ie_doc *ie_doc_to_infinite(ie_doc *src) {
     if (doc_unfit(src)) return NULL;
     ie_doc *d = ie_doc_new_infinite(clear);
     if (!d) return NULL;
+    d->local_only = src->local_only;
     bool ok = true;
     if (!ie_doc_layers_plain(src)) {
         layer_px *all = doc_compose_px(src, 0, src->list.count, true, IE_CH_COLOUR);
@@ -698,6 +699,7 @@ ie_doc *ie_doc_view_snapshot(ie_doc *d) {
         p.opacity = 1.0f; p.visible = true;
         out = ie_doc_new(w, h);
         if (out && !ie_doc_load_layer(out, &p, 0, 0, w, h, px)) { ie_doc_free(out); out = NULL; }
+        if (out) out->local_only = out->saved_local_only = d->local_only;
     }
     free(px);
     return out;

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(img_edit_modern VERSION 0.3.0 LANGUAGES C CXX)
+project(img_edit_modern VERSION 0.4.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
@@ -54,6 +54,10 @@ add_library(ie_core STATIC
 target_include_directories(ie_core PUBLIC include PRIVATE src/core)
 target_compile_options(ie_core PRIVATE ${IE_WARNINGS})
 
+if(IE_BUILD_TESTS)
+  enable_testing()
+endif()
+
 # ---- vendored codecs and model readers, kept apart so our warnings do not apply ----
 add_library(ie_stb STATIC src/core/stb_impl.c src/core/deflate.c src/core/truetype.c
   src/core/mesh_vendor.c third_party/ufbx/ufbx.c third_party/mikktspace/mikktspace.c)
@@ -67,6 +71,9 @@ if(UNIX)
   target_link_libraries(ie_core PUBLIC m ${CMAKE_DL_LIBS})
 endif()
 
+# ---- inference: job runner, model host and bundled providers ----
+include(cmake/ai.cmake)
+
 # ---- example provider plugin ----
 add_library(ie_classic_maps MODULE plugins/classic_maps/classic_maps.c)
 target_include_directories(ie_classic_maps PRIVATE include)
@@ -78,7 +85,6 @@ endif()
 
 # ---- tests ----
 if(IE_BUILD_TESTS)
-  enable_testing()
   add_executable(ie_tests tests/test_main.c)
   target_link_libraries(ie_tests PRIVATE ie_core)
   target_compile_options(ie_tests PRIVATE ${IE_WARNINGS})
@@ -152,18 +158,26 @@ if(IE_BUILD_APP)
     endif()
 
     add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c
-      src/app/edit_tools.cpp src/app/fonts.c src/app/material_ws.cpp src/app/bake_job.c)
+      src/app/edit_tools.cpp src/app/fonts.c src/app/material_ws.cpp src/app/bake_job.c
+      src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c)
     target_compile_options(img_edit_modern PRIVATE ${IE_WARNINGS})
     target_compile_definitions(img_edit_modern PRIVATE IE_VERSION="${PROJECT_VERSION}-alpha")
-    target_link_libraries(img_edit_modern PRIVATE ie_core ie_render3d ie_imgui SDL3::SDL3)
+    target_link_libraries(img_edit_modern PRIVATE ie_core ie_infer ie_yyjson ie_render3d ie_imgui SDL3::SDL3)
+    add_dependencies(img_edit_modern ${IE_PROVIDER_TARGETS})
     if(MINGW)
       target_link_options(img_edit_modern PRIVATE -static)
     endif()
     if(APPLE)
       set_target_properties(img_edit_modern PROPERTIES MACOSX_BUNDLE ON)
+      target_link_libraries(img_edit_modern PRIVATE "-framework Security" "-framework CoreFoundation")
+      set(IE_DATA_DIR img_edit_modern.app/Contents/Resources)
+    else()
+      set(IE_DATA_DIR .)
     endif()
     install(TARGETS img_edit_modern RUNTIME DESTINATION . BUNDLE DESTINATION .)
-    install(FILES LICENSE THIRD_PARTY.md docs/ALPHA_TESTING.md DESTINATION .)
+    install(TARGETS ${IE_PROVIDER_TARGETS} LIBRARY DESTINATION ${IE_DATA_DIR}/plugins RUNTIME DESTINATION ${IE_DATA_DIR}/plugins)
+    install(FILES data/ai_models.json DESTINATION ${IE_DATA_DIR})
+    install(FILES LICENSE THIRD_PARTY.md docs/ALPHA_TESTING.md docs/AI_MODELS.md docs/AI_SERVER.md DESTINATION .)
   else()
     message(FATAL_ERROR "SDL3 not found. Install it, set IE_FETCH_DEPS=ON, or set IE_BUILD_APP=OFF.")
   endif()

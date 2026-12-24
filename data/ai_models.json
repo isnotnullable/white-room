@@ -1,0 +1,37 @@
+// Open-weight models the editor knows how to run. The editor ships none of
+// them; "Get" in AI > Models and keys downloads one after showing its licence.
+// To add your own, put a models.json like this into the models folder.
+// The fields are explained in docs/AI_MODELS.md.
+{
+  "models": [
+    {
+      "id": "lama-2025jan", "name": "LaMa inpainting", "task": "inpaint",
+      "file": "inpainting_lama_2025jan.onnx", "size": 512, "output_range": 255,
+      "license": "Apache-2.0", "license_url": "https://github.com/opencv/opencv_zoo/blob/main/models/inpainting_lama/LICENSE",
+      "url": "https://github.com/opencv/opencv_zoo/raw/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/inpainting_lama/inpainting_lama_2025jan.onnx",
+      "bytes": 92591623, "sha256": "7df918ac3921d3daf0aae1d219776cf0dc4e4935f035af81841b40adcf74fdf2"
+    },
+    {
+      "id": "realesr-general-x4v3", "name": "Real-ESRGAN general x4 v3", "task": "upscale",
+      "file": "realesr-general-x4v3.onnx", "scale": 4, "max_size": 512,
+      "license": "BSD-3-Clause", "license_url": "https://github.com/xinntao/Real-ESRGAN/blob/master/LICENSE",
+      // The author publishes a PyTorch file; tools/srvgg_to_onnx.py turns it into this one.
+      "source": "https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0",
+      "bytes": 4858598, "sha256": "afdd233ff39e2c3b10b4841b20a0853cafba2921e445bab6daef229cce2ed348"
+    },
+    {
+      "id": "u2netp", "name": "U2-Net small, background removal", "task": "background_removal",
+      "file": "u2netp.onnx", "size": 320, "mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225], "stretch_output": true,
+      "license": "Apache-2.0", "license_url": "https://github.com/xuebinqin/U-2-Net/blob/master/LICENSE",
+      "url": "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx",
+      "bytes": 4574861, "sha256": "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8"
+    },
+    {
+      "id": "midas-v2.1-small", "name": "MiDaS 2.1 small, depth", "task": "depth",
+      "file": "midas-v2.1-small.onnx", "size": 256, "mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225], "stretch_output": true,
+      "license": "MIT", "license_url": "https://github.com/isl-org/MiDaS/blob/master/LICENSE",
+      "url": "https://github.com/isl-org/MiDaS/releases/download/v2_1/model-small.onnx",
+      "bytes": 66764249, "sha256": "2d8c6cb8f415229daf1eb041024208e2608c9f98e17c81cc7c6ecb449c56fd58"
+    }
+  ]
+}

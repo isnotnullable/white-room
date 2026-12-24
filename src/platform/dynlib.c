@@ -10,7 +10,9 @@ static char g_err[256];
 
 ie_dynlib *ie_dynlib_open(const char *path) {
     wchar_t wide[1024];
-    HMODULE h = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, 1024) ? LoadLibraryW(wide) : NULL;
+    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, 1024);
+    for (int i = 0; i < n; i++) if (wide[i] == L'/') wide[i] = L'\\';     /* LoadLibrary insists */
+    HMODULE h = n > 0 ? LoadLibraryW(wide) : NULL;
     if (!h) {
         FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
                        GetLastError(), 0, g_err, (DWORD)sizeof g_err, NULL);

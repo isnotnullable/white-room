@@ -333,7 +333,8 @@ typedef struct tag {
     float opacity;
     bool visible, closing, selfclosing;
     /* Our own attributes, see encode_ora. */
-    bool wrap, pass_through, has_adjust, has_text, mask_off;
+    bool wrap, pass_through, has_adjust, has_text, mask_off, local_only;
+    const char *recipe, *recipe_end;     /* still escaped */
     char mask[64];
     long mask_x, mask_y;
     ie_adjust adjust;
@@ -458,6 +459,8 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
         else if (KEY("composite-op")) unescape(t->op, sizeof t->op, v, p);
         else if (KEY("visibility")) t->visible = strcmp(num, "hidden") != 0;
         else if (KEY("opacity")) t->opacity = (float)parse_num(num);
+        else if (KEY("iem:recipe")) { t->recipe = v; t->recipe_end = p; }
+        else if (KEY("iem:local-only")) t->local_only = num[0] == '1';
         else if (KEY("iem:wrap")) t->wrap = num[0] == '1';
         else if (KEY("w")) t->w = clamp_long(parse_num(num));
         else if (KEY("h")) t->h = clamp_long(parse_num(num));
@@ -535,6 +538,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
             if (!ie_doc_size_ok(t.w, t.h)) { set_err(err, errlen, "The project's canvas size, %ld x %ld, is not supported.", t.w, t.h); goto fail; }
             d = ie_doc_new((int)t.w, (int)t.h);
             if (!d || !ie_doc_set_wrap(d, t.wrap)) { set_err(err, errlen, "Out of memory."); goto fail; }
+            ie_doc_set_local_only(d, t.local_only);
         } else if (!strcmp(t.name, "stack")) {
             if (t.closing) { if (depth > 0) depth--; continue; }
             if (depth > 0) {                                 /* a group; the outermost stack is the image */
@@ -592,6 +596,11 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
                         (!t.has_text || ie_doc_load_text(d, &t.text));
         stbi_image_free(px);
         if (!ok) { set_err(err, errlen, "Out of memory."); goto fail; }
+        if (t.recipe) {
+            char *text = (char *)malloc(IE_RECIPE_MAX);
+            if (text) { unescape(text, IE_RECIPE_MAX, t.recipe, t.recipe_end); ie_doc_load_recipe(d, ie_doc_layer_count(d) - 1, text); }
+            free(text);
+        }
         if (t.mask[0] && labs(t.mask_x + refs[i].x) <= IE_DOC_MAX_SIDE * 4 && labs(t.mask_y + refs[i].y) <= IE_DOC_MAX_SIDE * 4 &&
             !load_mask(d, data, len, &t, refs[i].x, refs[i].y, err, errlen)) goto fail;
     }
@@ -788,7 +797,9 @@ static void buf_num(ie_buf *b, double v) {
 static void own_attributes(ie_buf *b, const ie_doc *d, int i) {
     const ie_layer_props *p = ie_doc_layer(d, i);
     const ie_text *t = ie_doc_text(d, i);
+    const char *recipe = ie_doc_layer_recipe(d, i);
     char s[96];
+    if (recipe) { buf_str(b, " iem:recipe=\""); xml_escape(b, recipe); buf_str(b, "\""); }
     if (ie_doc_layer_kind(d, i) == IE_LAYER_ADJUST) {
         const ie_adjust *a = &p->adjust;
         const int n = a->type == IE_ADJUST_CURVES ? a->npts * 2 : 5;
@@ -834,8 +845,8 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
         free(t);
     }
     free(flat);
-    snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" xmlns:iem=\"urn:img-edit-modern:1\" w=\"%d\" h=\"%d\"%s>\n <stack>\n", w, h,
-             ie_doc_mode(d) == IE_CANVAS_WRAP ? " iem:wrap=\"1\"" : "");
+    snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" xmlns:iem=\"urn:img-edit-modern:1\" w=\"%d\" h=\"%d\"%s%s>\n <stack>\n", w, h,
+             ie_doc_mode(d) == IE_CANVAS_WRAP ? " iem:wrap=\"1\"" : "", ie_doc_local_only(d) ? " iem:local-only=\"1\"" : "");
     buf_str(&xml, line);
     int depth = 0;
     for (int i = ie_doc_layer_count(d) - 1; ok && i >= 0; i--) {

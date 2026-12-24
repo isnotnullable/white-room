@@ -9,12 +9,14 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 
+#include "ai_ui.h"
 #include "canvas.h"
 #include "edit_tools.h"
 #include "files.h"
 #include "material_ws.h"
 #include "ie/ie_doc.h"
 #include "ie/ie_io.h"
+#include "ie/ie_run.h"
 
 #ifndef IE_VERSION
 #define IE_VERSION "dev"
@@ -23,7 +25,7 @@
 
 enum Tool { TOOL_BRUSH, TOOL_ERASER, TOOL_FILL, TOOL_PICKER, TOOL_PAN,
             TOOL_EDIT, /* the first tool of edit_tools.h; the others follow in its order */
-            TOOL_COUNT = TOOL_EDIT + ED_TOOL_COUNT };
+            TOOL_MASK = TOOL_EDIT + ED_TOOL_COUNT, TOOL_COUNT };
 static const struct { const char *name, *key, *help; } TOOLS[TOOL_COUNT] = {
     { "Brush",  "B", "Paint on the active layer" },
     { "Eraser", "E", "Make the active layer transparent" },
@@ -40,11 +42,12 @@ static const struct { const char *name, *key, *help; } TOOLS[TOOL_COUNT] = {
     { "Gradient",  "D", "Drag out a blend between two colours" },
     { "Clone",     "S", "Paint with pixels from another place. Alt+click sets the place" },
     { "Text",      "X", "Write text, or click a text to change it" },
+    { "AI mask", "K", "Mark the area that the AI tools should replace" },
 };
 static const char *const BLENDS[IE_BLEND_COUNT] = { "Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten" };
 
 /* What to do once unsaved changes have been dealt with. */
-enum Next { NEXT_NONE, NEXT_NEW, NEXT_OPEN, NEXT_OPEN_PATH, NEXT_INFINITE, NEXT_QUIT };
+enum Next { NEXT_NONE, NEXT_NEW, NEXT_OPEN, NEXT_OPEN_PATH, NEXT_INFINITE, NEXT_AI_RESULT, NEXT_QUIT };
 enum Dialog { DIALOG_NONE, DIALOG_OPEN, DIALOG_SAVE, DIALOG_IMPORT };
 enum Popup { POPUP_NONE, POPUP_NEW, POPUP_UNSAVED, POPUP_ERROR, POPUP_PATH, POPUP_OVERWRITE, POPUP_ABOUT };
 
@@ -68,6 +71,8 @@ struct App {
     float    mx, my;               /* mouse, in window coordinates */
     float    pen_pressure;
     float    canvas_share;         /* the rest of the area is the material workspace */
+    bool     masking;              /* painting the mask, from (mask_x, mask_y) */
+    double   mask_x, mask_y;
     bool     panning, space, picking, fit_wanted, popup_open;
     int      cursor;
 
@@ -129,7 +134,7 @@ static void update_title(App *a) {
     if (SDL_strcmp(t, last) != 0) { SDL_SetWindowTitle(a->win, t); SDL_strlcpy(last, t, sizeof last); }
 }
 
-static EditTool edit_tool(Tool t) { return t >= TOOL_EDIT ? (EditTool)(t - TOOL_EDIT) : ED_NONE; }
+static EditTool edit_tool(Tool t) { return t >= TOOL_EDIT && t != TOOL_MASK ? (EditTool)(t - TOOL_EDIT) : ED_NONE; }
 
 static void pick_tool(App *a, Tool t) {
     if (ie_doc_in_stroke(a->doc)) return;
@@ -147,7 +152,8 @@ static void use_doc(App *a, ie_doc *d, const char *path) {
     set_path(&a->path, path);
     a->simplified = false;
     a->rename = -1;
-    a->picking = a->panning = false;
+    a->picking = a->panning = a->masking = false;
+    ai_ui_doc_replaced();
     canvas_reset(a->view);
     matws_document_changed(a->material, d);
     if (endless(a) && a->tool >= TOOL_EDIT) pick_tool(a, TOOL_BRUSH);
@@ -309,6 +315,7 @@ static void do_next(App *a) {
     case NEXT_NEW:  a->want_popup = POPUP_NEW; break;
     case NEXT_OPEN: start_dialog(a, DIALOG_OPEN); break;
     case NEXT_OPEN_PATH: if (a->next_path) open_path(a, a->next_path); set_path(&a->next_path, NULL); break;
+    case NEXT_AI_RESULT: if (ie_doc *d = ai_ui_take_doc()) { use_doc(a, d, NULL); set_status(a, "Opened the result. It is not saved yet."); } break;
     case NEXT_INFINITE: make_infinite(a); break;
     case NEXT_QUIT: a->running = false; break;
     case NEXT_NONE: break;
@@ -417,10 +424,16 @@ static void canvas_press(App *a, const SDL_MouseButtonEvent *b, float pressure) 
         pick_at(a, b->x, b->y);
         return;
     }
-    if (a->tool >= TOOL_EDIT) { ed_press(a->ed, b->x, b->y, SDL_GetModState(), pressure); return; }
-    if (!paint_target_ok(a)) return;
+    if (a->tool >= TOOL_EDIT && a->tool != TOOL_MASK) { ed_press(a->ed, b->x, b->y, SDL_GetModState(), pressure); return; }
     double x, y;
     doc_pos(a, b->x, b->y, &x, &y);
+    if (a->tool == TOOL_MASK) {
+        a->masking = true;
+        a->mask_x = x; a->mask_y = y;
+        ai_ui_mask_stroke(a->doc, x, y, x, y, a->brush.size, (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
+        return;
+    }
+    if (!paint_target_ok(a)) return;
     if (a->tool == TOOL_FILL) {
         const uint8_t c[4] = { to_byte(a->colour[0]), to_byte(a->colour[1]), to_byte(a->colour[2]), to_byte(a->brush.opacity) };
         x = SDL_floor(x); y = SDL_floor(y);
@@ -521,6 +534,7 @@ static void key_down(App *a, const SDL_KeyboardEvent *e) {
     case SDLK_G: pick_tool(a, TOOL_FILL); break;
     case SDLK_I: pick_tool(a, TOOL_PICKER); break;
     case SDLK_H: pick_tool(a, TOOL_PAN); break;
+    case SDLK_K: pick_tool(a, TOOL_MASK); break;
     case SDLK_R: case SDLK_O: case SDLK_L: case SDLK_W: case SDLK_V: case SDLK_T: case SDLK_C: case SDLK_D: case SDLK_S: case SDLK_X:
         for (int i = TOOL_EDIT; i < TOOL_COUNT; i++) if (TOOLS[i].key[0] - 'A' + 'a' == (int)e->key) pick_tool(a, (Tool)i);
         break;
@@ -551,7 +565,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         /* The button release may never arrive. Keep what was painted. */
         ie_doc_stroke_end(a->doc);
         if (ed_dragging(a->ed)) ed_release(a->ed);
-        a->panning = a->picking = a->space = false;
+        a->panning = a->picking = a->masking = a->space = false;
         break;
     case SDL_EVENT_DROP_FILE:
         if (e->drop.data && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE) {
@@ -570,7 +584,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         a->mx = e->button.x; a->my = e->button.y;
-        if (in_canvas(a, e->button.x, e->button.y) && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE)
+        if (in_canvas(a, e->button.x, e->button.y) && !ai_ui_covers(e->button.x, e->button.y) && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE)
             canvas_press(a, &e->button, e->button.which == SDL_PEN_MOUSEID ? a->pen_pressure : 1.0f);
         break;
     case SDL_EVENT_MOUSE_MOTION: {
@@ -578,6 +592,12 @@ static void handle_event(App *a, const SDL_Event *e) {
         a->mx = e->motion.x; a->my = e->motion.y;
         if (a->panning) canvas_pan(a->view, a->doc, e->motion.xrel * k, e->motion.yrel * k);
         else if (a->picking) pick_at(a, e->motion.x, e->motion.y);
+        else if (a->masking) {
+            double x, y;
+            doc_pos(a, e->motion.x, e->motion.y, &x, &y);
+            ai_ui_mask_stroke(a->doc, a->mask_x, a->mask_y, x, y, a->brush.size, (SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
+            a->mask_x = x; a->mask_y = y;
+        }
         else if (ed_dragging(a->ed)) ed_motion(a->ed, e->motion.x, e->motion.y, SDL_GetModState());
         else if (ie_doc_in_stroke(a->doc)) {
             double x, y;
@@ -587,11 +607,11 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     }
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (e->button.button == SDL_BUTTON_LEFT) { ie_doc_stroke_end(a->doc); if (ed_dragging(a->ed)) ed_release(a->ed); a->picking = false; }
+        if (e->button.button == SDL_BUTTON_LEFT) { ie_doc_stroke_end(a->doc); if (ed_dragging(a->ed)) ed_release(a->ed); a->picking = a->masking = false; }
         if (e->button.button == SDL_BUTTON_LEFT || e->button.button == SDL_BUTTON_MIDDLE) a->panning = false;
         break;
     case SDL_EVENT_MOUSE_WHEEL:
-        if (in_canvas(a, e->wheel.mouse_x, e->wheel.mouse_y) && !a->popup_open && !ie_doc_in_stroke(a->doc) && !ed_dragging(a->ed)) {
+        if (in_canvas(a, e->wheel.mouse_x, e->wheel.mouse_y) && !ai_ui_covers(e->wheel.mouse_x, e->wheel.mouse_y) && !a->popup_open && !ie_doc_in_stroke(a->doc) && !ed_dragging(a->ed)) {
             const float k = density(a);
             canvas_zoom_by(a->view, a->doc, SDL_pow(1.2, (double)e->wheel.y),
                             e->wheel.mouse_x * k, e->wheel.mouse_y * k);
@@ -654,6 +674,7 @@ static void menu_bar(App *a) {
     ImGui::BeginDisabled(!idle);
     ed_select_menu(a->ed);
     ImGui::EndDisabled();
+    ai_ui_menu(a->doc);
     if (ImGui::BeginMenu("View")) {
         if (ImGui::MenuItem("Fit in window", "Ctrl+0")) a->fit_wanted = true;
         if (ImGui::MenuItem("Actual size", "Ctrl+1")) canvas_actual_size(a->view, a->doc);
@@ -717,6 +738,10 @@ static void colour_and_brush(App *a) {
         break;
     case TOOL_PICKER: ImGui::TextWrapped("Click the image to take a colour."); break;
     case TOOL_PAN: ImGui::TextWrapped("Drag to move. Scroll to zoom."); break;
+    case TOOL_MASK:
+        ImGui::SliderFloat("Size", &a->brush.size, 1.0f, 1000.0f, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        ai_ui_mask_options(a->doc);
+        break;
     default: ed_options(a->ed); break;
     }
     ImGui::PopItemWidth();
@@ -803,7 +828,8 @@ static void layer_panel(App *a) {
                         SDL_strlcpy(a->rename_text, q.name, sizeof a->rename_text);
                     }
                 }
-                ImGui::SetItemTooltip("Double-click to rename");
+                const char *recipe = ie_doc_layer_recipe(d, i);
+                ImGui::SetItemTooltip("%s%sDouble-click to rename", recipe ? ai_ui_recipe_text(recipe) : "", recipe ? "\n" : "");
                 ed_row_end(a->ed, i);
             }
             ImGui::PopID();
@@ -922,12 +948,12 @@ static void popups(App *a) {
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_ABOUT], NULL, fl)) {
         ImGui::Text("%s %s   (graphics: %s)", APP_NAME, IE_VERSION, SDL_GetRendererName(a->ren));
-        ImGui::TextUnformatted("MIT licence. Uses SDL3, Dear ImGui, stb, cgltf, ufbx and MikkTSpace.");
+        ImGui::TextUnformatted("MIT licence. Uses SDL3, Dear ImGui, stb, cgltf, ufbx, MikkTSpace and yyjson.");
         ImGui::SeparatorText("Shortcuts");
         static const char *const KEYS[][2] = {
             { "B  E  G  I  H", "Brush, eraser, fill, picker, pan" },
             { "R  O  L  W", "Select: rectangle, ellipse, lasso, wand" }, { "V  T  C", "Move, transform, crop" },
-            { "D  S  X", "Gradient, clone, text" }, { "Shift, Ctrl", "Add to, subtract from the selection" },
+            { "D  S  X  K", "Gradient, clone, text, AI mask" }, { "Shift, Ctrl", "Add to, subtract from the selection" },
             { "Ctrl+A, D, Shift+I", "Select all, none, invert" }, { "Ctrl+C, X, V", "Copy, cut, paste as layer" },
             { "Ctrl+J, Ctrl+G", "Copy to new layer, group" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
@@ -959,6 +985,8 @@ static void set_cursor(App *a, bool over) {
     }
     if (cur[want]) SDL_SetCursor(cur[want]);
 }
+
+static void settle(void *user) { ed_settle(((App *)user)->ed); }
 
 /* Build and draw one frame. Returns true when another one is needed soon. */
 static bool frame(App *a) {
@@ -995,6 +1023,9 @@ static bool frame(App *a) {
     const bool moving = matws_frame(a->material, &mat, a->area);
     popups(a);
     ed_popups(a->ed);
+    ai_ui_windows(a->doc, a->dialog == DIALOG_NONE && !a->save_path && a->want_popup == POPUP_NONE && !ed_dragging(a->ed),
+                  ed_pending(a->ed), settle, a);
+    if (const char *text = ai_ui_status()) set_status(a, "%s", text);
     a->popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
     const float share = matws_canvas_share(a->material);
@@ -1015,7 +1046,8 @@ static bool frame(App *a) {
     set_cursor(a, over);
     ed_update(a->ed, !a->popup_open && a->dialog == DIALOG_NONE && !a->save_path && !matws_waiting(a->material));
     ed_overlay(a->ed, a->mx, a->my, over);
-    if ((over || ie_doc_in_stroke(a->doc)) && !a->panning && (a->tool == TOOL_BRUSH || a->tool == TOOL_ERASER || edit_tool(a->tool) == ED_CLONE)) {
+    if ((over || ie_doc_in_stroke(a->doc)) && !a->panning &&
+        (a->tool == TOOL_BRUSH || a->tool == TOOL_ERASER || a->tool == TOOL_MASK || edit_tool(a->tool) == ED_CLONE)) {
         /* Outline of the brush, dark and light so it shows on any colour. */
         const float r = (float)(a->brush.size * 0.5 * (endless(a) ? 1.0 : canvas_zoom(a->view, a->doc))) / k;
         ImDrawList *dl = ImGui::GetBackgroundDrawList();
@@ -1032,6 +1064,7 @@ static bool frame(App *a) {
     SDL_SetRenderDrawColor(a->ren, 43, 43, 46, 255);
     SDL_RenderClear(a->ren);
     const bool pending = canvas_draw(a->view, a->doc);
+    ai_ui_draw(a->view, a->doc, SDL_FRect{ SDL_roundf(a->area.x * k), SDL_roundf(a->area.y * k), SDL_roundf(a->area.w * k), SDL_roundf(a->area.h * k) });
     ed_draw_selection(a->ed);
     SDL_SetRenderScale(a->ren, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), a->ren);
@@ -1060,6 +1093,8 @@ static int fatal(const char *what) {
 }
 
 int main(int argc, char **argv) {
+    /* Models run in a second process of this program, see src/infer/host.c. */
+    if (argc > 1 && !SDL_strcmp(argv[1], "--ai-host")) return ie_host_main();
     const char *file = NULL, *driver = NULL;
     for (int i = 1; i < argc; i++) {
         if (!SDL_strcmp(argv[i], "--renderer") && i + 1 < argc) driver = argv[++i];
@@ -1112,6 +1147,7 @@ int main(int argc, char **argv) {
     host.fit_wanted = &a->fit_wanted; host.tool = ED_NONE;
     a->ed = ed_new(&host);
     if (!a->ed) return fatal("Out of memory.");
+    ai_ui_init(a->ren);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -1135,6 +1171,10 @@ int main(int argc, char **argv) {
         if (!a->running) break;
         if (frame(a)) frames = 3; else frames--;
         if (a->save_path) { write_now(a); frames = 3; }
+        if (ai_ui_doc_wanted() && a->dialog == DIALOG_NONE && !a->popup_open && a->want_popup == POPUP_NONE) {
+            request(a, NEXT_AI_RESULT, NULL);
+            frames = 3;
+        }
         /* Dear ImGui may hold typed keys back for the next frame. */
         if (ImGui::GetCurrentContext()->InputEventsQueue.Size > 0) frames = SDL_max(frames, 2);
         if (a->quit_wanted && a->dialog == DIALOG_NONE && !a->popup_open && a->want_popup == POPUP_NONE) {
@@ -1145,6 +1185,7 @@ int main(int argc, char **argv) {
     }
 
     matws_free(a->material);
+    ai_ui_shutdown();
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();

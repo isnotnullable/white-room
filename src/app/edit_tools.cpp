@@ -334,6 +334,8 @@ void ed_settle(Editor *e) {
     text_end(e);
 }
 
+bool ed_pending(const Editor *e) { return e->drag != DRAG_NONE || e->text_on || (e->s.on && session_changed(&e->s)); }
+
 bool ed_abort(Editor *e) {
     const bool busy = e->drag != DRAG_NONE || e->crop_on || e->text_on || (e->s.on && session_changed(&e->s));
     e->drag = DRAG_NONE;

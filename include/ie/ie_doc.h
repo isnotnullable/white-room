@@ -83,6 +83,28 @@ bool        ie_doc_load_layer(ie_doc *d, const ie_layer_props *p, int x, int y,
                               int w, int h, const uint8_t *rgba);
 bool        ie_doc_load_solid_layer(ie_doc *d, const char *name, const uint8_t rgba[4]);
 
+/* ---- layers made by a model ---- */
+#define IE_RECIPE_MAX 8192
+typedef struct ie_generated {
+    const char    *name;
+    const char    *recipe;     /* JSON text: model, prompt, seed and so on; may be NULL */
+    bool           hidden;
+    int            x, y, w, h;
+    const uint8_t *rgba;
+} ie_generated;
+
+/* Adds all of them above the active layer as one undo step. With hide_others
+ * every other layer is hidden in the same step. */
+bool        ie_doc_add_generated(ie_doc *d, const ie_generated *g, int count, bool hide_others, const char *label);
+/* The recipe a layer was made with, or NULL. It is saved in .ora projects. */
+const char *ie_doc_layer_recipe(const ie_doc *d, int i);
+bool        ie_doc_load_recipe(ie_doc *d, int i, const char *recipe);  /* for file loaders */
+
+/* Whether this document's pixels must stay on this computer. Saved in .ora
+ * projects, not part of the undo history. */
+bool        ie_doc_local_only(const ie_doc *d);
+void        ie_doc_set_local_only(ie_doc *d, bool on);
+
 /* ---- painting on the active layer ---- */
 bool        ie_doc_stroke_begin(ie_doc *d, const ie_brush *b, double x, double y, float pressure);
 void        ie_doc_stroke_to(ie_doc *d, double x, double y, float pressure);
@@ -116,6 +138,7 @@ const char *ie_doc_undo_label(const ie_doc *d);
 /* True when the document differs from the state last marked as saved. */
 bool        ie_doc_modified(const ie_doc *d);
 void        ie_doc_mark_saved(ie_doc *d);
+void        ie_doc_mark_unsaved(ie_doc *d);      /* content that no file holds yet */
 void        ie_doc_set_undo_budget(ie_doc *d, size_t bytes);
 
 /* ---- composited result ---- */
