@@ -246,7 +246,9 @@ if(IE_BUILD_APP)
     if(APPLE)
       # Apple silicon starts only signed programs. This signature names nobody;
       # it has to come last, as it covers the plugins and data in the bundle.
-      install(CODE "execute_process(COMMAND codesign --force --deep --sign - \"\${CMAKE_INSTALL_PREFIX}/White Room.app\" COMMAND_ERROR_IS_FATAL ANY)")
+      install(CODE [[
+        get_filename_component(app "${CMAKE_INSTALL_PREFIX}/White Room.app" ABSOLUTE)
+        execute_process(COMMAND codesign --force --deep --sign - "${app}" COMMAND_ERROR_IS_FATAL ANY)]])
     endif()
   else()
     message(FATAL_ERROR "SDL3 not found. Install it, set IE_FETCH_DEPS=ON, or set IE_BUILD_APP=OFF.")

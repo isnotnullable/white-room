@@ -34,6 +34,13 @@ jobs:
         run: |
           cmake --install build --config Release --prefix whiteroom
           tar czf whiteroom-${{ matrix.os }}.tar.gz whiteroom
+      - name: Start the app with Metal
+        if: runner.os == 'macOS'
+        run: |
+          codesign --verify --deep --strict "whiteroom/White Room.app"
+          lipo -info "whiteroom/White Room.app/Contents/MacOS/White Room"
+          "whiteroom/White Room.app/Contents/MacOS/White Room" --renderer metal --startup-time start.txt
+          cat start.txt
       - uses: actions/upload-artifact@v4
         with:
           name: whiteroom-${{ matrix.os }}
