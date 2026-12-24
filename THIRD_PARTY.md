@@ -4,7 +4,9 @@
 | --- | --- | --- | --- |
 | SDL | 3.4.22 | zlib | fetched at configure time, or installed |
 | Dear ImGui | 1.93.1 | MIT | `third_party/imgui` |
-| stb_image, stb_image_write | as vendored | MIT or public domain | `third_party/stb` |
+| ProggyClean and ProggyForever fonts | inside Dear ImGui | MIT | `third_party/imgui/imgui_draw.cpp` |
+| stb_rect_pack, stb_textedit, stb_truetype | inside Dear ImGui | MIT or public domain | `third_party/imgui` |
+| stb_image, stb_image_write | 2.34 and 1.19 | MIT or public domain | `third_party/stb` |
 
 ## SDL
 ```
@@ -52,6 +54,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Fonts inside Dear ImGui
+
+ProggyClean: MIT, Copyright (c) 2004, 2005 Tristan Grimmer.
+ProggyForever: MIT, Copyright (c) 2026 Disco Hello, Copyright (c) 2019, 2023
+Tristan Grimmer. The MIT terms are the same as printed above.
 
 ## stb
 ```

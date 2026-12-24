@@ -34,8 +34,9 @@ bool        ie_undo_in_transaction(const ie_undo *u);
  * key is touched. Use this instead of ie_tile_store_write for undoable edits. */
 void       *ie_undo_write_tile(ie_undo *u, ie_tile_store *s, ie_tile_key k);
 
-/* Record a structural edit that has already been applied. */
-void        ie_undo_record_command(ie_undo *u, const ie_undo_command *cmd, void *data);
+/* Record a structural edit. On failure `data` is freed and nothing is recorded,
+ * so call this before changing anything. */
+bool        ie_undo_record_command(ie_undo *u, const ie_undo_command *cmd, void *data);
 
 bool        ie_undo_undo(ie_undo *u);
 bool        ie_undo_redo(ie_undo *u);

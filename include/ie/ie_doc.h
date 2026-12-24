@@ -47,6 +47,8 @@ int         ie_doc_height(const ie_doc *d);
 int                   ie_doc_layer_count(const ie_doc *d);
 const ie_layer_props *ie_doc_layer(const ie_doc *d, int i);
 const ie_tile_store  *ie_doc_layer_store(const ie_doc *d, int i);
+/* One visible, opaque-mode layer: a flat image can hold all of it. */
+bool                  ie_doc_is_flat(const ie_doc *d);
 int                   ie_doc_active(const ie_doc *d);   /* -1 when there are no layers */
 void                  ie_doc_set_active(ie_doc *d, int i);
 
@@ -58,7 +60,10 @@ bool        ie_doc_add_image_layer(ie_doc *d, const char *name, int x, int y,
 bool        ie_doc_delete_layer(ie_doc *d, int i);                /* keeps the last layer */
 bool        ie_doc_duplicate_layer(ie_doc *d, int i);
 bool        ie_doc_move_layer(ie_doc *d, int from, int to);
-bool        ie_doc_merge_down(ie_doc *d, int i);                  /* i is merged into i-1 */
+/* Merge layer i into i-1. Only done when the result looks the same as before;
+ * can_merge_down says whether it would. */
+bool        ie_doc_can_merge_down(const ie_doc *d, int i);
+bool        ie_doc_merge_down(ie_doc *d, int i);
 bool        ie_doc_set_props(ie_doc *d, int i, const ie_layer_props *p, const char *label);
 
 /* Live property changes, for sliders: preview as often as needed, then commit

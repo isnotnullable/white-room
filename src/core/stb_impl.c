@@ -10,6 +10,10 @@
 #define STBI_MAX_DIMENSIONS 16384
 #include "stb/stb_image.h"
 
+/* stb's own compressor keeps writing after a failed allocation, so PNG data
+ * goes through ours. */
+#include "deflate.h"
+#define STBIW_ZLIB_COMPRESS ie_zlib_compress
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STBI_WRITE_NO_STDIO
 #include "stb/stb_image_write.h"

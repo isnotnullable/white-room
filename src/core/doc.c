@@ -168,6 +168,22 @@ static bool composite_tile(ie_doc *d, int tx, int ty) {
     return true;
 }
 
+/* When the finer level has an odd size, half of the last pixel here lies
+ * outside the canvas. Do not let that half count as transparent. */
+static bool fix_edge(ie_doc *d, int l, int tx, int ty) {
+    const int fw = (d->w + (1 << (l - 1)) - 1) >> (l - 1), fh = (d->h + (1 << (l - 1)) - 1) >> (l - 1);
+    const int ex = (fw & 1) ? fw / 2 - tx * IE_TILE_SIZE : -1, ey = (fh & 1) ? fh / 2 - ty * IE_TILE_SIZE : -1;
+    const bool cx = ex >= 0 && ex < IE_TILE_SIZE, cy = ey >= 0 && ey < IE_TILE_SIZE;
+    if ((!cx && !cy) || !ie_tile_store_get(d->view, ie_key(-l, tx, ty))) return true;
+    uint8_t *p = (uint8_t *)ie_tile_store_write(d->view, ie_key(-l, tx, ty));
+    if (!p) return false;
+    for (int i = 0; i < IE_TILE_SIZE; i++) {
+        if (cx) { uint8_t *a = p + (i * IE_TILE_SIZE + ex) * 4 + 3; *a = (uint8_t)(*a > 127 ? 255 : *a * 2); }
+        if (cy) { uint8_t *a = p + (ey * IE_TILE_SIZE + i) * 4 + 3; *a = (uint8_t)(*a > 127 ? 255 : *a * 2); }
+    }
+    return true;
+}
+
 bool ie_doc_view_prepare(ie_doc *d, int level, int tx, int ty, int *budget) {
     const int l = -level;
     if (l < 0 || l >= d->nlevels) return true;
@@ -184,6 +200,7 @@ bool ie_doc_view_prepare(ie_doc *d, int level, int tx, int ty, int *budget) {
             if (!ie_doc_view_prepare(d, level + 1, tx * 2 + (q & 1), ty * 2 + (q >> 1), budget))
                 return false;
         if (!ie_tile_store_build_parent(d->view, ie_key(level, tx, ty))) return false;
+        if (!fix_edge(d, l, tx, ty)) return false;
     }
     v->valid[i] = 1;
     return true;
@@ -255,6 +272,11 @@ void ie_doc_free(ie_doc *d) {
 int ie_doc_width(const ie_doc *d)  { return d->w; }
 int ie_doc_height(const ie_doc *d) { return d->h; }
 int ie_doc_layer_count(const ie_doc *d) { return d->list.count; }
+bool ie_doc_is_flat(const ie_doc *d) {
+    if (d->list.count != 1) return false;
+    const ie_layer_props *p = &d->list.items[0].props;
+    return p->visible && p->opacity >= 1.0f && p->blend == IE_BLEND_NORMAL;
+}
 int ie_doc_active(const ie_doc *d) { return d->list.active; }
 
 static bool valid_index(const ie_doc *d, int i) { return i >= 0 && i < d->list.count; }
@@ -294,26 +316,24 @@ static void list_cmd_free(void *p) {
 
 static const ie_undo_command LIST_CMD = { list_cmd_swap, list_cmd_swap, list_cmd_free };
 
-/* Start a structural edit. The command is allocated up front so that nothing
- * can fail between changing the document and recording the change. */
-static list_cmd *edit_begin(ie_doc *d) {
-    if (d->stroke) return NULL;
+/* Start a structural edit. The current list goes into the history first, so
+ * nothing can fail between changing the document and recording the change,
+ * and edit_abort brings that list back. */
+static bool edit_begin(ie_doc *d, const char *label) {
+    if (d->stroke) return false;
     ie_doc_commit_preview(d, NULL);
     list_cmd *c = (list_cmd *)calloc(1, sizeof *c);
-    if (!c) return NULL;
+    if (!c) return false;
     c->doc = d;
-    if (!list_copy(&c->other, &d->list)) { free(c); return NULL; }
-    return c;
-}
-
-static bool edit_abort(list_cmd *c) { list_cmd_free(c); return false; }
-
-static bool edit_commit(ie_doc *d, list_cmd *c, const char *label) {
+    if (!list_copy(&c->other, &d->list)) { free(c); return false; }
     ie_undo_begin(d->undo, label);
-    ie_undo_record_command(d->undo, &LIST_CMD, c);
-    ie_undo_end(d->undo);
-    return true;
+    if (ie_undo_record_command(d->undo, &LIST_CMD, c)) return true;
+    ie_undo_cancel(d->undo);
+    return false;
 }
+
+static bool edit_abort(ie_doc *d) { ie_undo_cancel(d->undo); return false; }
+static bool edit_commit(ie_doc *d) { ie_undo_end(d->undo); return true; }
 
 /* ---- layer operations ---- */
 
@@ -347,12 +367,11 @@ static bool fill_store(ie_doc *d, layer_px *px, int x0, int y0, int w, int h, co
 }
 
 static bool insert_layer(ie_doc *d, layer_px *px, const ie_layer_props *p, int at, const char *label) {
-    list_cmd *c = edit_begin(d);
-    if (!c) return false;
-    if (!list_insert(&d->list, at, px, p)) return edit_abort(c);
+    if (!edit_begin(d, label)) return false;
+    if (!list_insert(&d->list, at, px, p)) return edit_abort(d);
     d->list.active = at;
     ie_tile_store_foreach(px->store, invalidate_visit, d);
-    return edit_commit(d, c, label);
+    return edit_commit(d);
 }
 
 bool ie_doc_add_layer(ie_doc *d, const char *name) {
@@ -419,12 +438,11 @@ bool ie_doc_load_solid_layer(ie_doc *d, const char *name, const uint8_t rgba[4])
 
 bool ie_doc_delete_layer(ie_doc *d, int i) {
     if (!valid_index(d, i) || d->list.count < 2) return false;
-    list_cmd *c = edit_begin(d);
-    if (!c) return false;
+    if (!edit_begin(d, "Delete layer")) return false;
     ie_tile_store_foreach(d->list.items[i].px->store, invalidate_visit, d);
     list_remove(&d->list, i);
     if (d->list.active > i || d->list.active >= d->list.count) d->list.active--;
-    return edit_commit(d, c, "Delete layer");
+    return edit_commit(d);
 }
 
 static void share_visit(ie_tile_key k, const ie_tile *t, void *user) {
@@ -447,8 +465,7 @@ bool ie_doc_duplicate_layer(ie_doc *d, int i) {
 
 bool ie_doc_move_layer(ie_doc *d, int from, int to) {
     if (!valid_index(d, from) || !valid_index(d, to) || from == to) return false;
-    list_cmd *c = edit_begin(d);
-    if (!c) return false;
+    if (!edit_begin(d, "Move layer")) return false;
     layer_item it = d->list.items[from];
     ie_tile_store_foreach(it.px->store, invalidate_visit, d);
     if (from < to) memmove(d->list.items + from, d->list.items + from + 1, (size_t)(to - from) * sizeof it);
@@ -457,7 +474,7 @@ bool ie_doc_move_layer(ie_doc *d, int from, int to) {
     if (d->list.active == from) d->list.active = to;
     else if (from < to && d->list.active > from && d->list.active <= to) d->list.active--;
     else if (from > to && d->list.active >= to && d->list.active < from) d->list.active++;
-    return edit_commit(d, c, "Move layer");
+    return edit_commit(d);
 }
 
 typedef struct merge_ctx {
@@ -502,14 +519,36 @@ static void merge_visit_upper(ie_tile_key k, const ie_tile *upper, void *user) {
     if (!ie_tile_store_get(m->out, k)) merge_visit(k, NULL, user);
 }
 
+typedef struct cover_ctx { const ie_tile_store *lower; bool ok; } cover_ctx;
+
+static void cover_visit(ie_tile_key k, const ie_tile *upper, void *user) {
+    cover_ctx *c = (cover_ctx *)user;
+    if (!c->ok) return;
+    const uint8_t *u = (const uint8_t *)ie_tile_data(upper);
+    const ie_tile *lt = ie_tile_store_get(c->lower, k);
+    const uint8_t *l = lt ? (const uint8_t *)ie_tile_data(lt) : NULL;
+    for (size_t i = 0; i < IE_TILE_PIXELS && c->ok; i++)
+        if (u[i * 4 + 3] && (!l || l[i * 4 + 3] != 255)) c->ok = false;
+}
+
+bool ie_doc_can_merge_down(const ie_doc *d, int i) {
+    if (!valid_index(d, i) || i < 1) return false;
+    const layer_item *up = &d->list.items[i], *lo = &d->list.items[i - 1];
+    if (!lo->props.visible) return false;
+    if (i == 1 || !up->props.visible) return true;     /* nothing below, or nothing to add */
+    if (lo->props.blend != IE_BLEND_NORMAL) return false;
+    if (up->props.blend == IE_BLEND_NORMAL) return true;
+    /* Other modes also react to what shows through the lower layer. */
+    cover_ctx c = { lo->px->store, lo->props.opacity >= 1.0f };
+    ie_tile_store_foreach(up->px->store, cover_visit, &c);
+    return c.ok;
+}
+
 bool ie_doc_merge_down(ie_doc *d, int i) {
     if (!valid_index(d, i) || i < 1) return false;
     ie_doc_commit_preview(d, NULL);
+    if (!ie_doc_can_merge_down(d, i)) return false;
     const layer_item *up = &d->list.items[i], *lo = &d->list.items[i - 1];
-    /* The result must be one layer that looks like the two did. That works
-     * when the lower layer is visible; its opacity is baked in, and its blend
-     * mode is kept for the merged layer. */
-    if (!lo->props.visible) return false;
     layer_px *px = layer_px_new();
     if (!px) return false;
     merge_ctx m;
@@ -518,15 +557,14 @@ bool ie_doc_merge_down(ie_doc *d, int i) {
     m.up = up->props; m.lo = lo->props; m.ok = true;
     ie_tile_store_foreach(lo->px->store, merge_visit, &m);
     if (m.up.visible) ie_tile_store_foreach(up->px->store, merge_visit_upper, &m);
-    list_cmd *c = m.ok ? edit_begin(d) : NULL;
-    if (!c) { layer_px_unref(px); return false; }
+    if (!m.ok || !edit_begin(d, "Merge down")) { layer_px_unref(px); return false; }
     ie_tile_store_foreach(px->store, invalidate_visit, d);
     layer_px_unref(d->list.items[i - 1].px);
     d->list.items[i - 1].px = px;
     d->list.items[i - 1].props.opacity = 1.0f;
     list_remove(&d->list, i);
     d->list.active = i - 1;
-    return edit_commit(d, c, "Merge down");
+    return edit_commit(d);
 }
 
 static bool props_equal(const ie_layer_props *a, const ie_layer_props *b) {
@@ -545,10 +583,9 @@ bool ie_doc_set_props(ie_doc *d, int i, const ie_layer_props *pin, const char *l
     if (!valid_index(d, i)) return false;
     ie_layer_props p = clean_props(pin);
     if (props_equal(&p, &d->list.items[i].props)) return true;
-    list_cmd *c = edit_begin(d);
-    if (!c) return false;
+    if (!edit_begin(d, label ? label : "Layer properties")) return false;
     apply_props(d, i, &p);
-    return edit_commit(d, c, label ? label : "Layer properties");
+    return edit_commit(d);
 }
 
 bool ie_doc_preview_props(ie_doc *d, int i, const ie_layer_props *pin) {
@@ -568,16 +605,22 @@ void ie_doc_commit_preview(ie_doc *d, const char *label) {
     bool same = d->preview_before.count == d->list.count;
     for (int i = 0; same && i < d->list.count; i++)
         same = props_equal(&d->preview_before.items[i].props, &d->list.items[i].props);
-    list_cmd *c = same ? NULL : (list_cmd *)calloc(1, sizeof *c);
-    if (c) {
-        c->doc = d;
-        c->other = d->preview_before;
-        edit_commit(d, c, label ? label : "Layer properties");
-    } else {
-        list_free(&d->preview_before);
-    }
+    layer_list before = d->preview_before;
     memset(&d->preview_before, 0, sizeof d->preview_before);
     d->preview_open = false;
+    if (same) { list_free(&before); return; }
+    /* Go back, record that state, then apply the new one. If recording fails
+     * the document simply stays as it was. */
+    layer_list after = d->list;
+    before.active = after.active;
+    d->list = before;
+    if (edit_begin(d, label ? label : "Layer properties")) {
+        layer_list t = d->list;
+        d->list = after;
+        after = t;
+        edit_commit(d);
+    } else invalidate_all(d);
+    list_free(&after);
 }
 
 /* ---- history ---- */

@@ -10,12 +10,14 @@
 #  define IE_ATOMIC_INC32(p) ((uint32_t)_InterlockedIncrement((volatile long *)(p)))
 #  define IE_ATOMIC_DEC32(p) ((uint32_t)_InterlockedDecrement((volatile long *)(p)))
 #  define IE_ATOMIC_LOAD32(p) ((uint32_t)_InterlockedOr((volatile long *)(p), 0))
-#  define IE_ATOMIC_ADD64(p, v) _InterlockedExchangeAdd64((volatile long long *)(p), (v))
+#  define IE_ATOMIC_ADD_LIVE(p, v) _InterlockedExchangeAdd((volatile long *)(p), (v))
+typedef long live_count;     /* the 64-bit intrinsic is missing on 32-bit x86 */
 #else
+typedef int64_t live_count;
 #  define IE_ATOMIC_INC32(p) __atomic_add_fetch((p), 1u, __ATOMIC_RELAXED)
 #  define IE_ATOMIC_DEC32(p) __atomic_sub_fetch((p), 1u, __ATOMIC_ACQ_REL)
 #  define IE_ATOMIC_LOAD32(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
-#  define IE_ATOMIC_ADD64(p, v) __atomic_fetch_add((p), (v), __ATOMIC_RELAXED)
+#  define IE_ATOMIC_ADD_LIVE(p, v) __atomic_fetch_add((p), (v), __ATOMIC_RELAXED)
 #endif
 
 struct ie_tile {
@@ -26,7 +28,7 @@ struct ie_tile {
 
 #define IE_TILE_HEADER 16u
 
-static int64_t g_live_tiles = 0;
+static live_count g_live_tiles = 0;
 
 size_t ie_format_bpp(ie_format fmt) {
     switch (fmt) {
@@ -49,7 +51,7 @@ ie_tile *ie_tile_new(ie_format fmt) {
     if (!t) return NULL;
     t->refcount = 1;
     t->fmt = fmt;
-    IE_ATOMIC_ADD64(&g_live_tiles, 1);
+    IE_ATOMIC_ADD_LIVE(&g_live_tiles, 1);
     return t;
 }
 
@@ -66,7 +68,7 @@ ie_tile *ie_tile_ref(ie_tile *t) {
 
 void ie_tile_unref(ie_tile *t) {
     if (t && IE_ATOMIC_DEC32(&t->refcount) == 0) {
-        IE_ATOMIC_ADD64(&g_live_tiles, -1);
+        IE_ATOMIC_ADD_LIVE(&g_live_tiles, -1);
         free(t);
     }
 }

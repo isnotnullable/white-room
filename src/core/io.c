@@ -121,14 +121,15 @@ static int jpeg_orientation(const uint8_t *d, size_t n) {
     return 1;
 }
 
-/* Returns a new upright image, or the input when nothing needs doing. */
+/* Returns a new upright image, the input when nothing needs doing, or NULL when
+ * memory runs out. Takes over src. */
 static uint8_t *apply_orientation(uint8_t *src, int *w, int *h, int o) {
     if (o <= 1) return src;
     const int sw = *w, sh = *h;
     const bool turn = o >= 5;
     const int dw = turn ? sh : sw, dh = turn ? sw : sh;
     uint8_t *dst = (uint8_t *)malloc((size_t)dw * (size_t)dh * 4);
-    if (!dst) return src;
+    if (!dst) { stbi_image_free(src); return NULL; }
     for (int y = 0; y < dh; y++) {
         for (int x = 0; x < dw; x++) {
             int sx = turn ? y : x, sy = turn ? x : y;
@@ -141,6 +142,20 @@ static uint8_t *apply_orientation(uint8_t *src, int *w, int *h, int o) {
     stbi_image_free(src);
     *w = dw; *h = dh;
     return dst;
+}
+
+/* PNG features that an 8-bit sRGB document drops. */
+static bool png_simplified(const uint8_t *d, size_t n) {
+    if (n < 33 || memcmp(d, "\x89PNG\r\n\x1a\n", 8) != 0) return false;
+    if (d[24] == 16) return true;
+    for (size_t p = 8; n - p >= 12;) {
+        const size_t len = (size_t)d[p] << 24 | (size_t)d[p + 1] << 16 | (size_t)d[p + 2] << 8 | d[p + 3];
+        const char *t = (const char *)d + p + 4;
+        if (!memcmp(t, "iCCP", 4) || !memcmp(t, "eXIf", 4) || !memcmp(t, "acTL", 4)) return true;
+        if (len > n - p - 12) break;
+        p += 12 + len;
+    }
+    return false;
 }
 
 static uint8_t *decode_flat(const uint8_t *data, size_t len, int *w, int *h, char *err, size_t errlen) {
@@ -157,13 +172,18 @@ static uint8_t *decode_flat(const uint8_t *data, size_t len, int *w, int *h, cha
                 *w, *h, IE_DOC_MAX_SIDE, IE_DOC_MAX_PIXELS / 1000000);
         return NULL;
     }
+    /* No format here packs this many pixels into a byte, so the file is cut
+     * short or lying. Do not allocate a gigabyte for it. */
+    if ((size_t)*w * (size_t)*h / 20000 > len) { set_err(err, errlen, "The image is damaged: most of it is missing."); return NULL; }
     uint8_t *px = stbi_load_from_memory(data, (int)len, w, h, &comp, 4);
     if (!px) {
         const char *why = stbi_failure_reason();
         set_err(err, errlen, "The image is damaged or not supported (%s).", why ? why : "unknown");
         return NULL;
     }
-    return apply_orientation(px, w, h, jpeg_orientation(data, len));
+    px = apply_orientation(px, w, h, jpeg_orientation(data, len));
+    if (!px) set_err(err, errlen, "Out of memory.");
+    return px;
 }
 
 /* ---- CRC-32 (ISO 3309), as ZIP uses it ---- */
@@ -390,7 +410,7 @@ static const char *const OPS[IE_BLEND_COUNT] = {
 
 #define MAX_DEPTH 32
 
-static ie_doc *decode_ora(const uint8_t *data, size_t len, char *err, size_t errlen) {
+static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, char *err, size_t errlen) {
     size_t xn = 0;
     char *xml = (char *)zip_read(data, len, "stack.xml", &xn);
     if (!xml) { set_err(err, errlen, "The project file is damaged: its layer list cannot be read."); return NULL; }
@@ -418,6 +438,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, char *err, size_t err
         } else if (!strcmp(t.name, "stack")) {
             if (t.closing) { if (depth > 0) depth--; continue; }
             if (t.selfclosing) continue;
+            if (depth > 0) *simplified = true;               /* a group */
             if (depth + 1 >= MAX_DEPTH) { set_err(err, errlen, "The project's layer groups are nested too deeply."); goto fail; }
             depth++;
             group[depth].opacity = group[depth - 1].opacity * t.opacity;
@@ -432,7 +453,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, char *err, size_t err
             refs[count].x = group[depth].x;
             refs[count].y = group[depth].y;
             count++;
-        }
+        } else if (!t.closing && strcmp(t.name, "image")) *simplified = true;    /* text, filters */
     }
     if (!d || count == 0) { set_err(err, errlen, "The project file has no layers."); goto fail; }
     for (int i = count - 1; i >= 0; i--) {
@@ -442,6 +463,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, char *err, size_t err
         if (!png) { set_err(err, errlen, "The project file is damaged: layer \"%.64s\" is missing.", t.label); goto fail; }
         int w = 0, h = 0;
         uint8_t *px = decode_flat(png, pn, &w, &h, err, errlen);
+        if (png_simplified(png, pn)) *simplified = true;
         free(png);
         if (!px) goto fail;
         ie_layer_props props;
@@ -449,8 +471,11 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, char *err, size_t err
         snprintf(props.name, sizeof props.name, "%.127s", t.label[0] ? t.label : "Layer");
         props.opacity = t.opacity * refs[i].opacity;
         props.visible = t.visible && refs[i].visible;
-        for (int b = 0; b < IE_BLEND_COUNT; b++) if (!strcmp(t.op, OPS[b])) props.blend = (ie_blend)b;
-        const bool ok = ie_doc_load_layer(d, &props, (int)(t.x + refs[i].x), (int)(t.y + refs[i].y), w, h, px);
+        bool known = t.op[0] == 0;
+        for (int b = 0; b < IE_BLEND_COUNT; b++) if (!strcmp(t.op, OPS[b])) { props.blend = (ie_blend)b; known = true; }
+        const long x = t.x + refs[i].x, y = t.y + refs[i].y;
+        if (!known || x < 0 || y < 0 || x + w > ie_doc_width(d) || y + h > ie_doc_height(d)) *simplified = true;
+        const bool ok = ie_doc_load_layer(d, &props, (int)x, (int)y, w, h, px);
         stbi_image_free(px);
         if (!ok) { set_err(err, errlen, "Out of memory."); goto fail; }
     }
@@ -465,8 +490,11 @@ fail:
     return NULL;
 }
 
-ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, char *err, size_t errlen) {
-    if (len >= 4 && rd32(data) == 0x04034b50) return decode_ora(data, len, err, errlen);
+ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bool *simplified, char *err, size_t errlen) {
+    bool unused;
+    if (!simplified) simplified = &unused;
+    *simplified = png_simplified(data, len);
+    if (len >= 4 && rd32(data) == 0x04034b50) return decode_ora(data, len, simplified, err, errlen);
     int w = 0, h = 0;
     uint8_t *px = decode_flat(data, len, &w, &h, err, errlen);
     if (!px) return NULL;
@@ -583,7 +611,8 @@ static uint8_t *thumbnail(const uint8_t *px, int w, int h, int *tw, int *th) {
     return out;
 }
 
-static bool encode_ora(ie_doc *d, const uint8_t *flat, ie_buf *out) {
+/* Takes over `flat` and frees it before the layers, to keep the peak low. */
+static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     zip_out z;
     ie_buf xml, png;
@@ -595,6 +624,15 @@ static bool encode_ora(ie_doc *d, const uint8_t *flat, ie_buf *out) {
     bool ok = true;
     /* The specification wants this entry first and stored. */
     zip_add(&z, "mimetype", (const uint8_t *)"image/openraster", 16);
+    if ((ok = encode_png(flat, w, h, &png))) zip_add(&z, "mergedimage.png", png.data, png.len);
+    if (ok) {
+        int tw, th;
+        uint8_t *t = thumbnail(flat, w, h, &tw, &th);
+        png.len = 0;
+        if ((ok = t && encode_png(t, tw, th, &png))) zip_add(&z, "Thumbnails/thumbnail.png", png.data, png.len);
+        free(t);
+    }
+    free(flat);
     snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" w=\"%d\" h=\"%d\">\n <stack>\n", w, h);
     buf_str(&xml, line);
     for (int i = ie_doc_layer_count(d) - 1; ok && i >= 0; i--) {
@@ -617,15 +655,6 @@ static bool encode_ora(ie_doc *d, const uint8_t *flat, ie_buf *out) {
     }
     buf_str(&xml, " </stack>\n</image>\n");
     if (ok && !xml.failed) zip_add(&z, "stack.xml", xml.data, xml.len);
-    png.len = 0;
-    if (ok && (ok = encode_png(flat, w, h, &png))) zip_add(&z, "mergedimage.png", png.data, png.len);
-    if (ok) {
-        int tw, th;
-        uint8_t *t = thumbnail(flat, w, h, &tw, &th);
-        png.len = 0;
-        if ((ok = t && encode_png(t, tw, th, &png))) zip_add(&z, "Thumbnails/thumbnail.png", png.data, png.len);
-        free(t);
-    }
     zip_finish(&z);
     ok = ok && !xml.failed && !out->failed;
     ie_buf_free(&xml);
@@ -633,14 +662,14 @@ static bool encode_ora(ie_doc *d, const uint8_t *flat, ie_buf *out) {
     return ok;
 }
 
-bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, char *err, size_t errlen) {
+bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, char *err, size_t errlen) {
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     const size_t n = (size_t)w * (size_t)h;
     uint8_t *px = (uint8_t *)malloc(n * 4);
     if (!px || !ie_doc_flatten(d, px)) { free(px); set_err(err, errlen, "Out of memory."); return false; }
-    bool ok = false;
+    bool ok = false, whole = kind == IE_FILE_ORA || ie_doc_is_flat(d);
     switch (kind) {
-    case IE_FILE_ORA: ok = encode_ora(d, px, out); break;
+    case IE_FILE_ORA: ok = encode_ora(d, px, out); px = NULL; break;
     case IE_FILE_PNG: ok = encode_png(px, w, h, out); break;
     case IE_FILE_BMP:
     case IE_FILE_JPEG: {
@@ -648,6 +677,7 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, char *err, size_t e
         const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
         for (size_t i = 0; i < n; i++) {
             if (px[i * 4 + 3] != 255) {
+                whole = false;
                 float a[4], b[4];
                 memcpy(a, white, sizeof a);
                 ie_rgba8_to_f32(b, px + i * 4, 1);
@@ -666,5 +696,6 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, char *err, size_t e
     }
     free(px);
     if (!ok || out->failed) { set_err(err, errlen, "The image could not be encoded (out of memory or over 4 GB)."); return false; }
+    if (complete) *complete = whole;
     return true;
 }

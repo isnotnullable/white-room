@@ -5,6 +5,7 @@
 #include <SDL3/SDL_main.h>
 
 #include "imgui.h"
+#include "imgui_internal.h"     /* InputEventsQueue */
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 
@@ -39,6 +40,7 @@ struct App {
     canvas       *view;
     ie_doc       *doc;
     char         *path;            /* file the document belongs to, or NULL */
+    bool          simplified;      /* that file holds more than the document does */
     Uint32        ev_dialog;       /* event type for file dialog results */
 
     Tool     tool;
@@ -65,7 +67,7 @@ struct App {
     int      rename;               /* layer being renamed, or -1 */
     bool     rename_focus;
     char     rename_text[IE_LAYER_NAME_MAX];
-    bool     running;
+    bool     running, quit_wanted;
 };
 
 /* ---- small helpers ---- */
@@ -97,12 +99,7 @@ static bool in_canvas(const App *a, float x, float y) {
     return x >= a->area.x && y >= a->area.y && x < a->area.x + a->area.w && y < a->area.y + a->area.h;
 }
 
-/* One plain layer: a flat image file can hold everything there is. */
-static bool doc_is_flat(const App *a) {
-    if (ie_doc_layer_count(a->doc) != 1) return false;
-    const ie_layer_props *p = ie_doc_layer(a->doc, 0);
-    return p->visible && p->opacity >= 1.0f && p->blend == IE_BLEND_NORMAL;
-}
+static bool doc_is_flat(const App *a) { return ie_doc_is_flat(a->doc); }
 
 static void update_title(App *a) {
     static char last[1200];
@@ -118,6 +115,7 @@ static void use_doc(App *a, ie_doc *d, const char *path) {
     ie_doc_free(a->doc);
     a->doc = d;
     set_path(&a->path, path);
+    a->simplified = false;
     a->rename = -1;
     a->picking = a->panning = false;
     canvas_reset(a->view);
@@ -133,10 +131,13 @@ static ie_doc *make_doc(int w, int h, bool transparent) {
 
 static void open_path(App *a, const char *path) {
     char err[400] = "";
-    ie_doc *d = app_load(path, err, sizeof err);
+    bool simplified = false;
+    ie_doc *d = app_load(path, &simplified, err, sizeof err);
     if (!d) { show_error(a, err); return; }
     use_doc(a, d, path);
-    set_status(a, "Opened %s", app_basename(path));
+    a->simplified = simplified;
+    if (simplified) set_status(a, "Opened %s, simplified: some of its features are not supported.", app_basename(path));
+    else set_status(a, "Opened %s", app_basename(path));
 }
 
 static const SDL_DialogFileFilter OPEN_FILTERS[] = {
@@ -165,9 +166,10 @@ static void SDLCALL dialog_done(void *user, const char *const *files, int filter
 
 /* The current path, with an extension that keeps everything there is. */
 static void suggest_name(const App *a, char *out, size_t cap) {
-    SDL_strlcpy(out, a->path ? a->path : "Untitled", cap - 5);
+    SDL_strlcpy(out, a->path ? a->path : "Untitled", cap - 10);
     char *dot = SDL_strrchr(out + (app_basename(out) - out), '.');
     if (dot) *dot = 0;
+    if (a->simplified) SDL_strlcat(out, " copy", cap);
     SDL_strlcat(out, doc_is_flat(a) ? ".png" : ".ora", cap);
 }
 
@@ -185,6 +187,7 @@ static void start_dialog(App *a, Dialog kind) {
 
 static void do_next(App *a);
 static void write_file(App *a, const char *path);
+static void write_now(App *a);
 
 /* Saving a large image takes seconds, so show a frame that says so first;
  * the main loop then calls write_now. */
@@ -204,16 +207,18 @@ static void write_file(App *a, const char *path) {
     char err[400] = "";
     const ie_file_kind kind = ie_io_kind_from_path(path);
     ie_doc_commit_preview(a->doc, NULL);
-    if (!app_save(a->doc, path, kind, err, sizeof err)) { a->next = NEXT_NONE; a->status[0] = 0; show_error(a, err); return; }
-    if (kind == IE_FILE_ORA || doc_is_flat(a)) {
+    bool complete = false;
+    if (!app_save(a->doc, path, kind, &complete, err, sizeof err)) { a->next = NEXT_NONE; a->status[0] = 0; show_error(a, err); return; }
+    if (complete) {
         ie_doc_mark_saved(a->doc);
+        a->simplified = false;
         set_path(&a->path, path);
         set_status(a, "Saved %s", app_basename(path));
         do_next(a);
     } else {
-        /* The layers exist only in memory still, so this does not count as
-         * saving the document. */
-        set_status(a, "Exported a flat copy to %s. Save as .ora to keep the layers.", app_basename(path));
+        /* The layers or the transparency exist only in memory still, so this
+         * does not count as saving the document. */
+        set_status(a, "Exported a flat copy to %s. Save as %s to keep everything.", app_basename(path), doc_is_flat(a) ? ".png" : ".ora");
         if (a->next != NEXT_NONE) a->want_popup = POPUP_UNSAVED;
     }
 }
@@ -235,7 +240,7 @@ static void save(App *a, bool as) {
     if (ie_doc_in_stroke(a->doc)) return;
     const ie_file_kind kind = a->path ? ie_io_kind_from_path(a->path) : IE_FILE_UNKNOWN;
     /* Ctrl+S writes straight to the file only when nothing would be lost. */
-    if (!as && (kind == IE_FILE_ORA || (kind == IE_FILE_PNG && doc_is_flat(a)))) save_to(a, a->path);
+    if (!as && !a->simplified && (kind == IE_FILE_ORA || (kind == IE_FILE_PNG && doc_is_flat(a)))) save_to(a, a->path);
     else start_dialog(a, DIALOG_SAVE);
 }
 
@@ -255,6 +260,10 @@ static void do_next(App *a) {
 static void request(App *a, Next n, const char *path) {
     if (a->dialog != DIALOG_NONE) return;
     if (ie_doc_in_stroke(a->doc)) ie_doc_stroke_end(a->doc);
+    if (a->save_path) {                    /* finish that save with this document */
+        write_now(a);
+        if (!a->running || a->want_popup != POPUP_NONE) return;
+    }
     a->next = n;
     if (path) set_path(&a->next_path, path);
     if (ie_doc_modified(a->doc)) a->want_popup = POPUP_UNSAVED;
@@ -262,6 +271,7 @@ static void request(App *a, Next n, const char *path) {
 }
 
 static void dialog_result(App *a, char *path, int filter, bool failed) {
+    a->rename = -1;                        /* an import shifts the layers */
     const Dialog kind = a->dialog;
     if (failed) {                          /* no system dialog here: ask in the app */
         SDL_Log("File dialog unavailable: %s", SDL_GetError());
@@ -311,8 +321,8 @@ static void pick_at(App *a, float x, float y) {
 static uint8_t to_byte(float v) { return (uint8_t)(SDL_clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
 
 static void canvas_press(App *a, const SDL_MouseButtonEvent *b, float pressure) {
-    ImGui::SetWindowFocus(NULL);           /* leave any text field */
-    if (a->rename >= 0) a->rename = -1;
+    /* A click that ends text entry does only that; the field keeps its text. */
+    if (ImGui::GetIO().WantTextInput) return;       /* Dear ImGui sees the click too and ends it */
     if (b->button == SDL_BUTTON_MIDDLE || (b->button == SDL_BUTTON_LEFT && (a->space || a->tool == TOOL_PAN))) {
         if (!ie_doc_in_stroke(a->doc)) a->panning = true;
         return;
@@ -351,6 +361,13 @@ static void zoom_centre(App *a, double factor, bool absolute) {
 
 static void undo(App *a) { a->rename = -1; if (!ie_doc_undo(a->doc)) set_status(a, "Nothing to undo"); }
 static void redo(App *a) { a->rename = -1; if (!ie_doc_redo(a->doc)) set_status(a, "Nothing to redo"); }
+
+static void merge_down(App *a, int i) {
+    a->rename = -1;
+    if (ie_doc_merge_down(a->doc, i)) return;
+    set_status(a, ie_doc_can_merge_down(a->doc, i) ? "The merge failed: out of memory."
+        : "Not merged: the blend modes would make the picture change. Merge the layers further down first.");
+}
 
 static void add_layer(App *a) {
     char name[32];
@@ -405,6 +422,7 @@ static void handle_event(App *a, const SDL_Event *e) {
     switch (e->type) {
     case SDL_EVENT_QUIT:
         if (a->popup_open && a->next == NEXT_QUIT) break;
+        if (a->dialog != DIALOG_NONE) { a->quit_wanted = true; break; }    /* ask when it closes */
         if (a->want_popup == POPUP_NONE) request(a, NEXT_QUIT, NULL);
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
@@ -481,15 +499,15 @@ static void menu_bar(App *a) {
         char label[160];
         const char *what = ie_doc_undo_label(a->doc);
         SDL_snprintf(label, sizeof label, what ? "Undo %s###undo" : "Undo###undo", what);
-        if (ImGui::MenuItem(label, "Ctrl+Z", false, ie_doc_can_undo(a->doc))) undo(a);
-        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, ie_doc_can_redo(a->doc))) redo(a);
+        if (ImGui::MenuItem(label, "Ctrl+Z", false, idle && ie_doc_can_undo(a->doc))) undo(a);
+        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, idle && ie_doc_can_redo(a->doc))) redo(a);
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("Layer")) {
+    if (ImGui::BeginMenu("Layer", idle)) {
         const int i = ie_doc_active(a->doc), n = ie_doc_layer_count(a->doc);
         if (ImGui::MenuItem("New layer", "Ctrl+Shift+N")) add_layer(a);
         if (ImGui::MenuItem("Duplicate")) ie_doc_duplicate_layer(a->doc, i);
-        if (ImGui::MenuItem("Merge down", NULL, false, i > 0 && ie_doc_layer(a->doc, i - 1)->visible)) ie_doc_merge_down(a->doc, i);
+        if (ImGui::MenuItem("Merge down", NULL, false, i > 0 && ie_doc_layer(a->doc, i - 1)->visible)) merge_down(a, i);
         if (ImGui::MenuItem("Delete", NULL, false, n > 1)) ie_doc_delete_layer(a->doc, i);
         ImGui::EndMenu();
     }
@@ -529,7 +547,7 @@ static bool percent_slider(const char *label, float *v, float lo) {
 
 static void colour_and_brush(App *a) {
     ImGui::SeparatorText("Colour");
-    ImGui::SetNextItemWidth(-1);
+    ImGui::SetNextItemWidth(SDL_min(ImGui::GetContentRegionAvail().x, ImGui::GetMainViewport()->Size.y * 0.35f));
     ImGui::ColorPicker3("##colour", a->colour, ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoLabel |
                         ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_DisplayHex);
     ImGui::SeparatorText(TOOLS[a->tool].name);
@@ -593,7 +611,7 @@ static void layer_panel(App *a) {
     case DO_DEL:   ie_doc_delete_layer(d, act); break;
     case DO_UP:    ie_doc_move_layer(d, act, act + 1); break;
     case DO_DOWN:  ie_doc_move_layer(d, act, act - 1); break;
-    case DO_MERGE: ie_doc_merge_down(d, act); break;
+    case DO_MERGE: merge_down(a, act); break;
     case DO_NONE:  break;
     }
     if (act_on != DO_NONE) a->rename = -1;
@@ -715,7 +733,7 @@ static void popups(App *a) {
             } else dialog_result(a, chosen, -1, false);
         }
         ImGui::SameLine();
-        if (dialog_button("Cancel") || esc) { ImGui::CloseCurrentPopup(); dialog_result(a, NULL, -1, false); }
+        if (dialog_button("Cancel") || esc || a->quit_wanted) { ImGui::CloseCurrentPopup(); dialog_result(a, NULL, -1, false); }
         ImGui::EndPopup();
     }
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -732,15 +750,16 @@ static void popups(App *a) {
         ImGui::Text("%s %s   (graphics: %s)", APP_NAME, IE_VERSION, SDL_GetRendererName(a->ren));
         ImGui::TextUnformatted("MIT licence. Uses SDL3, Dear ImGui and stb.");
         ImGui::SeparatorText("Shortcuts");
-        ImGui::TextUnformatted(
-            "B  E  G  I  H\t\tBrush, eraser, fill, picker, pan\n"
-            "[  and  ]\t\t\tBrush size\n"
-            "Alt+click\t\t\tPick a colour\n"
-            "Scroll wheel\t\t Zoom at the pointer\n"
-            "Space+drag, middle\t Move the view\n"
-            "Ctrl+0, Ctrl+1\t   Fit, actual size\n"
-            "Ctrl+Z, Ctrl+Y\t   Undo, redo\n"
-            "Esc\t\t\t\t  Cancel the current stroke");
+        static const char *const KEYS[][2] = {
+            { "B  E  G  I  H", "Brush, eraser, fill, picker, pan" }, { "[  and  ]", "Brush size" },
+            { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
+            { "Space+drag", "Move the view (also middle-mouse drag)" }, { "Ctrl+0, Ctrl+1", "Fit, actual size" },
+            { "Ctrl+Z, Ctrl+Y", "Undo, redo" }, { "Esc", "Cancel the current stroke" } };
+        for (int i = 0; i < (int)SDL_arraysize(KEYS); i++) {
+            ImGui::TextUnformatted(KEYS[i][0]);
+            ImGui::SameLine(em * 11.0f);
+            ImGui::TextUnformatted(KEYS[i][1]);
+        }
         if (dialog_button("Close") || esc) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -781,7 +800,7 @@ static bool frame(App *a) {
     ImGui::End();
     ImGui::SetNextWindowPos(ImVec2(o.x + s.x - rw, o.y)); ImGui::SetNextWindowSize(ImVec2(rw, SDL_max(1.0f, s.y - bar)));
     if (ImGui::Begin("side", NULL, PANEL)) {
-        ImGui::BeginDisabled(ie_doc_in_stroke(a->doc));
+        ImGui::BeginDisabled(ie_doc_in_stroke(a->doc) || a->dialog != DIALOG_NONE);
         colour_and_brush(a);
         layer_panel(a);
         ImGui::EndDisabled();
@@ -857,9 +876,19 @@ int main(int argc, char **argv) {
     static App app;
     App *a = &app;
     a->ev_dialog = SDL_RegisterEvents(1);
-    a->win = SDL_CreateWindow(APP_NAME, 1280, 800, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
+    /* The panels grow with the display scale, so the window must too. */
+    const SDL_DisplayID display = SDL_GetPrimaryDisplay();
+    SDL_Rect room;
+    if (!SDL_GetDisplayUsableBounds(display, &room)) room = SDL_Rect{ 0, 0, 1280, 800 };
+    float scale = SDL_max(1.0f, SDL_GetDisplayContentScale(display));
+    a->win = SDL_CreateWindow(APP_NAME, SDL_min((int)(1280 * scale), room.w), SDL_min((int)(800 * scale), room.h),
+                              SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
     if (!a->win) return fatal("Could not open a window.");
-    SDL_SetWindowMinimumSize(a->win, 720, 480);
+    if (density(a) > 1.0f) {               /* sizes are in points here, already scaled */
+        scale = SDL_max(1.0f, scale / density(a));
+        SDL_SetWindowSize(a->win, SDL_min((int)(1280 * scale), room.w), SDL_min((int)(800 * scale), room.h));
+    }
+    SDL_SetWindowMinimumSize(a->win, SDL_min((int)(720 * scale), room.w), SDL_min((int)(480 * scale), room.h));
     a->ren = SDL_CreateRenderer(a->win, driver);
     if (!a->ren) a->ren = SDL_CreateRenderer(a->win, "software");
     if (!a->ren) return fatal("Could not draw in the window.");
@@ -900,6 +929,13 @@ int main(int argc, char **argv) {
         if (!a->running) break;
         if (frame(a)) frames = 3; else frames--;
         if (a->save_path) { write_now(a); frames = 3; }
+        /* Dear ImGui may hold typed keys back for the next frame. */
+        if (ImGui::GetCurrentContext()->InputEventsQueue.Size > 0) frames = SDL_max(frames, 2);
+        if (a->quit_wanted && a->dialog == DIALOG_NONE && !a->popup_open && a->want_popup == POPUP_NONE) {
+            a->quit_wanted = false;
+            request(a, NEXT_QUIT, NULL);
+            frames = 3;
+        }
     }
 
     ImGui_ImplSDLRenderer3_Shutdown();

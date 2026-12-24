@@ -20,14 +20,29 @@ jobs:
             libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libegl1-mesa-dev \
             libdrm-dev libgbm-dev libpulse-dev
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
       - name: Package
-        run: cmake --install build --config Release --prefix dist
+        shell: bash
+        # A tar file, because artifact uploads drop the executable permission.
+        run: |
+          cmake --install build --config Release --prefix img_edit_modern
+          tar czf img_edit_modern-${{ matrix.os }}.tar.gz img_edit_modern
       - uses: actions/upload-artifact@v4
         with:
           name: img_edit_modern-${{ matrix.os }}
-          path: dist
+          path: img_edit_modern-${{ matrix.os }}.tar.gz
+          if-no-files-found: error
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: >
+          cmake -S . -B build -DIE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_FLAGS="-O1 -fsanitize=address,undefined -fno-sanitize-recover=all"
+      - run: cmake --build build --parallel
+      - run: ctest --test-dir build --output-on-failure

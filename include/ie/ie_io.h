@@ -31,13 +31,19 @@ void         ie_buf_free(ie_buf *b);
 /* By file name extension, ignoring case. */
 ie_file_kind ie_io_kind_from_path(const char *path);
 
-/* Decode a file (type detected from content) into a new document. */
+/* Decode a file (type detected from content) into a new document. *simplified
+ * (may be NULL) tells whether the file holds things the document cannot, such
+ * as layer groups, 16-bit colour or a colour profile: writing the document
+ * back over that file would lose them. */
 ie_doc      *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name,
-                          char *err, size_t errlen);
+                          bool *simplified, char *err, size_t errlen);
 /* Decode an image and add it as a layer, centred. One undo step. */
 bool         ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name,
                                 char *err, size_t errlen);
-bool         ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, char *err, size_t errlen);
+/* *complete (may be NULL) tells whether the file holds the whole document: no
+ * layers were flattened and no transparency was dropped. */
+bool         ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete,
+                          char *err, size_t errlen);
 
 #ifdef __cplusplus
 }

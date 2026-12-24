@@ -9,6 +9,9 @@ Work on copies of your files. This is an early test version.
 - **Linux**: run `./img_edit_modern`. File dialogs use the desktop portal or
   zenity. Without either, the editor asks for a path instead.
 
+- **macOS**: unpack the archive. The app is not signed, so the first time
+  right-click it, choose Open and confirm. macOS builds are untested so far.
+
 You can also drop an image on the window or pass a file on the command line.
 If the picture area looks wrong, start with `--renderer software`.
 
@@ -34,6 +37,11 @@ If the picture area looks wrong, start with `--renderer software`.
 - Saving a large image blocks the window for some seconds.
 - Layer names outside Latin scripts show as question marks, but save correctly.
 - There is no autosave.
+- Colours mix in linear light, so half-transparent paint looks lighter than in
+  editors that mix in sRGB.
+- Projects from other programs open with groups flattened and unknown blend
+  modes shown as Normal. Saving then asks for a new file name.
+- Two layers cannot be merged when their blend modes would change the picture.
 
 ## Report a problem
 

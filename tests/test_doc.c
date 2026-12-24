@@ -219,8 +219,8 @@ static void test_files(void) {
     uint8_t *look = flat(d);
 
     ie_buf ora; memset(&ora, 0, sizeof ora);
-    CHECK(ie_io_encode(d, IE_FILE_ORA, &ora, err, sizeof err));
-    ie_doc *e = ie_io_decode(ora.data, ora.len, NULL, err, sizeof err);
+    CHECK(ie_io_encode(d, IE_FILE_ORA, &ora, NULL, err, sizeof err));
+    ie_doc *e = ie_io_decode(ora.data, ora.len, NULL, NULL, err, sizeof err);
     CHECK(e != NULL);
     if (e) {
         CHECK(ie_doc_layer_count(e) == 3 && !ie_doc_modified(e) && same(e, look));
@@ -233,8 +233,8 @@ static void test_files(void) {
     const ie_file_kind kinds[] = { IE_FILE_PNG, IE_FILE_JPEG, IE_FILE_BMP, IE_FILE_TGA };
     for (int i = 0; i < 4; i++) {
         ie_buf o; memset(&o, 0, sizeof o);
-        CHECK(ie_io_encode(d, kinds[i], &o, err, sizeof err));
-        e = ie_io_decode(o.data, o.len, "x", err, sizeof err);
+        CHECK(ie_io_encode(d, kinds[i], &o, NULL, err, sizeof err));
+        e = ie_io_decode(o.data, o.len, "x", NULL, err, sizeof err);
         CHECK(e && ie_doc_width(e) == 500 && ie_doc_height(e) == 400);
         if (e && kinds[i] != IE_FILE_JPEG) CHECK(same(e, look));
         ie_doc_free(e);
@@ -246,7 +246,7 @@ static void test_files(void) {
             ie_buf_append(&r, o.data, 2);
             ie_buf_append(&r, exif, sizeof exif);
             ie_buf_append(&r, o.data + 2, o.len - 2);
-            e = ie_io_decode(r.data, r.len, "x", err, sizeof err);
+            e = ie_io_decode(r.data, r.len, "x", NULL, err, sizeof err);
             CHECK(e && ie_doc_width(e) == 400 && ie_doc_height(e) == 500);
             /* source (300,300) lands at (400-1-300, 300) */
             uint8_t a[4], c[4];
@@ -257,8 +257,8 @@ static void test_files(void) {
         ie_buf_free(&o);
     }
     CHECK(ie_io_import_layer(d, ora.data, ora.len, "x", err, sizeof err) == false);
-    CHECK(ie_io_decode((const uint8_t *)"hello", 5, NULL, err, sizeof err) == NULL && err[0]);
-    CHECK(ie_io_decode((const uint8_t *)"", 0, NULL, err, sizeof err) == NULL);
+    CHECK(ie_io_decode((const uint8_t *)"hello", 5, NULL, NULL, err, sizeof err) == NULL && err[0]);
+    CHECK(ie_io_decode((const uint8_t *)"", 0, NULL, NULL, err, sizeof err) == NULL);
     CHECK(ie_io_kind_from_path("C:\\a.b\\photo.JPeG") == IE_FILE_JPEG);
     CHECK(ie_io_kind_from_path("a.png/file") == IE_FILE_UNKNOWN);
 
@@ -275,12 +275,82 @@ static void test_files(void) {
             copy[(i & 1) ? ora.len - 1 - at : at] = (uint8_t)(rng >> 3);
         }
         if (i % 5 == 0) n = (rng >> 8) % ora.len;
-        ie_doc_free(ie_io_decode(copy, n, NULL, err, sizeof err));
+        ie_doc_free(ie_io_decode(copy, n, NULL, NULL, err, sizeof err));
     }
     free(copy);
     ie_buf_free(&ora);
     free(look);
     ie_doc_free(d);
+}
+
+/* ---- regressions from the first code review ---- */
+
+static void test_merge_looks_same(void) {
+    ie_doc *d = doc_white(200, 200);
+    CHECK(ie_doc_add_layer(d, "lower"));
+    ie_brush b = hard(60); b.rgb[1] = 200;
+    CHECK(ie_doc_stroke_begin(d, &b, 80, 100, 1)); ie_doc_stroke_end(d);
+    CHECK(ie_doc_add_layer(d, "upper"));
+    b.rgb[0] = 90; b.rgb[2] = 90;
+    CHECK(ie_doc_stroke_begin(d, &b, 120, 100, 1)); ie_doc_stroke_end(d);
+    ie_layer_props p = *ie_doc_layer(d, 2);
+    p.blend = IE_BLEND_MULTIPLY;
+    CHECK(ie_doc_set_props(d, 2, &p, NULL));
+    uint8_t *look = flat(d);
+    /* The upper layer also multiplies the background beside the lower one. */
+    CHECK(!ie_doc_merge_down(d, 2) && ie_doc_layer_count(d) == 3 && same(d, look));
+    CHECK(ie_doc_merge_down(d, 1) && ie_doc_merge_down(d, 1));
+    /* 8-bit rounding of soft edges may move a value by one per merge. */
+    uint8_t *now = flat(d);
+    int worst = 0;
+    for (size_t i = 0; i < 200 * 200 * 4; i++) if (abs(now[i] - look[i]) > worst) worst = abs(now[i] - look[i]);
+    CHECK(worst <= 2);
+    free(now);
+    free(look);
+    ie_doc_free(d);
+}
+
+static void test_mip_edges(void) {
+    ie_doc *d = doc_white(301, 263);
+    for (int l = 0; l >= ie_doc_min_level(d); l--) {
+        const int w = (301 + (1 << -l) - 1) >> -l, h = (263 + (1 << -l) - 1) >> -l;
+        const int tx = (w - 1) / 256, ty = (h - 1) / 256;
+        int budget = 100;
+        CHECK(ie_doc_view_prepare(d, l, tx, ty, &budget));
+        const uint8_t *t = ie_doc_view_tile(d, l, tx, ty);
+        CHECK(t && t[(((h - 1) % 256) * 256 + (w - 1) % 256) * 4 + 3] == 255);
+    }
+    ie_doc_free(d);
+}
+
+static void test_what_files_keep(void) {
+    char err[256];
+    bool whole = false, simplified = true;
+    ie_doc *d = doc_white(64, 64);
+    ie_buf o; memset(&o, 0, sizeof o);
+    CHECK(ie_io_encode(d, IE_FILE_JPEG, &o, &whole, err, sizeof err) && whole);
+    ie_brush b = hard(8); b.erase = true;
+    CHECK(ie_doc_stroke_begin(d, &b, 9, 9, 1)); ie_doc_stroke_end(d);
+    o.len = 0;
+    CHECK(ie_io_encode(d, IE_FILE_JPEG, &o, &whole, err, sizeof err) && !whole);
+    o.len = 0;
+    CHECK(ie_io_encode(d, IE_FILE_PNG, &o, &whole, err, sizeof err) && whole);
+    ie_doc *e = ie_io_decode(o.data, o.len, NULL, &simplified, err, sizeof err);
+    CHECK(e && !simplified);
+    ie_doc_free(e);
+    CHECK(ie_doc_add_layer(d, "x"));
+    o.len = 0;
+    CHECK(ie_io_encode(d, IE_FILE_PNG, &o, &whole, err, sizeof err) && !whole);
+    o.len = 0;
+    CHECK(ie_io_encode(d, IE_FILE_ORA, &o, &whole, err, sizeof err) && whole);
+    e = ie_io_decode(o.data, o.len, NULL, &simplified, err, sizeof err);
+    CHECK(e && !simplified);
+    ie_doc_free(e);
+    ie_buf_free(&o);
+    ie_doc_free(d);
+    /* 54 bytes that claim to be a gigabyte. */
+    static const uint8_t bmp[54] = { 'B','M',54,0,0,0,0,0,0,0,54,0,0,0,40,0,0,0,0,0x40,0,0,0,0x20,0,0,1,0,24,0 };
+    CHECK(ie_io_decode(bmp, sizeof bmp, NULL, NULL, err, sizeof err) == NULL);
 }
 
 int main(void) {
@@ -291,6 +361,9 @@ int main(void) {
     test_fill();
     test_mips();
     test_files();
+    test_merge_looks_same();
+    test_mip_edges();
+    test_what_files_keep();
     CHECK(ie_tile_live_count() == 0);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

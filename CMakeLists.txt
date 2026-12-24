@@ -17,6 +17,9 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# No separate Visual C++ runtime to install. Must come before SDL is fetched.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 if(MSVC)
   set(IE_WARNINGS /W4 /permissive- /wd4100)
 else()
@@ -37,7 +40,7 @@ target_include_directories(ie_core PUBLIC include PRIVATE src/core)
 target_compile_options(ie_core PRIVATE ${IE_WARNINGS})
 
 # ---- vendored image codecs, kept apart so our warnings do not apply ----
-add_library(ie_stb STATIC src/core/stb_impl.c)
+add_library(ie_stb STATIC src/core/stb_impl.c src/core/deflate.c)
 target_include_directories(ie_stb SYSTEM PUBLIC third_party)
 target_link_libraries(ie_core PRIVATE ie_stb)
 if(UNIX)
@@ -104,6 +107,6 @@ if(IE_BUILD_APP)
     install(TARGETS img_edit_modern RUNTIME DESTINATION . BUNDLE DESTINATION .)
     install(FILES LICENSE THIRD_PARTY.md docs/ALPHA_TESTING.md DESTINATION .)
   else()
-    message(WARNING "SDL3 not found: skipping the app. Install SDL3 or set IE_FETCH_DEPS=ON.")
+    message(FATAL_ERROR "SDL3 not found. Install it, set IE_FETCH_DEPS=ON, or set IE_BUILD_APP=OFF.")
   endif()
 endif()

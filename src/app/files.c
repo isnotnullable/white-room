@@ -1,4 +1,9 @@
 /* SPDX-License-Identifier: MIT */
+#if !defined(_WIN32)
+#  define _XOPEN_SOURCE 700      /* realpath */
+#  include <stdlib.h>
+#  include <sys/stat.h>
+#endif
 #include "files.h"
 
 #include <SDL3/SDL.h>
@@ -22,6 +27,19 @@ static void *read_file(const char *path, size_t *n, char *err, size_t errlen) {
         SDL_snprintf(err, errlen, "\"%s\" is a folder.", app_basename(path));
         return NULL;
     }
+    /* Turn away huge files that cannot be images before reading them. */
+    char head[2] = { 0, 0 };
+    SDL_IOStream *f = SDL_IOFromFile(path, "rb");
+    if (f) {
+        const Sint64 size = SDL_GetIOSize(f);
+        SDL_ReadIO(f, head, 2);
+        SDL_CloseIO(f);
+        const bool zip = head[0] == 'P' && head[1] == 'K';
+        if (size > (zip ? 0xFFFFFFFFll : 1100000000ll)) {
+            SDL_snprintf(err, errlen, "\"%s\" is too large to be an image the editor can open.", app_basename(path));
+            return NULL;
+        }
+    }
     void *data = SDL_LoadFile(path, n);
     if (!data) SDL_snprintf(err, errlen, "Could not read \"%s\": %s", app_basename(path), SDL_GetError());
     return data;
@@ -33,13 +51,13 @@ static void name_without_ext(const char *path, char *out, size_t cap) {
     if (dot && dot != out) *dot = 0;
 }
 
-ie_doc *app_load(const char *path, char *err, size_t errlen) {
+ie_doc *app_load(const char *path, bool *simplified, char *err, size_t errlen) {
     size_t n = 0;
     char name[IE_LAYER_NAME_MAX];
     void *data = read_file(path, &n, err, errlen);
     if (!data) return NULL;
     name_without_ext(path, name, sizeof name);
-    ie_doc *d = ie_io_decode((const uint8_t *)data, n, name, err, errlen);
+    ie_doc *d = ie_io_decode((const uint8_t *)data, n, name, simplified, err, errlen);
     SDL_free(data);
     return d;
 }
@@ -55,11 +73,18 @@ bool app_import_layer(ie_doc *d, const char *path, char *err, size_t errlen) {
     return ok;
 }
 
-bool app_save(ie_doc *d, const char *path, ie_file_kind kind, char *err, size_t errlen) {
+bool app_save(ie_doc *d, const char *path, ie_file_kind kind, bool *complete, char *err, size_t errlen) {
     ie_buf out;
     SDL_zero(out);
-    if (!ie_io_encode(d, kind, &out, err, errlen)) { ie_buf_free(&out); return false; }
+    if (!ie_io_encode(d, kind, &out, complete, err, errlen)) { ie_buf_free(&out); return false; }
     char *tmp = NULL;
+#if !defined(_WIN32)
+    /* Follow a link instead of replacing it, and keep the file's mode. */
+    struct stat st;
+    char *real = realpath(path, NULL);
+    if (real) path = real;
+    const bool had = stat(path, &st) == 0;
+#endif
     bool ok = false;
     /* A name of our own, so that no existing file is overwritten. */
     if (SDL_asprintf(&tmp, "%s.%08x.tmp", path, (unsigned)SDL_rand_bits()) >= 0 && tmp) {
@@ -68,6 +93,9 @@ bool app_save(ie_doc *d, const char *path, ie_file_kind kind, char *err, size_t 
             ok = SDL_WriteIO(f, out.data, out.len) == out.len;
             ok = SDL_FlushIO(f) && ok;
             ok = SDL_CloseIO(f) && ok;
+#if !defined(_WIN32)
+            if (ok && had) (void)!chmod(tmp, st.st_mode & 0777);
+#endif
             if (ok) ok = SDL_RenamePath(tmp, path);
             if (!ok) {
                 SDL_snprintf(err, errlen, "Could not save \"%s\": %s", app_basename(path), SDL_GetError());
@@ -77,5 +105,8 @@ bool app_save(ie_doc *d, const char *path, ie_file_kind kind, char *err, size_t 
     } else SDL_snprintf(err, errlen, "Out of memory.");
     SDL_free(tmp);
     ie_buf_free(&out);
+#if !defined(_WIN32)
+    free(real);
+#endif
     return ok;
 }

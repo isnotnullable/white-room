@@ -9,7 +9,8 @@
 static char g_err[256];
 
 ie_dynlib *ie_dynlib_open(const char *path) {
-    HMODULE h = LoadLibraryA(path);
+    wchar_t wide[1024];
+    HMODULE h = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, 1024) ? LoadLibraryW(wide) : NULL;
     if (!h) {
         FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
                        GetLastError(), 0, g_err, (DWORD)sizeof g_err, NULL);
