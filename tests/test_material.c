@@ -380,6 +380,16 @@ static void test_bakes(void) {
     p = ie_bake_finish(k);
     CHECK(p[(32 * 128 + 64) * 4] > 245);         /* nothing hides a ball */
     ie_bake_free(k);
+    /* Some models keep all their coordinates in another repeat of the texture. */
+    ie_mesh *far_uv = ie_mesh_shape(IE_SHAPE_SPHERE);
+    for (uint32_t i = 0; i < far_uv->vert_count; i++) { far_uv->verts[i].uv[0] -= 2; far_uv->verts[i].uv[1] += 1; }
+    q.low = far_uv;
+    k = ie_bake_new(&q);
+    ie_bake_rows(k, 0, 64);
+    p = ie_bake_finish(k);
+    CHECK(p[(32 * 128 + 64) * 4] > 245 && p[(32 * 128 + 64) * 4 + 3] == 255 && p[(10 * 128 + 5) * 4 + 3] == 255);
+    ie_bake_free(k);
+    ie_mesh_free(far_uv);
     q.low = t; q.low_bvh = tb;
     k = ie_bake_new(&q);
     ie_bake_rows(k, 0, 64);

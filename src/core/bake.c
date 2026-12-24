@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define MAX_REPEAT 4             /* textures across one triangle */
 #define PADDING 8
 
 static uint8_t unit_byte(float v) { v = v * 0.5f + 0.5f; return (uint8_t)((v > 0 ? (v < 1 ? v : 1) : 0) * 255.0f + 0.5f); }
@@ -123,14 +124,19 @@ ie_bake *ie_bake_new(const ie_bake_desc *desc) {
             const float *uv = m->verts[m->indices[(size_t)t * 3 + (size_t)k]].uv;
             for (int c = 0; c < 2; c++) { lo[c] = fminf(lo[c], uv[c]); hi[c] = fmaxf(hi[c], uv[c]); }
         }
-        /* Parts outside the 0..1 square are copies of parts inside. */
-        const int x0 = (int)fmaxf(0, floorf(lo[0] * (float)w)), x1 = (int)fminf((float)w, ceilf(hi[0] * (float)w));
-        const int y0 = (int)fmaxf(0, floorf(lo[1] * (float)h)), y1 = (int)fminf((float)h, ceilf(hi[1] * (float)h));
+        /* Textures repeat, so what lies outside the 0..1 square lands in it
+         * too, but only where nothing else is: it is often a copy. */
+        if (!(fabsf(lo[0]) < 1000 && fabsf(lo[1]) < 1000 && hi[0] - lo[0] < MAX_REPEAT && hi[1] - lo[1] < MAX_REPEAT)) continue;
+        const bool inside = lo[0] >= 0 && lo[1] >= 0 && hi[0] <= 1 && hi[1] <= 1;
+        const int x0 = (int)floorf(lo[0] * (float)w), x1 = (int)ceilf(hi[0] * (float)w);
+        const int y0 = (int)floorf(lo[1] * (float)h), y1 = (int)ceilf(hi[1] * (float)h);
         for (int y = y0; y < y1; y++)
             for (int x = x0; x < x1; x++) {
                 float q[3];
                 if (!uv_weights(m, t, ((float)x + 0.5f) / (float)w, ((float)y + 0.5f) / (float)h, q)) break;
-                if (q[0] >= 0 && q[1] >= 0 && q[2] >= 0) b->tri[(size_t)y * (size_t)w + (size_t)x] = t + 1;
+                if (q[0] < 0 || q[1] < 0 || q[2] < 0) continue;
+                uint32_t *at = &b->tri[(size_t)ie_floormod(y, h) * (size_t)w + (size_t)ie_floormod(x, w)];
+                if (inside || !*at) *at = t + 1;
             }
     }
     return b;
@@ -164,6 +170,24 @@ static float occlusion(const ie_bake *b, const ie_bvh *bvh, surf s, uint32_t see
     return (float)open / (float)n;
 }
 
+/* The weights at (u, v), in whichever repeat of the texture the triangle is. */
+static bool find_weights(const ie_mesh *m, uint32_t t, float u, float v, float q[3]) {
+    float lo[2] = { 1e30f, 1e30f }, hi[2] = { -1e30f, -1e30f };
+    for (int k = 0; k < 3; k++) {
+        const float *uv = m->verts[m->indices[(size_t)t * 3 + (size_t)k]].uv;
+        for (int c = 0; c < 2; c++) { lo[c] = fminf(lo[c], uv[c]); hi[c] = fmaxf(hi[c], uv[c]); }
+    }
+    float best = -1e30f, r[3];
+    for (float oy = floorf(lo[1]); oy <= hi[1]; oy++)
+        for (float ox = floorf(lo[0]); ox <= hi[0]; ox++) {
+            if (!uv_weights(m, t, u + ox, v + oy, r)) return false;
+            const float least = fminf(r[0], fminf(r[1], r[2]));
+            if (least > best) { best = least; memcpy(q, r, sizeof r); }
+            if (least >= 0) return true;
+        }
+    return best > -1e-3f;                /* rounding at the rim */
+}
+
 void ie_bake_rows(ie_bake *b, int y0, int y1) {
     const ie_mesh *low = b->d.low, *high = b->d.high;
     const int w = b->d.width, h = b->d.height;
@@ -173,7 +197,8 @@ void ie_bake_rows(ie_bake *b, int y0, int y1) {
             float q[3];
             if (!b->tri[i]) continue;
             const uint32_t tri = b->tri[i] - 1;
-            if (!uv_weights(low, tri, ((float)x + 0.5f) / (float)w, ((float)y + 0.5f) / (float)h, q)) continue;
+            if (!find_weights(low, tri, ((float)x + 0.5f) / (float)w, ((float)y + 0.5f) / (float)h, q)) continue;
+            const float r[3] = { q[0], q[1], q[2] };
             const surf base = at_surface(low, tri, q);
             surf s = base;
             const ie_mesh *m = low;
@@ -197,8 +222,6 @@ void ie_bake_rows(ie_bake *b, int y0, int y1) {
             out[3] = 255;
             if (b->d.kind == IE_BAKE_NORMAL) {
                 vec3 t = v3(0, 0, 0);
-                float r[3];
-                uv_weights(low, tri, ((float)x + 0.5f) / (float)w, ((float)y + 0.5f) / (float)h, r);
                 for (int k = 0; k < 3; k++) t = v3add(t, v3mul(v3p(low->verts[low->indices[(size_t)tri * 3 + (size_t)k]].tangent), r[k]));
                 const float sign = low->verts[low->indices[(size_t)tri * 3]].tangent[3];
                 /* The same basis as the shader: not orthogonalised, bitangent from the cross product. */

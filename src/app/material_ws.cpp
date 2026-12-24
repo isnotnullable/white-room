@@ -170,7 +170,8 @@ matws *matws_new(SDL_Window *w, SDL_Renderer *r) {
     s->background[0] = s->background[1] = 0.13f; s->background[2] = 0.14f;
     s->height_strength = 0;
     for (int c = 0; c < IE_CH_COUNT; c++) for (int k = 0; k < 3; k++) m->also_value[c][k] = 0.5f;
-    for (int k = 0; k < 3; k++) { m->also_value[IE_CH_METALLIC][k] = 1; m->also_value[IE_CH_EMISSIVE][k] = 1; }
+    /* Values that differ from what is there without a layer. */
+    for (int k = 0; k < 3; k++) { m->also_value[IE_CH_ROUGHNESS][k] = 0.2f; m->also_value[IE_CH_HEIGHT][k] = 1; m->also_value[IE_CH_METALLIC][k] = 1; m->also_value[IE_CH_EMISSIVE][k] = 1; }
     m->normal_strength = 8; m->normal_wrap = true;
     m->bake_kind = IE_BAKE_AO; m->bake_samples = 128; m->bake_distance = 0.02f; m->bake_reach = 0.5f;
     m->clock = SDL_GetTicks();
@@ -1067,6 +1068,8 @@ static void tab_model(matws *m, const matws_host *h) {
     }
     ImGui::SameLine();
     if (ImGui::Button("Centre view")) reset_camera(m);
+    if (m->shader && m->shader->kind == IE_SHADER_IMAGE)
+        ImGui::TextWrapped("An image shader is showing. Choose a material shader, such as Standard, to see the model.");
     if (m->mesh) {
         ImGui::Text("%u triangles%s", m->mesh->index_count / 3, m->mesh->has_uv ? "" : ", no texture coordinates");
         if (m->mesh->part_count > 1 && ImGui::TreeNode("parts", "%u materials", m->mesh->part_count)) {
