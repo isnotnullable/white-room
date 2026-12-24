@@ -294,9 +294,16 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
 }
 
 bool ai_runtime_present(const ai_settings *s) {
+#if defined(__ANDROID__)
+    static int found = -1;                 /* it comes with the app, under a name the system resolves */
+    (void)s;
+    if (found < 0) found = SDL_LoadObject(RUNTIME) != NULL;
+    return found == 1;
+#else
     char path[1300];
     SDL_snprintf(path, sizeof path, "%s/" RUNTIME, s->models_dir);
     if (SDL_GetPathInfo(path, NULL)) return true;
     SDL_snprintf(path, sizeof path, "%s/" RUNTIME, s->app_dir);
     return SDL_GetPathInfo(path, NULL);
+#endif
 }

@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: MIT
+plugins {
+    id 'com.android.application'
+}
+
+// The version and SDL's release are written once, in CMakeLists.txt.
+def cmakeText = file('../../CMakeLists.txt').text
+def appVersion = (cmakeText =~ /project\(\w+ VERSION (\d+)\.(\d+)\.(\d+)/)[0]
+def sdlTag = (cmakeText =~ /GIT_TAG\s+(release-[\d.]+)/)[0][1]
+
+// SDL brings Java code along with its C code. Both come from one checkout.
+def sdl = file("../.sdl/${sdlTag}")
+if (!new File(sdl, 'CMakeLists.txt').exists()) {
+    def got = providers.exec {
+        commandLine 'git', 'clone', '--quiet', '--depth', '1', '--branch', sdlTag, 'https://github.com/libsdl-org/SDL.git', sdl.path
+    }
+    got.result.get().assertNormalExitValue()
+}
+
+def notices = tasks.register('notices', Copy) {
+    from('../..') { include 'LICENSE', 'THIRD_PARTY.md' }
+    from('../../data')
+    into layout.buildDirectory.dir('generated/notices')
+}
+
+android {
+    namespace = 'io.github.isnotnullable.whiteroom'
+    compileSdk = 36
+    ndkVersion = '28.2.13676358'
+
+    defaultConfig {
+        applicationId = 'io.github.isnotnullable.whiteroom'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = appVersion[1].toInteger() * 10000 + appVersion[2].toInteger() * 100 + appVersion[3].toInteger()
+        versionName = "${appVersion[1]}.${appVersion[2]}.${appVersion[3]}-alpha"
+
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_static', '-DIE_BUILD_TESTS=OFF', "-DFETCHCONTENT_SOURCE_DIR_SDL3=${sdl.path}"
+                targets 'img_edit_modern'
+            }
+        }
+    }
+    externalNativeBuild { cmake { path '../../CMakeLists.txt' } }
+
+    // Keys stay outside the repository: -PkeyFile=... -PkeyPassword=...
+    if (project.hasProperty('keyFile')) {
+        signingConfigs {
+            own {
+                storeFile file(project.property('keyFile'))
+                storePassword project.property('keyPassword')
+                keyAlias project.findProperty('keyAlias') ?: 'whiteroom'
+                keyPassword project.property('keyPassword')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled = false
+            signingConfig = signingConfigs.findByName('own')
+        }
+    }
+    splits {                       // one file per kind of processor, each half the size
+        abi { enable = true; reset(); include 'arm64-v8a', 'x86_64'; universalApk = false }
+    }
+    sourceSets.main {
+        java.srcDir new File(sdl, 'android-project/app/src/main/java')
+        assets.srcDir notices
+    }
+    packaging {                    // only the library itself is used, through its C interface
+        jniLibs { excludes += '**/libonnxruntime4j_jni.so' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    lint { abortOnError = false; checkReleaseBuilds = false }
+}
+
+dependencies {
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0'
+}

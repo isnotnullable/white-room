@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An empty white room, seen from the front, with one accent-coloured wall. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M44,44h20v20h-20z" />
+    <path android:fillColor="#E3E7EC" android:pathData="M30,30h48l-14,14h-20z" />
+    <path android:fillColor="#C3CAD3" android:pathData="M30,30l14,14v20l-14,14z" />
+    <path android:fillColor="#38C7DB" android:pathData="M78,30v48l-14,-14v-20z" />
+    <path android:fillColor="#F4F6F8" android:pathData="M30,78l14,-14h20l14,14z" />
+</vector>

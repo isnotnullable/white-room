@@ -176,6 +176,9 @@ static const OrtApi *load_runtime(char *err, size_t errlen) {
         snprintf(path, sizeof path, "%s/%s", ip_setting("app_dir", "."), NAME);
         l = ie_dynlib_open(path);
     }
+#if defined(__ANDROID__)
+    if (!l) l = ie_dynlib_open(NAME);          /* part of the app */
+#endif
     if (!l) { snprintf(err, errlen, "Local models need ONNX Runtime. Put %s into the program's folder or the models folder.", NAME); return NULL; }
     const OrtApiBase *(ORT_API_CALL *get)(void);
     void *s = ie_dynlib_symbol(l, "OrtGetApiBase");

@@ -204,7 +204,13 @@ if(IE_BUILD_APP)
       set_tests_properties(render3d PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 
-    add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c
+    if(ANDROID)                            # the Java side loads libmain.so
+      add_library(img_edit_modern SHARED)
+      set_target_properties(img_edit_modern PROPERTIES OUTPUT_NAME main)
+    else()
+      add_executable(img_edit_modern WIN32)
+    endif()
+    target_sources(img_edit_modern PRIVATE src/app/main.cpp src/app/files.c src/app/canvas.c
       src/app/colour_panel.cpp src/app/theme.cpp src/app/titlebar.cpp
       src/app/edit_tools.cpp src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
@@ -222,7 +228,7 @@ if(IE_BUILD_APP)
     if(MINGW)
       target_link_options(img_edit_modern PRIVATE -static)
     endif()
-    if(APPLE)
+    if(APPLE AND NOT IOS)
       set_target_properties(img_edit_modern PROPERTIES MACOSX_BUNDLE ON)
       target_link_libraries(img_edit_modern PRIVATE "-framework Security" "-framework CoreFoundation")
       set(IE_DATA_DIR img_edit_modern.app/Contents/Resources)
