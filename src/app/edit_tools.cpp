@@ -178,7 +178,7 @@ Editor *ed_new(const EdHost *host) {
     e->feather = 5;
     e->keep_ratio = true;
     e->crop_cut = true;
-    e->grad_to[0] = e->grad_to[1] = e->grad_to[2] = 1.0f;
+    e->grad_to[0] = e->grad_to[1] = e->grad_to[2] = e->grad_to[3] = 1.0f;
     e->text_layer = -1;
     e->font = -2;                                    /* not chosen yet */
     e->text.size = 72;
