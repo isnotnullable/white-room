@@ -3,12 +3,17 @@ on:
   push:
   pull_request:
 
+# Only the newest state of a branch is worth a place in the queue.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-15]
+        os: [ubuntu-24.04, windows-2022, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -35,8 +40,9 @@ jobs:
           cmake --install build --config Release --prefix whiteroom
           tar czf whiteroom-${{ matrix.os }}.tar.gz whiteroom
       # Everything a person would look at first, as pictures to download.
+      # The Intel machines have no graphics device.
       - name: Try Metal and the app
-        if: runner.os == 'macOS'
+        if: matrix.os == 'macos-15'
         run: |
           mkdir pictures
           build/ie_render3d_tests pictures | tee pictures/render3d.txt

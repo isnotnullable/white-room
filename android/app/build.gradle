@@ -66,7 +66,7 @@ android {
     }
     sourceSets.main {
         java.srcDir new File(sdl, 'android-project/app/src/main/java')
-        assets.srcDir notices
+        assets.srcDir layout.buildDirectory.dir('generated/notices')
     }
     packaging {                    // only the library itself is used, through its C interface
         jniLibs { excludes += '**/libonnxruntime4j_jni.so' }
@@ -77,6 +77,8 @@ android {
     }
     lint { abortOnError = false; checkReleaseBuilds = false }
 }
+
+preBuild.dependsOn notices
 
 dependencies {
     implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0'

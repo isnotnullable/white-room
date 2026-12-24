@@ -1472,8 +1472,9 @@ static void phone_layout(App *a) {
     phone_message(a);
 }
 
-/* Build and draw one frame. Returns true when another one is needed soon. */
-static bool frame(App *a) {
+/* Build and draw one frame. Returns true when another one is needed soon.
+ * `show`: false only works out where everything goes. */
+static bool frame(App *a, bool show = true) {
     a->drawing = true;
     SDL_GetWindowSize(a->win, &a->drawn_w, &a->drawn_h);
     ImGuiIO &io = ImGui::GetIO();
@@ -1532,6 +1533,7 @@ static bool frame(App *a) {
     }
     if (share > 0.0f) theme_round_corners(ImGui::GetBackgroundDrawList(), ImVec2(a->area.x, a->area.y), ImVec2(a->area.x + a->area.w, a->area.y + a->area.h));
     ImGui::Render();
+    if (!show) { a->drawing = false; return true; }
 
     SDL_SetRenderScale(a->ren, 1.0f, 1.0f);
     fill(a->ren, theme_backdrop(), NULL);
@@ -1736,6 +1738,10 @@ int main(int argc, char **argv) {
     apply_scale(a);
     ImGui_ImplSDL3_InitForSDLRenderer(a->win, a->ren);
     ImGui_ImplSDLRenderer3_Init(a->ren);
+    /* Panels follow the menu bar, and the zoom shown follows the panels, each one
+     * frame later. Get that over with before anyone looks. */
+    for (int i = 0; i < 2; i++) { a->fit_wanted = true; frame(a, false); }
+    update_title(a);
     startup_step("interface");
     SDL_ShowWindow(a->win);
     startup_step("show window");
