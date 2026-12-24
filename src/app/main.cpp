@@ -690,24 +690,24 @@ static void menu_bar(App *a) {
     if (!titlebar_begin()) return;
     const bool idle = a->dialog == DIALOG_NONE;
     if (ImGui::BeginMenu("File")) {
-        if (ImGui::MenuItem("New...", "Ctrl+N", false, idle)) request(a, NEXT_NEW, NULL);
-        if (ImGui::MenuItem("Open...", "Ctrl+O", false, idle)) request(a, NEXT_OPEN, NULL);
+        if (ImGui::MenuItem("New...", KEY_CTRL "+N", false, idle)) request(a, NEXT_NEW, NULL);
+        if (ImGui::MenuItem("Open...", KEY_CTRL "+O", false, idle)) request(a, NEXT_OPEN, NULL);
         if (ImGui::MenuItem("Import as layer...", NULL, false, idle)) start_dialog(a, DIALOG_IMPORT);
         ImGui::Separator();
-        if (ImGui::MenuItem("Save", "Ctrl+S", false, idle)) save(a, false);
-        if (ImGui::MenuItem("Save as / Export...", "Ctrl+Shift+S", false, idle)) save(a, true);
+        if (ImGui::MenuItem("Save", KEY_CTRL "+S", false, idle)) save(a, false);
+        if (ImGui::MenuItem("Save as / Export...", KEY_CTRL "+Shift+S", false, idle)) save(a, true);
         ImGui::Separator();
-        if (ImGui::MenuItem("Print...", "Ctrl+P", false, idle)) start_print(a);
+        if (ImGui::MenuItem("Print...", KEY_CTRL "+P", false, idle)) start_print(a);
         ImGui::Separator();
-        if (ImGui::MenuItem("Quit", "Ctrl+Q", false, idle)) request(a, NEXT_QUIT, NULL);
+        if (ImGui::MenuItem("Quit", KEY_CTRL "+Q", false, idle)) request(a, NEXT_QUIT, NULL);
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Edit")) {
         char label[160];
         const char *what = ie_doc_undo_label(a->doc);
         SDL_snprintf(label, sizeof label, what ? "Undo %s###undo" : "Undo###undo", what);
-        if (ImGui::MenuItem(label, "Ctrl+Z", false, idle && ie_doc_can_undo(a->doc))) undo(a);
-        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, idle && ie_doc_can_redo(a->doc))) redo(a);
+        if (ImGui::MenuItem(label, KEY_CTRL "+Z", false, idle && ie_doc_can_undo(a->doc))) undo(a);
+        if (ImGui::MenuItem("Redo", KEY_CTRL "+Y", false, idle && ie_doc_can_redo(a->doc))) redo(a);
         ImGui::BeginDisabled(!idle);
         ed_edit_menu(a->ed);
         ImGui::EndDisabled();
@@ -723,7 +723,7 @@ static void menu_bar(App *a) {
     }
     if (ImGui::BeginMenu("Layer", idle)) {
         const int i = ie_doc_active(a->doc), n = ie_doc_layer_count(a->doc);
-        if (ImGui::MenuItem("New layer", "Ctrl+Shift+N")) add_layer(a);
+        if (ImGui::MenuItem("New layer", KEY_CTRL "+Shift+N")) add_layer(a);
         if (ImGui::MenuItem("Duplicate")) { ed_settle(a->ed); ie_doc_duplicate_layer(a->doc, i); }
         if (ImGui::MenuItem("Merge down", NULL, false, i > 0 && ie_doc_layer(a->doc, i - 1)->visible)) merge_down(a, i);
         if (ImGui::MenuItem("Delete", NULL, false, n > 1)) { ed_settle(a->ed); ie_doc_delete_layer(a->doc, i); }
@@ -735,11 +735,11 @@ static void menu_bar(App *a) {
     ImGui::EndDisabled();
     ai_ui_menu(a->doc);
     if (ImGui::BeginMenu("View")) {
-        if (ImGui::MenuItem("Fit in window", "Ctrl+0")) a->fit_wanted = true;
-        if (ImGui::MenuItem("Actual size", "Ctrl+1")) canvas_actual_size(a->view, a->doc);
+        if (ImGui::MenuItem("Fit in window", KEY_CTRL "+0")) a->fit_wanted = true;
+        if (ImGui::MenuItem("Actual size", KEY_CTRL "+1")) canvas_actual_size(a->view, a->doc);
         if (ImGui::MenuItem("Go to start", NULL, false, endless(a))) ie_view_home(a->doc);
-        if (ImGui::MenuItem("Zoom in", "Ctrl++")) zoom_centre(a, 1.25);
-        if (ImGui::MenuItem("Zoom out", "Ctrl+-")) zoom_centre(a, 0.8);
+        if (ImGui::MenuItem("Zoom in", KEY_CTRL "++")) zoom_centre(a, 1.25);
+        if (ImGui::MenuItem("Zoom out", KEY_CTRL "+-")) zoom_centre(a, 0.8);
         ImGui::Separator();
         graphics_menu(a);
         if (ImGui::MenuItem("Material and shader workspace", "F6", matws_is_open(a->material), !endless(a))) matws_toggle(a->material);
@@ -1060,12 +1060,12 @@ static void popups(App *a) {
         static const char *const KEYS[][2] = {
             { "B  E  G  I  H", "Brush, eraser, fill, picker, pan" },
             { "R  O  L  W", "Select: rectangle, ellipse, lasso, wand" }, { "V  T  C", "Move, transform, crop" },
-            { "D  S  X  K", "Gradient, clone, text, AI mask" }, { "Shift, Ctrl", "Add to, subtract from the selection" },
-            { "Ctrl+A, D, Shift+I", "Select all, none, invert" }, { "Ctrl+C, X, V", "Copy, cut, paste as layer" },
-            { "Ctrl+J, Ctrl+G", "Copy to new layer, group" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
+            { "D  S  X  K", "Gradient, clone, text, AI mask" }, { "Shift, " KEY_CTRL, "Add to, subtract from the selection" },
+            { KEY_CTRL "+A, D, Shift+I", "Select all, none, invert" }, { KEY_CTRL "+C, X, V", "Copy, cut, paste as layer" },
+            { KEY_CTRL "+J, " KEY_CTRL "+G", "Copy to new layer, group" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
-            { "Space+drag", "Move the view (also middle-mouse drag)" }, { "Ctrl+0, Ctrl+1", "Fit, actual size" },
-            { "Ctrl+Z, Ctrl+Y", "Undo, redo" }, { "Ctrl+P", "Print" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
+            { "Space+drag", "Move the view (also middle-mouse drag)" }, { KEY_CTRL "+0, " KEY_CTRL "+1", "Fit, actual size" },
+            { KEY_CTRL "+Z, " KEY_CTRL "+Y", "Undo, redo" }, { KEY_CTRL "+P", "Print" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
         for (int i = 0; i < (int)SDL_arraysize(KEYS); i++) {
             ImGui::TextUnformatted(KEYS[i][0]);
             ImGui::SameLine(em * 11.0f);

@@ -9,11 +9,14 @@ Work on copies of your files. This is an early test version.
 - **Linux**: run `./whiteroom`. File dialogs use the desktop portal or
   zenity. Without either, the editor asks for a path instead.
 
-- **macOS**: unpack the archive. The app is not signed, so the first time
-  right-click it, choose Open and confirm. macOS builds are untested so far.
+- **macOS** 11 or newer, Apple silicon and Intel: unpack the archive and move the
+  app where you like. It is not signed with an Apple developer account, so macOS
+  refuses it at first. Then open System Settings, Privacy & Security, scroll down
+  and choose Open Anyway. Up to macOS 14, right-click and Open does the same.
 
 You can also drop an image on the window or pass a file on the command line.
-If the picture area looks wrong, start with `--renderer software`.
+If the picture area looks wrong, pick another entry under View > Graphics and
+restart, or start once with `--renderer software`.
 
 Help > Shortcuts and version shows how long the last start took. Point at the
 time to see each step. To write it to a file instead, start with
@@ -135,9 +138,8 @@ File > New offers three, and the Image menu changes an open image.
 - The connections to OpenAI, Google and Stability AI were tested against a
   stand-in server, not yet with real accounts. Check the first bill.
 - AI models on a graphics card are untested. The processor always works.
-- The 3D view needs Direct3D 12 or Vulkan. It was tested with a software driver,
-  not yet on a real graphics card. There is none on macOS yet, and Linux needs
-  `libdxcompiler.so` (see the README).
+- The 3D view needs Direct3D 12, Vulkan or Metal. Vulkan was tested with a
+  software driver, not yet on a real graphics card.
 - The material workspace needs a canvas with a size.
 - Models: no animation and no automatic unwrapping, so painting needs a model
   with texture coordinates. Textures inside a model file are not imported.

@@ -805,10 +805,10 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
 
 void ed_edit_menu(Editor *e) {
     ImGui::Separator();
-    if (ImGui::MenuItem("Cut", "Ctrl+X")) copy(e, false, true);
-    if (ImGui::MenuItem("Copy", "Ctrl+C")) copy(e, false, false);
-    if (ImGui::MenuItem("Copy all layers", "Ctrl+Shift+C")) copy(e, true, false);
-    if (ImGui::MenuItem("Paste as new layer", "Ctrl+V", false, e->clip != NULL)) paste(e);
+    if (ImGui::MenuItem("Cut", KEY_CTRL "+X")) copy(e, false, true);
+    if (ImGui::MenuItem("Copy", KEY_CTRL "+C")) copy(e, false, false);
+    if (ImGui::MenuItem("Copy all layers", KEY_CTRL "+Shift+C")) copy(e, true, false);
+    if (ImGui::MenuItem("Paste as new layer", KEY_CTRL "+V", false, e->clip != NULL)) paste(e);
     if (ImGui::MenuItem("Clear", "Del")) clear(e);
 }
 
@@ -859,11 +859,11 @@ void ed_layer_menu(Editor *e) {
     const ie_layer_kind kind = ie_doc_layer_kind(d, a);
     const bool full = kind == IE_LAYER_GROUP && ie_doc_layer_first(d, a) < a;
     ImGui::Separator();
-    if (ImGui::MenuItem("Copy to new layer", "Ctrl+J")) { ed_settle(e); if (!ie_doc_layer_from_selected(d, false)) say(e, "There is nothing to copy here."); }
-    if (ImGui::MenuItem("Cut to new layer", "Ctrl+Shift+J", false, kind == IE_LAYER_RASTER)) { ed_settle(e); if (!ie_doc_layer_from_selected(d, true)) say(e, "There is nothing to cut here."); }
+    if (ImGui::MenuItem("Copy to new layer", KEY_CTRL "+J")) { ed_settle(e); if (!ie_doc_layer_from_selected(d, false)) say(e, "There is nothing to copy here."); }
+    if (ImGui::MenuItem("Cut to new layer", KEY_CTRL "+Shift+J", false, kind == IE_LAYER_RASTER)) { ed_settle(e); if (!ie_doc_layer_from_selected(d, true)) say(e, "There is nothing to cut here."); }
     ImGui::Separator();
-    if (ImGui::MenuItem("Group", "Ctrl+G")) { ed_settle(e); ie_doc_group_layer(d, a, "Group"); }
-    if (ImGui::MenuItem("Ungroup", "Ctrl+Shift+G", false, full)) { ed_settle(e); ie_doc_ungroup(d, a); }
+    if (ImGui::MenuItem("Group", KEY_CTRL "+G")) { ed_settle(e); ie_doc_group_layer(d, a, "Group"); }
+    if (ImGui::MenuItem("Ungroup", KEY_CTRL "+Shift+G", false, full)) { ed_settle(e); ie_doc_ungroup(d, a); }
     if (ImGui::MenuItem("Merge group", NULL, false, full)) { ed_settle(e); if (!ie_doc_merge_group(d, a)) say(e, "This group holds several texture channels."); }
     if (ImGui::BeginMenu("New adjustment")) { adjustment_items(e); ImGui::EndMenu(); }
     if (ImGui::BeginMenu("Mask")) { mask_items(e); ImGui::EndMenu(); }
@@ -888,9 +888,9 @@ void ed_select_menu(Editor *e) {
     ie_doc *d = e->h.doc;
     if (ImGui::BeginMenu("Select")) {
         const bool has = ie_doc_has_selection(d);
-        if (ImGui::MenuItem("All", "Ctrl+A")) { ed_settle(e); ie_doc_select_all(d); }
-        if (ImGui::MenuItem("None", "Ctrl+D", false, has)) { ed_settle(e); ie_doc_select_none(d); }
-        if (ImGui::MenuItem("Invert", "Ctrl+Shift+I")) { ed_settle(e); ie_doc_select_invert(d); }
+        if (ImGui::MenuItem("All", KEY_CTRL "+A")) { ed_settle(e); ie_doc_select_all(d); }
+        if (ImGui::MenuItem("None", KEY_CTRL "+D", false, has)) { ed_settle(e); ie_doc_select_none(d); }
+        if (ImGui::MenuItem("Invert", KEY_CTRL "+Shift+I")) { ed_settle(e); ie_doc_select_invert(d); }
         if (ImGui::MenuItem("Layer's pixels")) { ed_settle(e); ie_doc_select_layer(d, ie_doc_active(d), IE_SEL_REPLACE); }
         ImGui::Separator();
         if (ImGui::MenuItem("Grow...", NULL, false, has)) ask(e, ASK_GROW);
@@ -1051,7 +1051,7 @@ void ed_options(Editor *e) {
     switch (e->h.tool) {
     case ED_RECT: case ED_ELLIPSE: case ED_LASSO: case ED_WAND:
         ImGui::Combo("Mode", &e->sel_op, "New\0Add\0Subtract\0Intersect\0");
-        ImGui::SetItemTooltip("Shift adds, Ctrl subtracts, both together intersect");
+        ImGui::SetItemTooltip("Shift adds, " KEY_CTRL " subtracts, both together intersect");
         if (e->h.tool == ED_WAND) {
             ImGui::SliderInt("Tolerance", &e->tolerance, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp);
             ImGui::Checkbox("Connected area only", &e->connected);
@@ -1205,7 +1205,7 @@ void ed_layer_panel(Editor *e) {
     }
     const float gap = ImGui::GetStyle().ItemSpacing.x, bw = (ImGui::GetContentRegionAvail().x - gap * 2) / 3;
     if (ImGui::Button("Group", ImVec2(bw, 0))) { ed_settle(e); ie_doc_add_group(d, "Group"); }
-    ImGui::SetItemTooltip("Add an empty group. Ctrl+G puts the active layer into a new one.");
+    ImGui::SetItemTooltip("Add an empty group. " KEY_CTRL "+G puts the active layer into a new one.");
     ImGui::SameLine();
     if (ImGui::Button("Mask", ImVec2(bw, 0))) ImGui::OpenPopup("mask");
     ImGui::SameLine();

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(whiteroom VERSION 0.14.0 LANGUAGES C CXX)
+# The oldest macOS the program starts on. Has no effect elsewhere.
+set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "Oldest supported macOS")
+project(whiteroom VERSION 0.15.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
@@ -227,7 +229,11 @@ if(IE_BUILD_APP)
     endif()
     if(APPLE)
       set_target_properties(whiteroom PROPERTIES MACOSX_BUNDLE ON OUTPUT_NAME "White Room"
-        MACOSX_BUNDLE_BUNDLE_NAME "White Room" MACOSX_BUNDLE_GUI_IDENTIFIER io.github.isnotnullable.whiteroom)
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/packaging/macos/Info.plist.in
+        MACOSX_BUNDLE_BUNDLE_NAME "White Room"
+        MACOSX_BUNDLE_GUI_IDENTIFIER io.github.isnotnullable.whiteroom
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+        MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})
       target_link_libraries(whiteroom PRIVATE "-framework Security" "-framework CoreFoundation")
       set(IE_DATA_DIR "White Room.app/Contents/Resources")
     else()
@@ -237,6 +243,11 @@ if(IE_BUILD_APP)
     install(TARGETS ${IE_PROVIDER_TARGETS} LIBRARY DESTINATION ${IE_DATA_DIR}/plugins RUNTIME DESTINATION ${IE_DATA_DIR}/plugins)
     install(FILES data/ai_models.json DESTINATION ${IE_DATA_DIR})
     install(FILES LICENSE THIRD_PARTY.md docs/ALPHA_TESTING.md docs/AI_MODELS.md docs/AI_SERVER.md docs/FILE_FORMATS.md DESTINATION .)
+    if(APPLE)
+      # Apple silicon starts only signed programs. This signature names nobody;
+      # it has to come last, as it covers the plugins and data in the bundle.
+      install(CODE "execute_process(COMMAND codesign --force --deep --sign - \"\${CMAKE_INSTALL_PREFIX}/White Room.app\" COMMAND_ERROR_IS_FATAL ANY)")
+    endif()
   else()
     message(FATAL_ERROR "SDL3 not found. Install it, set IE_FETCH_DEPS=ON, or set IE_BUILD_APP=OFF.")
   endif()

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Sources: the SDL3 documentation and the Vulkan specification. */
 #include "gfx.h"
+#include "ai_settings.h"
 
 #include <SDL3/SDL_vulkan.h>
 
@@ -73,11 +74,10 @@ const char *gfx_note(void) { return g.note[0] ? g.note : NULL; }
 /* ---- the file ---- */
 
 static bool file_path(char *out, size_t cap) {
-    char *pref = SDL_GetPrefPath(NULL, "img_edit_modern");
-    if (!pref) return false;
-    SDL_snprintf(out, cap, "%sgraphics.txt", pref);
-    SDL_free(pref);
-    return true;
+    char folder[1024];
+    ai_settings_folder(folder, sizeof folder);
+    SDL_snprintf(out, cap, "%sgraphics.txt", folder);
+    return folder[0] != 0;
 }
 
 static bool write_file(int state) {

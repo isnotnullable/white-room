@@ -49,6 +49,8 @@ typedef struct ai_settings {
     char          models_dir[1100], app_dir[1024];
 } ai_settings;
 
+/* The settings folder, ending in a separator, or "". */
+void ai_settings_folder(char *out, size_t cap);
 void ai_settings_load(ai_settings *s);
 bool ai_settings_save(const ai_settings *s);
 ai_connection *ai_settings_add(ai_settings *s, int kind);
