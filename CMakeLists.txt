@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(whiteroom VERSION 0.14.0 LANGUAGES C CXX)
+# The oldest macOS the program starts on. Has no effect elsewhere.
+set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "Oldest supported macOS")
+project(whiteroom VERSION 0.16.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
@@ -191,7 +193,17 @@ if(IE_BUILD_APP)
       # COM interfaces have no virtual destructor by design.
       target_compile_options(ie_render3d PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wno-non-virtual-dtor>)
     endif()
-    target_link_libraries(ie_render3d PUBLIC ie_core SDL3::SDL3)
+    include(cmake/shader_tools.cmake)
+    target_link_libraries(ie_render3d PUBLIC ie_core SDL3::SDL3 PRIVATE ie_glslang)
+    # Metal's half of the compiler. Built everywhere, so that it is tested
+    # everywhere, but only part of the program on Apple systems.
+    add_library(ie_spirv_msl STATIC src/render3d/spirv_msl.cpp)
+    target_include_directories(ie_spirv_msl PUBLIC src/render3d)
+    target_compile_options(ie_spirv_msl PRIVATE ${IE_WARNINGS} $<$<CXX_COMPILER_ID:MSVC>:/EHsc>)
+    target_link_libraries(ie_spirv_msl PRIVATE ie_spirv_cross)
+    if(APPLE)
+      target_link_libraries(ie_render3d PRIVATE ie_spirv_msl)
+    endif()
     if(IE_BUILD_TESTS)
       add_executable(ie_render3d_tests tests/test_render3d.c)
       target_link_libraries(ie_render3d_tests PRIVATE ie_render3d)
@@ -202,6 +214,13 @@ if(IE_BUILD_APP)
       # Skipped where there is no graphics device or shader compiler.
       add_test(NAME render3d COMMAND ie_render3d_tests)
       set_tests_properties(render3d PROPERTIES SKIP_RETURN_CODE 77)
+      add_executable(ie_metal_tests tests/test_metal.c)
+      target_link_libraries(ie_metal_tests PRIVATE ie_render3d ie_spirv_msl)
+      target_compile_options(ie_metal_tests PRIVATE ${IE_WARNINGS})
+      if(MINGW)
+        target_link_options(ie_metal_tests PRIVATE -static)
+      endif()
+      add_test(NAME metal_shaders COMMAND ie_metal_tests)
     endif()
 
     if(ANDROID)                            # the Java side loads libmain.so
@@ -210,7 +229,7 @@ if(IE_BUILD_APP)
     else()
       add_executable(whiteroom WIN32)
     endif()
-    target_sources(whiteroom PRIVATE src/app/main.cpp src/app/files.c src/app/canvas.c
+    target_sources(whiteroom PRIVATE src/app/main.cpp src/app/files.c src/app/canvas.c src/app/gfx.c
       src/app/colour_panel.cpp src/app/theme.cpp src/app/titlebar.cpp
       src/app/edit_tools.cpp src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
@@ -234,7 +253,11 @@ if(IE_BUILD_APP)
     endif()
     if(APPLE AND NOT IOS)
       set_target_properties(whiteroom PROPERTIES MACOSX_BUNDLE ON OUTPUT_NAME "White Room"
-        MACOSX_BUNDLE_BUNDLE_NAME "White Room" MACOSX_BUNDLE_GUI_IDENTIFIER io.github.isnotnullable.whiteroom)
+        MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/packaging/macos/Info.plist.in
+        MACOSX_BUNDLE_BUNDLE_NAME "White Room"
+        MACOSX_BUNDLE_GUI_IDENTIFIER io.github.isnotnullable.whiteroom
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+        MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})
       target_link_libraries(whiteroom PRIVATE "-framework Security" "-framework CoreFoundation")
       set(IE_DATA_DIR "White Room.app/Contents/Resources")
     else()
@@ -246,6 +269,13 @@ if(IE_BUILD_APP)
     endif()
     install(FILES data/ai_models.json DESTINATION ${IE_DATA_DIR})
     install(FILES LICENSE THIRD_PARTY.md docs/ALPHA_TESTING.md docs/AI_MODELS.md docs/AI_SERVER.md docs/FILE_FORMATS.md DESTINATION .)
+    if(APPLE AND NOT IOS)
+      # Apple silicon starts only signed programs. This signature names nobody;
+      # it has to come last, as it covers the plugins and data in the bundle.
+      install(CODE [[
+        get_filename_component(app "${CMAKE_INSTALL_PREFIX}/White Room.app" ABSOLUTE)
+        execute_process(COMMAND codesign --force --deep --sign - "${app}" COMMAND_ERROR_IS_FATAL ANY)]])
+    endif()
   else()
     message(FATAL_ERROR "SDL3 not found. Install it, set IE_FETCH_DEPS=ON, or set IE_BUILD_APP=OFF.")
   endif()

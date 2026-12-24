@@ -46,6 +46,8 @@ bool    ed_abort(Editor *e);
 bool    ed_dragging(const Editor *e);
 /* A transform or text is under way that ed_settle would apply. */
 bool    ed_pending(const Editor *e);
+/* It holds a texture that cannot be made again: keep the renderer. */
+bool    ed_has_texture(const Editor *e);
 
 /* Pointer input in window coordinates. */
 void    ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure);

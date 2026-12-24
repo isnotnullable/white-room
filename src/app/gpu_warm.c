@@ -16,6 +16,8 @@ typedef HRESULT (WINAPI *factory_fn)(REFIID, void **);
 typedef BOOL (WINAPI *dpi_fn)(HANDLE);
 
 static SDL_Semaphore *over;
+static SDL_AtomicInt ready;
+static Uint32 ev_ready;
 
 /* Make the device that SDL's renderer is about to make, from the same first
  * adapter, and hold it until then. The driver stays loaded in between, so SDL
@@ -36,6 +38,11 @@ static int SDLCALL warm(void *user) {
         SUCCEEDED(IDXGIFactory1_EnumAdapters(factory, 0, &adapter)))
         make_device(adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, LEVELS, SDL_arraysize(LEVELS),
                     D3D11_SDK_VERSION, &device, NULL, NULL);
+    SDL_SetAtomicInt(&ready, 1);
+    SDL_Event wake;                     /* the main loop may be asleep */
+    SDL_zero(wake);
+    wake.type = ev_ready;
+    SDL_PushEvent(&wake);
     SDL_WaitSemaphore(over);
     if (device) ID3D11Device_Release(device);
     if (adapter) IDXGIAdapter_Release(adapter);
@@ -43,19 +50,25 @@ static int SDLCALL warm(void *user) {
     return 0;
 }
 
-void gpu_warm_start(void) {
+bool gpu_warm_start(void) {
     /* A driver may ask for the size of the screen, and the first to ask settles
      * how Windows scales this program. So choose first, as SDL_Init would. */
     const HMODULE user = GetModuleHandleW(L"user32.dll");
     const dpi_fn set_dpi = user ? (dpi_fn)(void (*)(void))GetProcAddress(user, "SetProcessDpiAwarenessContext") : NULL;
-    if (!set_dpi || !set_dpi((HANDLE)(LONG_PTR)-4)) return;       /* per monitor, version 2: Windows 10 1703 */
+    /* Per monitor, version 2 or else 1. Refused when it was chosen before. */
+    if (!set_dpi || !(set_dpi((HANDLE)(LONG_PTR)-4) || set_dpi((HANDLE)(LONG_PTR)-3) || GetLastError() == ERROR_ACCESS_DENIED)) return false;
+    ev_ready = SDL_RegisterEvents(1);   /* a type of its own: others get theirs after this */
     over = SDL_CreateSemaphore(0);
-    if (over) SDL_DetachThread(SDL_CreateThread(warm, "gpu", NULL));
+    SDL_Thread *t = over ? SDL_CreateThread(warm, "gpu", NULL) : NULL;
+    SDL_DetachThread(t);
+    return t != NULL;
 }
 
+bool gpu_warm_ready(void) { return SDL_GetAtomicInt(&ready) != 0; }
 void gpu_warm_end(void) { if (over) SDL_SignalSemaphore(over); }
 
 #else
-void gpu_warm_start(void) { }
+bool gpu_warm_start(void) { return false; }
+bool gpu_warm_ready(void) { return true; }
 void gpu_warm_end(void) { }
 #endif

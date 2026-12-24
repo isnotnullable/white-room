@@ -40,7 +40,7 @@ bool   matws_event(matws *m, const matws_host *h, const SDL_Event *e);
 /* True when it took the dropped file: a model or a shader. */
 bool   matws_drop(matws *m, const matws_host *h, const char *path);
 /* Textures were lost with the graphics device. */
-void   matws_textures_lost(matws *m);
+void   matws_textures_lost(matws *m, SDL_Renderer *r);      /* go on with this renderer */
 
 /* Before a stroke on the 2D canvas or the model: paint the other channels too. */
 void   matws_before_stroke(matws *m, ie_doc *d);

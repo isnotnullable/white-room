@@ -119,7 +119,7 @@ void ai_settings_prefer(ai_settings *s, int task, const char *ref) {
 
 /* Settings and downloaded models. The app was called img_edit_modern first, and
  * a folder from that time stays in use, because models can be gigabytes. */
-static void find_folder(char *out, size_t cap) {
+void ai_settings_folder(char *out, size_t cap) {
     char old[1024];
     char *pref = SDL_GetPrefPath(NULL, "White Room");
     SDL_strlcpy(out, pref ? pref : "", cap);
@@ -135,7 +135,7 @@ static void find_folder(char *out, size_t cap) {
 void ai_settings_load(ai_settings *s) {
     char path[1200], exe[1024];
     SDL_zerop(s);
-    find_folder(s->folder, sizeof s->folder);
+    ai_settings_folder(s->folder, sizeof s->folder);
     SDL_snprintf(s->models_dir, sizeof s->models_dir, "%smodels", s->folder);
     SDL_CreateDirectory(s->models_dir);
 #if defined(IE_MOBILE)

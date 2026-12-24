@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-14]
+        os: [ubuntu-24.04, windows-2022, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -18,9 +18,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
             libxi-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev libegl1-mesa-dev \
-            libdrm-dev libgbm-dev libpulse-dev
+            libdrm-dev libgbm-dev libpulse-dev mesa-vulkan-drivers
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON
+        shell: bash
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON
+          ${{ runner.os == 'macOS' && '"-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"' || '' }}
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Test
@@ -31,6 +34,29 @@ jobs:
         run: |
           cmake --install build --config Release --prefix whiteroom
           tar czf whiteroom-${{ matrix.os }}.tar.gz whiteroom
+      # Everything a person would look at first, as pictures to download.
+      - name: Try Metal and the app
+        if: runner.os == 'macOS'
+        run: |
+          mkdir pictures
+          build/ie_render3d_tests pictures | tee pictures/render3d.txt
+          grep -q "driver metal" pictures/render3d.txt
+          codesign --verify --deep --strict "whiteroom/White Room.app"
+          app="whiteroom/White Room.app/Contents/MacOS/White Room"
+          lipo -info "$app"
+          "$app" --renderer metal --startup-time pictures/start.txt
+          cat pictures/start.txt
+          "$app" 2> pictures/log.txt &
+          sleep 8
+          screencapture -x pictures/screen.png
+          kill -9 $!
+          cat pictures/log.txt
+          grep -q "renderer metal" pictures/log.txt
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS' && !cancelled()
+        with:
+          name: pictures-${{ matrix.os }}
+          path: pictures
       - uses: actions/upload-artifact@v4
         with:
           name: whiteroom-${{ matrix.os }}

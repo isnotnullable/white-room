@@ -5,6 +5,13 @@
  * things the style cannot express. */
 #ifndef APP_THEME_H
 #define APP_THEME_H
+
+/* The key for commands, as menus and hints show it. */
+#ifdef __APPLE__
+#  define KEY_CTRL "Cmd"
+#else
+#  define KEY_CTRL "Ctrl"
+#endif
 #include "imgui.h"
 
 /* Fill a style with our sizes, at a display scale of 1, and our colours. */

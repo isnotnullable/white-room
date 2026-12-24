@@ -14,7 +14,7 @@
 static struct {
     double at[MAX_STEPS], total;
     const char *name[MAX_STEPS];
-    int count;
+    int count, done;            /* done: how many steps are part of the total */
     Uint64 origin;
     double before;              /* spent by the system before the first step */
     char text[MAX_STEPS * 64];
@@ -34,22 +34,28 @@ static double process_age(void) {
 }
 
 void startup_step(const char *name) {
-    if (g.total > 0 || g.count == MAX_STEPS) return;
+    if (g.count == MAX_STEPS) return;
     const Uint64 now = SDL_GetPerformanceCounter();
     if (!g.origin) { g.origin = now; g.before = process_age(); }
     g.at[g.count] = g.before + (double)(now - g.origin) * 1000.0 / (double)SDL_GetPerformanceFrequency();
     g.name[g.count++] = name;
 }
 
-void startup_done(void) { if (g.count && !(g.total > 0)) g.total = SDL_max(g.at[g.count - 1], 0.001); }
+void startup_done(void) {
+    if (!g.count || g.total > 0) return;
+    g.total = SDL_max(g.at[g.count - 1], 0.001);
+    g.done = g.count;
+}
 
 double startup_total(void) { return g.total; }
 
 const char *startup_report(void) {
     size_t n = 0;
     g.text[0] = 0;
-    for (int i = 0; i < g.count && n < sizeof g.text; i++)
+    for (int i = 0; i < g.count && n < sizeof g.text; i++) {
         n += (size_t)SDL_snprintf(g.text + n, sizeof g.text - n, "%7.1f ms  %s\n", g.at[i] - (i ? g.at[i - 1] : 0), g.name[i]);
-    if (n < sizeof g.text) SDL_snprintf(g.text + n, sizeof g.text - n, "%7.1f ms  in all\n", g.total);
+        if (i + 1 == g.done && n < sizeof g.text)
+            n += (size_t)SDL_snprintf(g.text + n, sizeof g.text - n, "%7.1f ms  in all\n", g.total);
+    }
     return g.text;
 }

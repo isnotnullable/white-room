@@ -15,6 +15,7 @@
 #include "edit_tools.h"
 #include "files.h"
 #include "font_list.h"
+#include "gfx.h"
 #include "gpu_warm.h"
 #include "material_ws.h"
 #include "startup.h"
@@ -694,6 +695,18 @@ static void go_back(App *a) {
     }
 }
 
+/* Forget every texture and draw with this renderer from now on. NULL: with none
+ * for the moment. */
+static void use_renderer(App *a, SDL_Renderer *ren) {
+    a->ren = ren;
+    canvas_rebuild(a->view, ren);
+    matws_textures_lost(a->material, ren);
+    print_ui_textures_lost(ren);
+    ai_ui_textures_lost(ren);
+    ed_host(a->ed)->ren = ren;
+    font_list_forget();
+}
+
 static void handle_event(App *a, const SDL_Event *e) {
     if (e->type >= SDL_EVENT_FINGER_DOWN && e->type <= SDL_EVENT_FINGER_CANCELED) {
         int w = 0, h = 0;
@@ -784,10 +797,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     case SDL_EVENT_RENDER_TARGETS_RESET:
     case SDL_EVENT_RENDER_DEVICE_RESET:
-        canvas_rebuild(a->view);
-        matws_textures_lost(a->material);
-        print_ui_textures_lost();
-        font_list_forget();
+        use_renderer(a, a->ren);
         ImGui_ImplSDLRenderer3_DestroyDeviceObjects();
         break;
     default: break;
@@ -796,20 +806,33 @@ static void handle_event(App *a, const SDL_Event *e) {
 
 /* ---- user interface ---- */
 
+static void graphics_menu(App *a) {
+    if (!ImGui::BeginMenu("Graphics")) return;
+    for (int i = 0; i < gfx_count(); i++) {
+        const char *d = gfx_driver(i);
+        if (!ImGui::MenuItem(gfx_name(d), NULL, !SDL_strcmp(d, gfx_choice())) || !SDL_strcmp(d, gfx_choice())) continue;
+        if (gfx_choose(d)) set_status(a, "Graphics: %s, from the next start on.", gfx_name(d));
+        else set_status(a, "The graphics setting could not be saved.");
+    }
+    ImGui::Separator();
+    ImGui::TextDisabled("In use: %s", gfx_name(SDL_GetRendererName(a->ren)));
+    ImGui::EndMenu();
+}
+
 static void menus(App *a) {
     const bool idle = a->dialog == DIALOG_NONE;
     if (ImGui::BeginMenu("File")) {
-        if (ImGui::MenuItem("New...", "Ctrl+N", false, idle)) request(a, NEXT_NEW, NULL);
-        if (ImGui::MenuItem("Open...", "Ctrl+O", false, idle)) request(a, NEXT_OPEN, NULL);
+        if (ImGui::MenuItem("New...", KEY_CTRL "+N", false, idle)) request(a, NEXT_NEW, NULL);
+        if (ImGui::MenuItem("Open...", KEY_CTRL "+O", false, idle)) request(a, NEXT_OPEN, NULL);
         if (ImGui::MenuItem("Import as layer...", NULL, false, idle)) start_dialog(a, DIALOG_IMPORT);
         ImGui::Separator();
-        if (ImGui::MenuItem("Save", "Ctrl+S", false, idle)) save(a, false);
-        if (ImGui::MenuItem("Save as / Export...", "Ctrl+Shift+S", false, idle)) save(a, true);
+        if (ImGui::MenuItem("Save", KEY_CTRL "+S", false, idle)) save(a, false);
+        if (ImGui::MenuItem("Save as / Export...", KEY_CTRL "+Shift+S", false, idle)) save(a, true);
 #if !defined(IE_MOBILE)
         ImGui::Separator();
-        if (ImGui::MenuItem("Print...", "Ctrl+P", false, idle)) start_print(a);
+        if (ImGui::MenuItem("Print...", KEY_CTRL "+P", false, idle)) start_print(a);
         ImGui::Separator();
-        if (ImGui::MenuItem("Quit", "Ctrl+Q", false, idle)) request(a, NEXT_QUIT, NULL);
+        if (ImGui::MenuItem("Quit", KEY_CTRL "+Q", false, idle)) request(a, NEXT_QUIT, NULL);
 #endif
         ImGui::EndMenu();
     }
@@ -817,8 +840,8 @@ static void menus(App *a) {
         char label[160];
         const char *what = ie_doc_undo_label(a->doc);
         SDL_snprintf(label, sizeof label, what ? "Undo %s###undo" : "Undo###undo", what);
-        if (ImGui::MenuItem(label, "Ctrl+Z", false, idle && ie_doc_can_undo(a->doc))) undo(a);
-        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, idle && ie_doc_can_redo(a->doc))) redo(a);
+        if (ImGui::MenuItem(label, KEY_CTRL "+Z", false, idle && ie_doc_can_undo(a->doc))) undo(a);
+        if (ImGui::MenuItem("Redo", KEY_CTRL "+Y", false, idle && ie_doc_can_redo(a->doc))) redo(a);
         ImGui::BeginDisabled(!idle);
         ed_edit_menu(a->ed);
         ImGui::EndDisabled();
@@ -834,7 +857,7 @@ static void menus(App *a) {
     }
     if (ImGui::BeginMenu("Layer", idle)) {
         const int i = ie_doc_active(a->doc), n = ie_doc_layer_count(a->doc);
-        if (ImGui::MenuItem("New layer", "Ctrl+Shift+N")) add_layer(a);
+        if (ImGui::MenuItem("New layer", KEY_CTRL "+Shift+N")) add_layer(a);
         if (ImGui::MenuItem("Duplicate")) { ed_settle(a->ed); ie_doc_duplicate_layer(a->doc, i); }
         if (ImGui::MenuItem("Merge down", NULL, false, i > 0 && ie_doc_layer(a->doc, i - 1)->visible)) merge_down(a, i);
         if (ImGui::MenuItem("Delete", NULL, false, n > 1)) { ed_settle(a->ed); ie_doc_delete_layer(a->doc, i); }
@@ -846,16 +869,17 @@ static void menus(App *a) {
     ImGui::EndDisabled();
     ai_ui_menu(a->doc);
     if (ImGui::BeginMenu("View")) {
-        if (ImGui::MenuItem("Fit in window", "Ctrl+0")) a->fit_wanted = true;
-        if (ImGui::MenuItem("Actual size", "Ctrl+1")) { a->fitted = false; canvas_actual_size(a->view, a->doc); }
+        if (ImGui::MenuItem("Fit in window", KEY_CTRL "+0")) a->fit_wanted = true;
+        if (ImGui::MenuItem("Actual size", KEY_CTRL "+1")) { a->fitted = false; canvas_actual_size(a->view, a->doc); }
         if (ImGui::MenuItem("Go to start", NULL, false, endless(a))) ie_view_home(a->doc);
-        if (ImGui::MenuItem("Zoom in", "Ctrl++")) zoom_centre(a, 1.25);
-        if (ImGui::MenuItem("Zoom out", "Ctrl+-")) zoom_centre(a, 0.8);
+        if (ImGui::MenuItem("Zoom in", KEY_CTRL "++")) zoom_centre(a, 1.25);
+        if (ImGui::MenuItem("Zoom out", KEY_CTRL "+-")) zoom_centre(a, 0.8);
         if (a->touch_ui) {                 /* there is no room for a Help menu */
             ImGui::MenuItem("Draw with fingers", NULL, &a->fingers.draw);
             if (ImGui::MenuItem("Gestures and version")) a->want_popup = POPUP_ABOUT;
         }
         ImGui::Separator();
+        graphics_menu(a);
         if (ImGui::MenuItem("Material and shader workspace", "F6", matws_is_open(a->material), !endless(a))) matws_toggle(a->material);
         ImGui::EndMenu();
     }
@@ -1179,10 +1203,10 @@ static void popups(App *a) {
     }
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_ABOUT], NULL, fl)) {
-        ImGui::Text("%s %s   (graphics: %s)", APP_NAME, IE_VERSION, SDL_GetRendererName(a->ren));
+        ImGui::Text("%s %s   (graphics: %s)", APP_NAME, IE_VERSION, gfx_name(SDL_GetRendererName(a->ren)));
         ImGui::Text("Started in %.2f seconds", startup_total() / 1000.0);
         ImGui::SetItemTooltip("%s", startup_report());
-        ImGui::TextWrapped("MIT licence. Uses SDL3, Dear ImGui, stb, cgltf, ufbx, MikkTSpace and yyjson.");
+        ImGui::TextWrapped("MIT licence. Uses SDL3, Dear ImGui, stb, cgltf, ufbx, MikkTSpace, glslang, SPIRV-Cross and yyjson.");
         static const char *const TAPS[][2] = {
             { "Two fingers", "Move and zoom" }, { "Tap with two", "Undo" }, { "Tap with three", "Redo" },
             { "Tap the tool again", "Its settings" }, { "Pen", "Draws, while fingers move the view" } };
@@ -1195,12 +1219,12 @@ static void popups(App *a) {
         static const char *const KEYS[][2] = {
             { "B  E  G  I  H", "Brush, eraser, fill, picker, pan" },
             { "R  O  L  W", "Select: rectangle, ellipse, lasso, wand" }, { "V  T  C", "Move, transform, crop" },
-            { "D  S  X  K", "Gradient, clone, text, AI mask" }, { "Shift, Ctrl", "Add to, subtract from the selection" },
-            { "Ctrl+A, D, Shift+I", "Select all, none, invert" }, { "Ctrl+C, X, V", "Copy, cut, paste as layer" },
-            { "Ctrl+J, Ctrl+G", "Copy to new layer, group" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
+            { "D  S  X  K", "Gradient, clone, text, AI mask" }, { "Shift, " KEY_CTRL, "Add to, subtract from the selection" },
+            { KEY_CTRL "+A, D, Shift+I", "Select all, none, invert" }, { KEY_CTRL "+C, X, V", "Copy, cut, paste as layer" },
+            { KEY_CTRL "+J, " KEY_CTRL "+G", "Copy to new layer, group" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
-            { "Space+drag", "Move the view (also middle-mouse drag)" }, { "Ctrl+0, Ctrl+1", "Fit, actual size" },
-            { "Ctrl+Z, Ctrl+Y", "Undo, redo" }, { "Ctrl+P", "Print" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
+            { "Space+drag", "Move the view (also middle-mouse drag)" }, { KEY_CTRL "+0, " KEY_CTRL "+1", "Fit, actual size" },
+            { KEY_CTRL "+Z, " KEY_CTRL "+Y", "Undo, redo" }, { KEY_CTRL "+P", "Print" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
         for (int i = 0; !a->touch_ui && i < (int)SDL_arraysize(KEYS); i++) {
             ImGui::TextUnformatted(KEYS[i][0]);
             ImGui::SameLine(em * 11.0f);
@@ -1518,7 +1542,7 @@ static bool frame(App *a) {
     ed_draw_selection(a->ed);
     SDL_SetRenderScale(a->ren, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), a->ren);
-    SDL_RenderPresent(a->ren);
+    if (SDL_RenderPresent(a->ren)) gfx_shown();
     update_title(a);
     a->drawing = false;
     return pending || moving || print_ui_waiting() || font_list_busy();
@@ -1591,6 +1615,23 @@ static void apply_scale(App *a) {
     ImGui::GetStyle() = st;
 }
 
+/* From the first renderer, which needs no driver, to the graphics card. */
+static bool switch_renderer(App *a) {
+    a->drawing = true;                      /* nothing to draw with in between */
+    SDL_Renderer *old = a->ren;
+    ImGui_ImplSDLRenderer3_Shutdown();
+    use_renderer(a, NULL);
+    SDL_DestroyRenderer(old);
+    SDL_Renderer *ren = gfx_open(a->win, NULL);
+    if (!ren) return false;
+    SDL_Log("Now with renderer %s", SDL_GetRendererName(ren));
+    SDL_SetRenderVSync(ren, 1);
+    use_renderer(a, ren);
+    ImGui_ImplSDLRenderer3_Init(a->ren);
+    a->drawing = false;
+    return true;
+}
+
 static int fatal(const char *what) {
     char msg[512];
     SDL_snprintf(msg, sizeof msg, "%s\n\n%s", what, SDL_GetError());
@@ -1619,7 +1660,7 @@ int main(int argc, char **argv) {
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
 #endif
-    if (!driver) gpu_warm_start();          /* so --renderer direct3d11 shows the time without it */
+    bool waiting = !driver && gfx_is_automatic() && gpu_warm_start();       /* for the graphics driver */
     if (!SDL_Init(SDL_INIT_VIDEO)) return fatal("Could not start the graphics system.");
     startup_step("SDL");
 
@@ -1654,11 +1695,11 @@ int main(int argc, char **argv) {
     phone_files_init(a->win);
 #endif
     startup_step("window");
-    a->ren = SDL_CreateRenderer(a->win, driver);
-    if (!a->ren) a->ren = SDL_CreateRenderer(a->win, "software");
-    gpu_warm_end();
+    /* While the driver loads, draw without the graphics card. */
+    a->ren = waiting ? SDL_CreateRenderer(a->win, "software") : NULL;
+    if (!a->ren) { a->ren = gfx_open(a->win, driver); waiting = false; gpu_warm_end(); }
     if (!a->ren) return fatal("Could not draw in the window.");
-    SDL_SetRenderVSync(a->ren, 1);
+    if (!waiting) SDL_SetRenderVSync(a->ren, 1);
     SDL_Log("%s %s, renderer %s", APP_NAME, IE_VERSION, SDL_GetRendererName(a->ren));
     startup_step("renderer");
 
@@ -1713,6 +1754,7 @@ int main(int argc, char **argv) {
     else recover(a);
     SDL_AddEventWatch(app_moved, a);
 #endif
+    if (gfx_note()) set_status(a, "%s Now using %s. See View > Graphics.", gfx_note(), gfx_name(SDL_GetRendererName(a->ren)));
 
     int frames = 5;                        /* frames to draw before sleeping */
     while (a->running) {
@@ -1732,11 +1774,21 @@ int main(int argc, char **argv) {
         if (!(startup_total() > 0)) {
             startup_step("first picture");
             startup_done();
-            if (time_to) {                 /* write how long it took, then end */
-                const char *text = startup_report();
-                if (!SDL_SaveFile(time_to, text, SDL_strlen(text))) SDL_Log("%s", SDL_GetError());
-                break;
-            }
+        }
+        if (waiting && gpu_warm_ready() && !ed_has_texture(a->ed) && !ie_doc_in_stroke(a->doc)) {
+            waiting = false;
+            startup_step("graphics driver, in the background");
+            const bool ok = switch_renderer(a);
+            gpu_warm_end();
+            if (!ok) return fatal("Could not draw in the window.");
+            frame(a);
+            frames = 3;
+            startup_step("switch to the graphics card");
+        }
+        if (time_to && !waiting) {         /* write how long it took, then end */
+            const char *text = startup_report();
+            if (!SDL_SaveFile(time_to, text, SDL_strlen(text))) SDL_Log("%s", SDL_GetError());
+            break;
         }
         if (a->save_path) { write_now(a); frames = 3; }
         if (print_ui_ready()) {

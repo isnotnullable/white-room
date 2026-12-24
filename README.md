@@ -2,7 +2,7 @@
 
 A clean-room, MIT-licensed raster image editor for Windows, Linux and macOS.
 
-**Status: 0.14.0-alpha.** You can open an image, paint, select, move and
+**Status: 0.16.0-alpha.** You can open an image, paint, select, move and
 transform, crop and resize, write text, work with layers, groups, masks and
 adjustment layers, undo, and save. Canvases can have a fixed size, repeat
 without seams, or be infinite. AI models fill, extend and upscale pictures,
@@ -41,14 +41,15 @@ contributing.
 | `src/core/` | Tiles, undo, compositing, documents, painting, file formats. No window or GPU calls |
 | `src/infer/` | Runs AI jobs: cropping, tiling, seamless textures, and the separate model process |
 | `src/platform/` | OS wrappers (dynamic libraries, HTTP) |
-| `src/render3d/` | The 3D view and the shader compiler, on SDL's GPU interface (Direct3D 12 or Vulkan) |
+| `src/render3d/` | The 3D view and the shader compiler, on SDL's GPU interface (Direct3D 12, Vulkan or Metal) |
 | `src/app/` | The application: SDL3 window, canvas drawing, Dear ImGui panels |
 | `shaders/` | What every shader can use, and the examples in the app |
 | `plugins/` | Model connections. `classic_maps` is an example and not used by the app |
+| `packaging/` | What the macOS app bundle needs |
 | `data/ai_models.json` | Open models the editor offers to download |
 | `tools/` | Converts one model that is not published as ONNX |
 | `tests/` | Unit tests for the core, file formats and the plugin interface |
-| `third_party/` | Vendored Dear ImGui, stb, libwebp, LunaSVG, yyjson, cgltf, ufbx, MikkTSpace and the ONNX Runtime headers, see [THIRD_PARTY.md](THIRD_PARTY.md) |
+| `third_party/` | Vendored Dear ImGui, stb, libwebp, LunaSVG, yyjson, cgltf, ufbx, MikkTSpace, glslang, SPIRV-Cross and the ONNX Runtime headers, see [THIRD_PARTY.md](THIRD_PARTY.md) |
 
 ## Build
 
@@ -66,13 +67,28 @@ Options:
 - `-DIE_BUILD_APP=OFF` builds only the core, plugin and tests.
 - `-DIE_FETCH_DEPS=OFF` uses an installed SDL3 instead of downloading it.
 
-## Shader compiler
+## Graphics
 
-Shaders are compiled while the editor runs. Windows 10 and 11 have what is
-needed. On Linux the 3D view needs Vulkan and `libdxcompiler.so`, from your
-distribution (package `dxc` on Debian and Ubuntu) or from the
-[DirectXShaderCompiler releases](https://github.com/microsoft/DirectXShaderCompiler/releases),
-installed or next to the program. It is not part of our packages, because the
-terms of Microsoft's prebuilt files do not clearly allow that. macOS has no 3D
-view yet. Without a compiler or a suitable graphics driver the rest of the
-editor works as usual, and the `render3d` test is skipped.
+| System | Window and canvas | 3D view and shaders |
+| --- | --- | --- |
+| Windows | Direct3D 11, or Vulkan, Direct3D 12, OpenGL | Direct3D 12, or Vulkan |
+| Linux | Vulkan, or OpenGL | Vulkan |
+| macOS | Metal | Metal |
+
+The first one named is the automatic choice. **View > Graphics** changes it, and
+`--renderer vulkan` does so for one start. If a driver is missing or takes the
+program down, the next one is used. The choice is made in `src/app/gfx.c`.
+
+Shaders are written in HLSL and compiled while the editor runs. The compiler is
+part of the program: glslang makes SPIR-V for Vulkan, and SPIRV-Cross turns that
+into Metal's language. For Direct3D 12 it uses `d3dcompiler_47.dll`, a part of
+Windows. Without a suitable graphics driver the rest of the editor works as
+usual, and the `render3d` test is skipped.
+
+## macOS
+
+The build makes an app bundle for macOS 11 or newer. Add
+`-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"` for one that runs on both Apple
+silicon and Intel. `cmake --install build --prefix out` puts the finished app
+with its plugins into `out` and gives it a local signature. It is not signed with
+an Apple developer account, so macOS asks before the first start.

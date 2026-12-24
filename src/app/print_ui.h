@@ -21,7 +21,7 @@ bool print_ui_waiting(void);
 bool print_ui_ready(void);
 /* Prints and says how it went in `status`; false when that is an error. Blocks. */
 bool print_ui_run(SDL_Window *win, ie_doc *d, char *status, size_t cap);
-void print_ui_textures_lost(void);
+void print_ui_textures_lost(SDL_Renderer *ren);
 void print_ui_shutdown(void);
 
 #endif

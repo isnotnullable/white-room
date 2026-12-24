@@ -6,15 +6,17 @@
 extern "C" {
 #endif
 
-/* Compiles HLSL at run time with whatever the system offers:
- *  - Windows: d3dcompiler_47.dll, a part of Windows, to DXBC for Direct3D 12;
- *  - elsewhere, and as a fallback: Microsoft's dxcompiler library, if it is
- *    next to the program or installed, to SPIR-V for Vulkan. */
+/* Compiles HLSL at run time, on every system the same way: glslang makes
+ * SPIR-V for Vulkan, and SPIRV-Cross turns that into Metal's language on
+ * Apple systems. Both are part of the program. Direct3D 12 needs
+ * d3dcompiler_47.dll, a part of Windows. */
 typedef struct sc_blob { void *data; size_t size; } sc_blob;     /* SDL_malloc */
 
-/* The formats that can be made here, 0 when there is no compiler. */
+/* The formats that can be made here. */
 SDL_GPUShaderFormat sc_formats(void);
-/* One stage; the entry point is `main`. Safe to call from any thread, one at
+/* What the entry point is called in the compiled code. */
+const char *sc_entry(SDL_GPUShaderFormat format);
+/* One stage; the entry point is `main` in the text. Safe to call from any thread, one at
  * a time. `messages` gets errors or warnings, may stay empty. */
 bool sc_compile(const char *hlsl, bool vertex, SDL_GPUShaderFormat format, sc_blob *out,
                 char *messages, size_t messages_len);

@@ -109,7 +109,7 @@ static void close_window(void) {
     g.open = g.go = false;
 }
 
-void print_ui_textures_lost(void) { SDL_DestroyTexture(g.tex); g.tex = NULL; g.tex_tried = false; }
+void print_ui_textures_lost(SDL_Renderer *ren) { g.ren = ren; SDL_DestroyTexture(g.tex); g.tex = NULL; g.tex_tried = false; }
 void print_ui_shutdown(void) { close_window(); }
 
 static const char *printer_at(int i) {

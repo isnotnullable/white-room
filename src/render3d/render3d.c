@@ -61,28 +61,53 @@ static bool make_default(r3d *r, ie_channel c) {
     return true;
 }
 
+/* Asks only for what the shaders here use, so that phones and older cards
+ * are not turned away for features nobody needs. */
+static SDL_GPUDevice *make_device(SDL_GPUShaderFormat can, bool anisotropy) {
+    const SDL_PropertiesID p = SDL_CreateProperties();
+    if (!p) return NULL;
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, (can & SDL_GPU_SHADERFORMAT_SPIRV) != 0);
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXBC_BOOLEAN, (can & SDL_GPU_SHADERFORMAT_DXBC) != 0);
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, (can & SDL_GPU_SHADERFORMAT_MSL) != 0);
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false);
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, anisotropy);
+    /* Allowed as long as nothing is drawn into an sRGB texture. */
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_METAL_ALLOW_MACFAMILY1_BOOLEAN, true);
+    SDL_GPUDevice *d = SDL_CreateGPUDeviceWithProperties(p);
+    SDL_DestroyProperties(p);
+    return d;
+}
+
 r3d *r3d_new(char *err, size_t errlen) {
     const SDL_GPUShaderFormat can = sc_formats();
-    if (!can) {
-#if defined(__APPLE__)
-        SDL_strlcpy(err, "The 3D view is not available on macOS yet.", errlen);
-#elif defined(_WIN32)
-        SDL_strlcpy(err, "The 3D view needs d3dcompiler_47.dll, a part of Windows that is missing here.", errlen);
-#else
-        SDL_strlcpy(err, "The 3D view needs Microsoft's shader compiler. Put libdxcompiler.so next to the program or install it.", errlen);
-#endif
-        return NULL;
-    }
     r3d *r = (r3d *)SDL_calloc(1, sizeof *r);
     if (!r) { SDL_strlcpy(err, "Out of memory.", errlen); return NULL; }
-    r->dev = SDL_CreateGPUDevice(can, false, NULL);
+    bool sharp = true;                 /* anisotropic filtering: some phones and old cards lack it */
+    r->dev = make_device(can, true);
+    if (!r->dev) { sharp = false; r->dev = make_device(can, false); }
+    if (!r->dev && SDL_GetHint(SDL_HINT_GPU_DRIVER)) {      /* the 2D view's driver may not do for 3D */
+        SDL_ResetHint(SDL_HINT_GPU_DRIVER);
+        sharp = true;
+        r->dev = make_device(can, true);
+    }
     if (!r->dev) {
-        SDL_snprintf(err, errlen, "The 3D view needs a graphics card with Direct3D 12 or Vulkan. (%s)", SDL_GetError());
+#if defined(__APPLE__)
+        const char *needs = "a Mac or iPhone with Metal";
+#elif defined(_WIN32)
+        const char *needs = "a graphics card with Direct3D 12 or Vulkan";
+#else
+        const char *needs = "a graphics card with a Vulkan driver";
+#endif
+        SDL_snprintf(err, errlen, "The 3D view needs %s. (%s)", needs, SDL_GetError());
         SDL_free(r);
         return NULL;
     }
     r->format = SDL_GetGPUShaderFormats(r->dev) & can;
-    r->format = r->format & SDL_GPU_SHADERFORMAT_DXBC ? SDL_GPU_SHADERFORMAT_DXBC : SDL_GPU_SHADERFORMAT_SPIRV;
+    r->format = r->format & SDL_GPU_SHADERFORMAT_DXBC ? SDL_GPU_SHADERFORMAT_DXBC :
+                r->format & SDL_GPU_SHADERFORMAT_MSL ? SDL_GPU_SHADERFORMAT_MSL : SDL_GPU_SHADERFORMAT_SPIRV;
     r->depth_format = SDL_GPUTextureSupportsFormat(r->dev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
         ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT : SDL_GPU_TEXTUREFORMAT_D16_UNORM;
     r->samples = SDL_GPUTextureSupportsSampleCount(r->dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_SAMPLECOUNT_4) &&
@@ -92,8 +117,8 @@ r3d *r3d_new(char *err, size_t errlen) {
     si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
     si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
     si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
-    si.enable_anisotropy = true;
-    si.max_anisotropy = 8;
+    si.enable_anisotropy = sharp;
+    si.max_anisotropy = sharp ? 8 : 1;
     si.max_lod = 16;
     r->sampler = SDL_CreateGPUSampler(r->dev, &si);
     si.min_filter = si.mag_filter = SDL_GPU_FILTER_NEAREST;
@@ -315,7 +340,7 @@ static SDL_GPUShader *shader(r3d *r, const sc_blob *b, bool vertex) {
     SDL_zero(i);
     i.code = (const Uint8 *)b->data;
     i.code_size = b->size;
-    i.entrypoint = "main";
+    i.entrypoint = sc_entry(r->format);
     i.format = r->format;
     i.stage = vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT;
     i.num_samplers = vertex ? 0 : IE_CH_COUNT;
