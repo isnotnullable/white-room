@@ -5,23 +5,24 @@
 
 #include <SDL3/SDL.h>
 
-#define SERVICE "img_edit_modern"
+#define SERVICE "White Room"
+#define OLD_SERVICE "img_edit_modern"      /* the app's first name; keys saved then still load */
 
 #if defined(_WIN32)
 #  define WIN32_LEAN_AND_MEAN
 #  include <windows.h>
 #  include <wincred.h>
 
-static bool target(const char *name, wchar_t *out, int cap) {
+static bool target(const char *service, const char *name, wchar_t *out, int cap) {
     char full[512];
-    SDL_snprintf(full, sizeof full, SERVICE "/%s", name);
+    SDL_snprintf(full, sizeof full, "%s/%s", service, name);
     return MultiByteToWideChar(CP_UTF8, 0, full, -1, out, cap) > 0;
 }
 
-bool secret_save(const char *name, const char *value) {
+static bool save(const char *service, const char *name, const char *value) {
     wchar_t t[512];
     CREDENTIALW c;
-    if (!target(name, t, 512)) return false;
+    if (!target(service, name, t, 512)) return false;
     SDL_zero(c);
     c.Type = CRED_TYPE_GENERIC;
     c.TargetName = t;
@@ -32,37 +33,40 @@ bool secret_save(const char *name, const char *value) {
     return CredWriteW(&c, 0);
 }
 
-bool secret_load(const char *name, char *out, size_t cap) {
+static bool load(const char *service, const char *name, char *out, size_t cap) {
     wchar_t t[512];
     PCREDENTIALW c = NULL;
-    if (!target(name, t, 512) || !CredReadW(t, CRED_TYPE_GENERIC, 0, &c)) return false;
+    if (!target(service, name, t, 512) || !CredReadW(t, CRED_TYPE_GENERIC, 0, &c)) return false;
     const bool ok = c->CredentialBlobSize > 0 && c->CredentialBlobSize < cap;
     if (ok) { SDL_memcpy(out, c->CredentialBlob, c->CredentialBlobSize); out[c->CredentialBlobSize] = 0; }
     CredFree(c);
     return ok;
 }
 
-void secret_delete(const char *name) {
+static void drop(const char *service, const char *name) {
     wchar_t t[512];
-    if (target(name, t, 512)) CredDeleteW(t, CRED_TYPE_GENERIC, 0);
+    if (target(service, name, t, 512)) CredDeleteW(t, CRED_TYPE_GENERIC, 0);
 }
 
 #elif defined(__APPLE__)
 #  include <CoreFoundation/CoreFoundation.h>
 #  include <Security/Security.h>
 
-static CFMutableDictionaryRef query(const char *name) {
+static CFMutableDictionaryRef query(const char *service, const char *name) {
     CFMutableDictionaryRef q = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFStringRef account = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
     CFDictionarySetValue(q, kSecClass, kSecClassGenericPassword);
-    CFDictionarySetValue(q, kSecAttrService, CFSTR(SERVICE));
+    CFStringRef from = CFStringCreateWithCString(NULL, service, kCFStringEncodingUTF8);
+    if (from) { CFDictionarySetValue(q, kSecAttrService, from); CFRelease(from); }
     if (account) { CFDictionarySetValue(q, kSecAttrAccount, account); CFRelease(account); }
     return q;
 }
 
-bool secret_save(const char *name, const char *value) {
-    secret_delete(name);
-    CFMutableDictionaryRef q = query(name);
+static void drop(const char *service, const char *name);
+
+static bool save(const char *service, const char *name, const char *value) {
+    drop(service, name);
+    CFMutableDictionaryRef q = query(service, name);
     CFDataRef data = CFDataCreate(NULL, (const UInt8 *)value, (CFIndex)SDL_strlen(value));
     CFDictionarySetValue(q, kSecValueData, data);
     const OSStatus st = SecItemAdd(q, NULL);
@@ -71,8 +75,8 @@ bool secret_save(const char *name, const char *value) {
     return st == errSecSuccess;
 }
 
-bool secret_load(const char *name, char *out, size_t cap) {
-    CFMutableDictionaryRef q = query(name);
+static bool load(const char *service, const char *name, char *out, size_t cap) {
+    CFMutableDictionaryRef q = query(service, name);
     CFTypeRef found = NULL;
     CFDictionarySetValue(q, kSecReturnData, kCFBooleanTrue);
     CFDictionarySetValue(q, kSecMatchLimit, kSecMatchLimitOne);
@@ -86,8 +90,8 @@ bool secret_load(const char *name, char *out, size_t cap) {
     return ok;
 }
 
-void secret_delete(const char *name) {
-    CFMutableDictionaryRef q = query(name);
+static void drop(const char *service, const char *name) {
+    CFMutableDictionaryRef q = query(service, name);
     SecItemDelete(q);
     CFRelease(q);
 }
@@ -118,18 +122,33 @@ static bool tool(const char *const *args, const char *input, char *out, size_t c
     return ok;
 }
 
-bool secret_save(const char *name, const char *value) {
-    const char *args[] = { "secret-tool", "store", "--label=img_edit_modern API key", "service", SERVICE, "name", name, NULL };
+static bool save(const char *service, const char *name, const char *value) {
+    const char *args[] = { "secret-tool", "store", "--label=White Room API key", "service", service, "name", name, NULL };
     return tool(args, value, NULL, 0);
 }
 
-bool secret_load(const char *name, char *out, size_t cap) {
-    const char *args[] = { "secret-tool", "lookup", "service", SERVICE, "name", name, NULL };
+static bool load(const char *service, const char *name, char *out, size_t cap) {
+    const char *args[] = { "secret-tool", "lookup", "service", service, "name", name, NULL };
     return tool(args, NULL, out, cap);
 }
 
-void secret_delete(const char *name) {
-    const char *args[] = { "secret-tool", "clear", "service", SERVICE, "name", name, NULL };
+static void drop(const char *service, const char *name) {
+    const char *args[] = { "secret-tool", "clear", "service", service, "name", name, NULL };
     tool(args, NULL, NULL, 0);
 }
 #endif
+
+bool secret_save(const char *name, const char *value) {
+    if (!save(SERVICE, name, value)) return false;
+    drop(OLD_SERVICE, name);
+    return true;
+}
+
+bool secret_load(const char *name, char *out, size_t cap) {
+    return load(SERVICE, name, out, cap) || load(OLD_SERVICE, name, out, cap);
+}
+
+void secret_delete(const char *name) {
+    drop(SERVICE, name);
+    drop(OLD_SERVICE, name);
+}

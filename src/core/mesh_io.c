@@ -244,7 +244,7 @@ bool ie_mesh_save_glb(const ie_mesh *m, const ie_glb_textures *tex, ie_buf *out)
     const size_t index_at = bin.len;
     ie_buf_append(&bin, m->indices, (size_t)m->index_count * 4);
 
-    str(&j, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"img_edit_modern\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+    str(&j, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"White Room\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
             "\"nodes\":[{\"mesh\":0}],\"bufferViews\":[");
     fmt(&j, "{\"buffer\":0,\"byteLength\":%zu,\"byteStride\":%zu,\"target\":34962},", index_at, sizeof(ie_vertex));
     fmt(&j, "{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu,\"target\":34963}", index_at, (size_t)m->index_count * 4);

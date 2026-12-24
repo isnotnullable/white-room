@@ -29,7 +29,8 @@
 #ifndef IE_VERSION
 #define IE_VERSION "dev"
 #endif
-#define APP_NAME "img_edit_modern"
+#define APP_NAME "White Room"
+#define APP_ID "io.github.isnotnullable.whiteroom"
 
 enum Tool { TOOL_BRUSH, TOOL_ERASER, TOOL_FILL, TOOL_PICKER, TOOL_PAN,
             TOOL_EDIT, /* the first tool of edit_tools.h; the others follow in its order */
@@ -1224,7 +1225,7 @@ int main(int argc, char **argv) {
         else if (!SDL_strcmp(argv[i], "--startup-time") && i + 1 < argc) time_to = argv[++i];
         else file = argv[i];
     }
-    SDL_SetAppMetadata(APP_NAME, IE_VERSION, NULL);
+    SDL_SetAppMetadata(APP_NAME, IE_VERSION, APP_ID);
     if (!driver) gpu_warm_start();          /* so --renderer direct3d11 shows the time without it */
     if (!SDL_Init(SDL_INIT_VIDEO)) return fatal("Could not start the graphics system.");
     startup_step("SDL");

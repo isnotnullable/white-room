@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(img_edit_modern VERSION 0.13.0 LANGUAGES C CXX)
+project(whiteroom VERSION 0.14.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
@@ -189,29 +189,34 @@ if(IE_BUILD_APP)
       set_tests_properties(render3d PROPERTIES SKIP_RETURN_CODE 77)
     endif()
 
-    add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c
+    add_executable(whiteroom WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c
       src/app/colour_panel.cpp src/app/theme.cpp src/app/titlebar.cpp
       src/app/edit_tools.cpp src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
       src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c)
-    target_compile_options(img_edit_modern PRIVATE ${IE_WARNINGS})
-    target_compile_definitions(img_edit_modern PRIVATE IE_VERSION="${PROJECT_VERSION}-alpha")
-    target_link_libraries(img_edit_modern PRIVATE ie_core ie_infer ie_yyjson ie_render3d ie_imgui SDL3::SDL3)
-    add_dependencies(img_edit_modern ${IE_PROVIDER_TARGETS})
+    target_compile_options(whiteroom PRIVATE ${IE_WARNINGS})
+    target_compile_definitions(whiteroom PRIVATE IE_VERSION="${PROJECT_VERSION}-alpha")
+    target_link_libraries(whiteroom PRIVATE ie_core ie_infer ie_yyjson ie_render3d ie_imgui SDL3::SDL3)
+    add_dependencies(whiteroom ${IE_PROVIDER_TARGETS})
     if(WIN32)
-      target_link_libraries(img_edit_modern PRIVATE comdlg32 winspool gdi32 dwmapi shell32)
+      set_target_properties(whiteroom PROPERTIES OUTPUT_NAME WhiteRoom)
+      target_sources(whiteroom PRIVATE src/app/whiteroom.rc)
+      set_source_files_properties(src/app/whiteroom.rc PROPERTIES COMPILE_DEFINITIONS
+        "IE_VER_MAJOR=${PROJECT_VERSION_MAJOR};IE_VER_MINOR=${PROJECT_VERSION_MINOR};IE_VER_PATCH=${PROJECT_VERSION_PATCH}")
+      target_link_libraries(whiteroom PRIVATE comdlg32 winspool gdi32 dwmapi shell32)
     endif()
     if(MINGW)
-      target_link_options(img_edit_modern PRIVATE -static)
+      target_link_options(whiteroom PRIVATE -static)
     endif()
     if(APPLE)
-      set_target_properties(img_edit_modern PROPERTIES MACOSX_BUNDLE ON)
-      target_link_libraries(img_edit_modern PRIVATE "-framework Security" "-framework CoreFoundation")
-      set(IE_DATA_DIR img_edit_modern.app/Contents/Resources)
+      set_target_properties(whiteroom PROPERTIES MACOSX_BUNDLE ON OUTPUT_NAME "White Room"
+        MACOSX_BUNDLE_BUNDLE_NAME "White Room" MACOSX_BUNDLE_GUI_IDENTIFIER io.github.isnotnullable.whiteroom)
+      target_link_libraries(whiteroom PRIVATE "-framework Security" "-framework CoreFoundation")
+      set(IE_DATA_DIR "White Room.app/Contents/Resources")
     else()
       set(IE_DATA_DIR .)
     endif()
-    install(TARGETS img_edit_modern RUNTIME DESTINATION . BUNDLE DESTINATION .)
+    install(TARGETS whiteroom RUNTIME DESTINATION . BUNDLE DESTINATION .)
     install(TARGETS ${IE_PROVIDER_TARGETS} LIBRARY DESTINATION ${IE_DATA_DIR}/plugins RUNTIME DESTINATION ${IE_DATA_DIR}/plugins)
     install(FILES data/ai_models.json DESTINATION ${IE_DATA_DIR})
     install(FILES LICENSE THIRD_PARTY.md docs/ALPHA_TESTING.md docs/AI_MODELS.md docs/AI_SERVER.md docs/FILE_FORMATS.md DESTINATION .)

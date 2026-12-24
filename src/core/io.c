@@ -333,7 +333,9 @@ static uint8_t *zip_read(const uint8_t *z, size_t n, const char *name, size_t *o
     return NULL;
 }
 
-/* Our own files inside a project. Other programs ignore them. */
+/* Our own files inside a project. Other programs ignore them. This is the name
+ * the app had first, as is urn:img-edit-modern below: both are part of the file
+ * format, and changing them would lose data from projects already saved. */
 #define EXTRA_DIR "img_edit_modern/"
 
 static bool load_extras(ie_doc *d, const uint8_t *z, size_t n) {
