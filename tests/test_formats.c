@@ -74,6 +74,46 @@ static void damage(const ie_buf *b) {
     free(copy);
 }
 
+static size_t be(const uint8_t *p, int bytes) {
+    size_t v = 0;
+    for (int i = 0; i < bytes; i++) v = v << 8 | p[i];
+    return v;
+}
+
+/* Opens the file with one number in it set to each end of the number range. */
+static void far_number(const ie_buf *b, size_t at) {
+    static const uint8_t FAR[2][4] = { { 0x80, 0, 0, 0 }, { 0x7F, 0xFF, 0xFF, 0xFF } };
+    uint8_t *copy = malloc(b->len);
+    for (int i = 0; i < 2 && at + 4 <= b->len; i++) {
+        memcpy(copy, b->data, b->len);
+        memcpy(copy + at, FAR[i], 4);
+        ie_doc_free(ie_io_decode(copy, b->len, NULL, NULL, NULL, 0));
+    }
+    free(copy);
+}
+
+/* The corners of every layer and mask in a PSD file, moved far away. Returns
+ * how many layers it found. */
+static int far_corners(const ie_buf *b) {
+    const uint8_t *d = b->data;
+    size_t at = 26;                                 /* the header */
+    at += 4 + be(d + at, 4);                        /* colour table */
+    at += 4 + be(d + at, 4);                        /* resources */
+    at += 4 + 4;                                    /* sizes of the layer section and the layer list */
+    const int count = abs((int16_t)be(d + at, 2));
+    at += 2;
+    for (int layer = 0; layer < count && at + 34 < b->len; layer++) {
+        for (int corner = 0; corner < 4; corner++) far_number(b, at + (size_t)corner * 4);
+        at += 16;
+        at += 2 + 6 * be(d + at, 2);                /* a kind and a size for each channel */
+        at += 4 + 4 + 4;                            /* signature, blend mode, opacity and flags */
+        const size_t extra = be(d + at, 4), mask = be(d + at + 4, 4);
+        if (mask >= 16) for (int corner = 0; corner < 4; corner++) far_number(b, at + 8 + (size_t)corner * 4);
+        at += 4 + extra;
+    }
+    return count;
+}
+
 static void test_flat_round_trips(void) {
     static const ie_file_kind KIND[] = { IE_FILE_TIFF, IE_FILE_WEBP, IE_FILE_PSD, IE_FILE_GIF };
     for (int a = 0; a < 2; a++) for (size_t k = 0; k < 4; k++) {
@@ -159,6 +199,7 @@ static void test_psd_layers(void) {
     }
     ie_doc_free(e);
     damage(&b);
+    CHECK(far_corners(&b) >= ie_doc_layer_count(d));
     b.len = 0;
     /* What a PSD cannot say must not count as saved. */
     CHECK(ie_doc_set_attachment(d, "model.glb", "x", 1, "Model") && ie_io_encode(d, IE_FILE_PSD, &b, &whole, NULL, 0) && !whole);
