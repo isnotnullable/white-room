@@ -13,7 +13,7 @@ const ai_task_info AI_TASK[AI_TASKS] = {
     { IE_TASK_OUTPAINT,      "outpaint",  "Extend picture",       "Fills transparent areas, or space added around the picture." },
     { IE_TASK_UPSCALE,       "upscale",   "Upscale",              "Makes a larger copy of the picture, as a new image." },
     { IE_TASK_SEAMLESS,      "seamless",  "Make seamless",        "Turns the picture into a texture that repeats without visible edges." },
-    { IE_TASK_PBR_MAPS,      "pbr",       "Texture maps (PBR)",   "Makes height, normal, roughness, metallic and occlusion maps. Each becomes a hidden layer, only the normal map shows." },
+    { IE_TASK_PBR_MAPS,      "pbr",       "Texture maps (PBR)",   "Makes height, normal, roughness, metallic and occlusion maps. Each goes into its own texture channel." },
     { IE_TASK_BG_REMOVE,     "cutout",    "Remove background",    "Adds a layer with only the main subject and hides the others." },
     { IE_TASK_DEPTH,         "depth",     "Depth map",            "Estimates how near everything is: white is near, black is far." },
     { IE_TASK_TEXT_TO_IMAGE, "generate",  "Image from text",      "Makes a picture or texture from a description, as a new layer." },

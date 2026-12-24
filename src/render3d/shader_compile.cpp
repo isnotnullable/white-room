@@ -113,6 +113,9 @@ static dxc_create_fn dxc_create(void) {
     SDL_SharedObject *lib = NULL;
     if (base) { SDL_snprintf(path, sizeof path, "%s%s", base, name); lib = SDL_LoadObject(path); }
     if (!lib) lib = SDL_LoadObject(name);
+#if defined(__linux__)
+    if (!lib) lib = SDL_LoadObject("/usr/lib/dxc/libdxcompiler.so");      /* Debian and Ubuntu, package dxc */
+#endif
     if (lib) fn = (dxc_create_fn)SDL_LoadFunction(lib, "DxcCreateInstance");
     return fn;
 }

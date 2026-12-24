@@ -46,6 +46,28 @@ If the picture area looks wrong, start with `--renderer software`.
    or service. Select an area, or paint it with the AI mask tool (K), then AI > Fill selected area.
    See [AI_MODELS.md](AI_MODELS.md).
 
+## Materials and shaders
+
+Press F6, or choose View > Material and shader workspace.
+
+1. Open a texture. It shows on a ball. In the Model tab load a `.glb`, `.gltf`,
+   `.fbx` or `.obj` file, or drop one on the window. Drag to turn it, scroll to
+   zoom, middle button to move, Shift and drag to move the light.
+2. In Channels press Add next to Normal, Roughness and so on. A layer belongs to
+   a channel through the tag in its name, and a tag on a group counts for all of
+   it. The image shows the channel of the active layer.
+3. Tick "Paint on model" and paint across the seams. With "Paint along" one
+   stroke also paints other channels, such as height.
+4. Make a normal map from height, or with AI > Texture maps.
+5. In Bake make ambient occlusion or curvature, or normals from a detailed model.
+6. In Shader pick an example, move its settings and change its code. It compiles
+   while you type. Open a `.hlsl` file to edit it in another program: the view
+   follows each time you save it.
+7. The image examples work on the active layer instead of a model. "Apply to
+   active layer" adds the result as a new layer.
+8. In Export choose Unity, Unreal Engine or Godot. Check the normal map in your engine.
+9. Save as `.ora` and reopen it: the model, the shader and its settings come back.
+
 ## Canvas types
 
 File > New offers three, and the Image menu changes an open image.
@@ -87,7 +109,18 @@ File > New offers three, and the Image menu changes an open image.
 - The connections to OpenAI, Google and Stability AI were tested against a
   stand-in server, not yet with real accounts. Check the first bill.
 - AI models on a graphics card are untested. The processor always works.
-- The shader workspace is not in the app.
+- The 3D view needs Direct3D 12 or Vulkan. It was tested with a software driver,
+  not yet on a real graphics card. There is none on macOS yet, and Linux needs
+  `libdxcompiler.so` (see the README).
+- The material workspace needs a canvas with a size.
+- Models: no animation and no automatic unwrapping, so painting needs a model
+  with texture coordinates. Textures inside a model file are not imported.
+- The 3D view shows textures at up to 4096 pixels a side. Exports are full size.
+- Turning or mirroring a normal map layer moves its pixels, but does not turn
+  the directions stored in them.
+- Texture export writes 8-bit PNG or uncompressed KTX2, no EXR.
+- A shader that takes very long can make the graphics driver stop. The editor
+  then offers to start the 3D view again.
 - 8 bits per channel. Colour profiles and photo metadata are dropped on save.
 - Saving a large image blocks the window for some seconds.
 - Layer names outside Latin scripts show as question marks, but save correctly.
