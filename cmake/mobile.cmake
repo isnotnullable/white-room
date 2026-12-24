@@ -1,26 +1,26 @@
 # SPDX-License-Identifier: MIT
 # What the phone versions add to the app target.
-target_sources(img_edit_modern PRIVATE src/app/phone_files.cpp)
-target_include_directories(img_edit_modern PRIVATE src/mobile src/app)
-target_compile_definitions(img_edit_modern PRIVATE IE_MOBILE=1)
+target_sources(whiteroom PRIVATE src/app/phone_files.cpp)
+target_include_directories(whiteroom PRIVATE src/mobile src/app)
+target_compile_definitions(whiteroom PRIVATE IE_MOBILE=1)
 if(IE_PHONE_PREVIEW)
-  target_sources(img_edit_modern PRIVATE src/mobile/mobile_preview.c)
+  target_sources(whiteroom PRIVATE src/mobile/mobile_preview.c)
 endif()
 if(ANDROID)
-  target_sources(img_edit_modern PRIVATE src/mobile/mobile_android.c)
-  target_link_libraries(img_edit_modern PRIVATE android log)
+  target_sources(whiteroom PRIVATE src/mobile/mobile_android.c)
+  target_link_libraries(whiteroom PRIVATE android log)
 endif()
 if(IOS)
   enable_language(OBJC)
   set(IE_APP_ICONS ${CMAKE_SOURCE_DIR}/ios/Assets.xcassets)
   set(IE_LAUNCH ${CMAKE_SOURCE_DIR}/ios/LaunchScreen.storyboard)
   set(IE_RESOURCES ${IE_APP_ICONS} ${IE_LAUNCH} data/ai_models.json LICENSE THIRD_PARTY.md)
-  target_sources(img_edit_modern PRIVATE src/mobile/mobile_ios.m ${IE_RESOURCES})
+  target_sources(whiteroom PRIVATE src/mobile/mobile_ios.m ${IE_RESOURCES})
   set_source_files_properties(${IE_RESOURCES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   set_source_files_properties(src/mobile/mobile_ios.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_link_libraries(img_edit_modern PRIVATE "-framework Foundation" "-framework UIKit" "-framework Security"
+  target_link_libraries(whiteroom PRIVATE "-framework Foundation" "-framework UIKit" "-framework Security"
     "-framework CoreFoundation" "-framework UniformTypeIdentifiers")
-  set_target_properties(img_edit_modern PROPERTIES
+  set_target_properties(whiteroom PROPERTIES
     OUTPUT_NAME WhiteRoom
     MACOSX_BUNDLE ON
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/ios/Info.plist.in

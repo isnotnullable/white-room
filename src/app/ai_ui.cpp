@@ -475,7 +475,7 @@ static void make_recipe(Row *r, const ai_request *q) {
     yyjson_mut_obj_add_bool(d, o, "wrap", q->wrap);
     for (int i = 0; i < q->param_count; i++) yyjson_mut_obj_add_str(d, p, q->params[i].key, q->params[i].value);
     yyjson_mut_obj_add_val(d, o, "params", p);
-    yyjson_mut_obj_add_str(d, o, "editor", "img_edit_modern " IE_VERSION);
+    yyjson_mut_obj_add_str(d, o, "editor", "White Room " IE_VERSION);
     char *text = yyjson_mut_write(d, YYJSON_WRITE_ALLOW_INVALID_UNICODE, NULL);
     /* Too long only with an extreme prompt; half a recipe would be useless. */
     if (text && SDL_strlen(text) < sizeof r->recipe) SDL_strlcpy(r->recipe, text, sizeof r->recipe);

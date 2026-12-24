@@ -4,9 +4,9 @@ Work on copies of your files. This is an early test version.
 
 ## Start
 
-- **Windows**: unzip and run `img_edit_modern.exe`. It is not signed yet, so
+- **Windows**: unzip and run `WhiteRoom.exe`. It is not signed yet, so
   Windows may show a SmartScreen warning. Choose "More info", "Run anyway".
-- **Linux**: run `./img_edit_modern`. File dialogs use the desktop portal or
+- **Linux**: run `./whiteroom`. File dialogs use the desktop portal or
   zenity. Without either, the editor asks for a path instead.
 
 - **macOS**: unpack the archive. The app is not signed, so the first time
@@ -14,6 +14,10 @@ Work on copies of your files. This is an early test version.
 
 You can also drop an image on the window or pass a file on the command line.
 If the picture area looks wrong, start with `--renderer software`.
+
+Help > Shortcuts and version shows how long the last start took. Point at the
+time to see each step. To write it to a file instead, start with
+`--startup-time times.txt`. The program then closes by itself.
 
 ## What to try
 

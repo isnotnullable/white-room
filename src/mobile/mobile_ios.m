@@ -77,7 +77,7 @@ static bool http_send(const ie_http_request *r, int *status, bool (*take)(const 
         NSMutableURLRequest *q = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                      timeoutInterval:r->timeout_s > 0 ? r->timeout_s : 600];
         q.HTTPMethod = @(r->method);
-        [q setValue:@"img_edit_modern" forHTTPHeaderField:@"User-Agent"];
+        [q setValue:@"WhiteRoom" forHTTPHeaderField:@"User-Agent"];
         for (int i = 0; i < r->header_count; i++) {
             NSString *line = @(r->headers[i]);
             const NSRange colon = [line rangeOfString:@":"];

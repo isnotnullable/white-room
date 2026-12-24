@@ -31,7 +31,7 @@ static void answer(const char *path) {
 
 void phone_files_init(SDL_Window *win) {
     g.win = win;
-    char *pref = SDL_GetPrefPath(NULL, "img_edit_modern");
+    char *pref = SDL_GetPrefPath(NULL, "White Room");
     const char *docs = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS), *base = pref ? pref : "";
 #if defined(SDL_PLATFORM_IOS)
     /* The Files app shows this one. */

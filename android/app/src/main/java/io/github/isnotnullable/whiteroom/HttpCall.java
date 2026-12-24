@@ -67,7 +67,7 @@ final class HttpCall {
             h.setConnectTimeout(30000);
             h.setReadTimeout((int) Math.min(timeout * 1000L, Integer.MAX_VALUE));
             h.setUseCaches(false);
-            h.setRequestProperty("User-Agent", "img_edit_modern");
+            h.setRequestProperty("User-Agent", "WhiteRoom");
             for (String line : headers.split("\n")) {
                 int colon = line.indexOf(':');
                 if (colon > 0) h.setRequestProperty(line.substring(0, colon).trim(), line.substring(colon + 1).trim());

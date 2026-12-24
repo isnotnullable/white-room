@@ -117,12 +117,25 @@ void ai_settings_prefer(ai_settings *s, int task, const char *ref) {
     SDL_strlcpy(s->order[task][0], ref, sizeof s->order[0][0]);
 }
 
+/* Settings and downloaded models. The app was called img_edit_modern first, and
+ * a folder from that time stays in use, because models can be gigabytes. */
+static void find_folder(char *out, size_t cap) {
+    char old[1024];
+    char *pref = SDL_GetPrefPath(NULL, "White Room");
+    SDL_strlcpy(out, pref ? pref : "", cap);
+    SDL_free(pref);
+    const size_t n = SDL_strlen(out), tail = sizeof "White Room/" - 1;
+    if (n < tail) return;
+    SDL_snprintf(old, sizeof old, "%.*simg_edit_modern%c", (int)(n - tail), out, out[n - 1]);
+    /* Removing works only on an empty folder, so one already in use stays. */
+    if (!SDL_GetPathInfo(old, NULL) || !SDL_RemovePath(out)) return;
+    SDL_strlcpy(out, old, cap);
+}
+
 void ai_settings_load(ai_settings *s) {
     char path[1200], exe[1024];
     SDL_zerop(s);
-    char *pref = SDL_GetPrefPath(NULL, "img_edit_modern");
-    SDL_strlcpy(s->folder, pref ? pref : "", sizeof s->folder);
-    SDL_free(pref);
+    find_folder(s->folder, sizeof s->folder);
     SDL_snprintf(s->models_dir, sizeof s->models_dir, "%smodels", s->folder);
     SDL_CreateDirectory(s->models_dir);
 #if defined(IE_MOBILE)

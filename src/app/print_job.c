@@ -255,7 +255,7 @@ print_result print_run(SDL_Window *win, print_job *job, char *note, size_t cap) 
     /* Only this user may read the file; lp copies it before it returns. */
     char path[1100];
     const char *dir = SDL_getenv("TMPDIR");
-    SDL_snprintf(path, sizeof path, "%s/img_edit_modern-XXXXXX", dir && dir[0] ? dir : "/tmp");
+    SDL_snprintf(path, sizeof path, "%s/whiteroom-XXXXXX", dir && dir[0] ? dir : "/tmp");
     const int fd = made ? mkstemp(path) : -1;
     bool ok = fd >= 0;
     for (size_t done = 0; ok && done < pdf.len;) {

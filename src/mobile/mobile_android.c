@@ -123,7 +123,7 @@ void mobile_init(void) {
     (*e)->DeleteLocalRef(e, activity);
     ie_http_set_backend(http_send, http_stop);
 
-    char *pref = SDL_GetPrefPath(NULL, "img_edit_modern");
+    char *pref = SDL_GetPrefPath(NULL, "White Room");
     SDL_strlcpy(g_dir, pref ? pref : "", sizeof g_dir);
     SDL_free(pref);
     const size_t n = SDL_strlen(g_dir);

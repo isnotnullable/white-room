@@ -38,7 +38,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments '-DANDROID_STL=c++_static', '-DIE_BUILD_TESTS=OFF', "-DFETCHCONTENT_SOURCE_DIR_SDL3=${sdl.path}"
-                targets 'img_edit_modern'
+                targets 'whiteroom'
             }
         }
     }

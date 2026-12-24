@@ -1,8 +1,8 @@
-# img_edit_modern
+# White Room
 
 A clean-room, MIT-licensed raster image editor for Windows, Linux and macOS.
 
-**Status: 0.12.0-alpha.** You can open an image, paint, select, move and
+**Status: 0.14.0-alpha.** You can open an image, paint, select, move and
 transform, crop and resize, write text, work with layers, groups, masks and
 adjustment layers, undo, and save. Canvases can have a fixed size, repeat
 without seams, or be infinite. AI models fill, extend and upscale pictures,

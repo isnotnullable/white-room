@@ -104,7 +104,7 @@ bool ie_http_send(const ie_http_request *r, int *status, ie_buf *content, char *
     u.dwUrlPathLength = (DWORD)-1; u.dwExtraInfoLength = (DWORD)-1;
     if (!url || !method || !WinHttpCrackUrl(url, 0, 0, &u)) { snprintf(err, errlen, "The address is not valid."); goto done; }
     const int ms = (r->timeout_s > 0 ? r->timeout_s : 600) * 1000;
-    ses = WinHttpOpen(L"img_edit_modern", ie_url_is_local(r->url) ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
+    ses = WinHttpOpen(L"WhiteRoom", ie_url_is_local(r->url) ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
     if (ses) WinHttpSetTimeouts(ses, 30000, 30000, ms, ms);
     con = ses ? WinHttpConnect(ses, host, u.nPort, 0) : NULL;
     /* lpszUrlPath runs on into the query, which is what belongs here. */
@@ -231,7 +231,7 @@ bool ie_http_send(const ie_http_request *r, int *status, ie_buf *content, char *
     C.setopt(h, OPT_URL, r->url);
     C.setopt(h, OPT_PROTOCOLS, (long)(PROTO_HTTP | PROTO_HTTPS));
     C.setopt(h, OPT_REDIR_PROTOCOLS, (long)PROTO_HTTPS);
-    C.setopt(h, OPT_USERAGENT, "img_edit_modern");
+    C.setopt(h, OPT_USERAGENT, "WhiteRoom");
     if (ie_url_is_local(r->url)) C.setopt(h, OPT_PROXY, "");
     C.setopt(h, OPT_NOSIGNAL, 1L);
     C.setopt(h, OPT_CONNECTTIMEOUT, 30L);
