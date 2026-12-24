@@ -33,8 +33,11 @@ bool           ie_doc_set_wrap(ie_doc *d, bool on);
 /* No layers. `paper` is the sRGB colour shown behind the layers, alpha 0 or 255. */
 ie_doc        *ie_doc_new_infinite(const uint8_t paper[4]);
 /* A new infinite document with the layers of a bounded one at level 0. Shares
- * pixels, so it is cheap. The history is not copied. */
-ie_doc        *ie_doc_to_infinite(const ie_doc *src);
+ * pixels, so it is cheap. The history is not copied. Infinite documents have
+ * plain pixel layers only: text becomes pixels, and if ie_doc_layers_plain is
+ * false the picture becomes a single layer. */
+ie_doc        *ie_doc_to_infinite(ie_doc *src);
+bool           ie_doc_layers_plain(const ie_doc *d);      /* no groups, masks or adjustments */
 const uint8_t *ie_doc_paper(const ie_doc *d);
 
 /* ---- the view of an infinite document; saved with it ---- */

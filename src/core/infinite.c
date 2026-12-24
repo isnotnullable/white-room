@@ -370,20 +370,41 @@ static void convert_visit(ie_tile_key k, const ie_tile *t, void *user) {
     space_touch(c->d->space, n);
 }
 
-ie_doc *ie_doc_to_infinite(const ie_doc *src) {
+static bool convert_layer(ie_doc *d, const layer_px *px, const ie_layer_props *p) {
+    convert c = { d, ie_tile_store_new(IE_FMT_RGBA8), { NULL, 0, 0 }, true };
+    if (c.out) ie_tile_store_foreach(px->store, convert_visit, &c);
+    const bool ok = c.out && c.ok && propagate(d, NULL, c.out, &c.l) && doc_push_layer(d, p, c.out);
+    free(c.l.v);
+    if (!ok) ie_tile_store_free(c.out);
+    return ok;
+}
+
+ie_doc *ie_doc_to_infinite(ie_doc *src) {
     static const uint8_t clear[4] = { 0, 0, 0, 0 };
-    if (src->space || src->stroke) return NULL;
+    if (doc_unfit(src)) return NULL;
     ie_doc *d = ie_doc_new_infinite(clear);
-    for (int i = 0; d && i < src->list.count; i++) {
-        convert c = { d, ie_tile_store_new(IE_FMT_RGBA8), { NULL, 0, 0 }, true };
-        if (c.out) ie_tile_store_foreach(src->list.items[i].px->store, convert_visit, &c);
-        const bool ok = c.out && c.ok && propagate(d, NULL, c.out, &c.l) &&
-                        doc_push_layer(d, &src->list.items[i].props, c.out);
-        free(c.l.v);
-        if (!ok) { ie_tile_store_free(c.out); ie_doc_free(d); d = NULL; }
+    if (!d) return NULL;
+    bool ok = true;
+    if (!ie_doc_layers_plain(src)) {
+        layer_px *all = doc_compose_px(src, 0, src->list.count, true);
+        const layer_item one = doc_item_new(all, IE_LAYER_RASTER, "Image");
+        ok = all && convert_layer(d, all, &one.props);
+        doc_px_unref(all);
+    } else {
+        for (int i = 0; ok && i < src->list.count; i++) ok = convert_layer(d, src->list.items[i].px, &src->list.items[i].props);
+        if (ok) d->list.active = src->list.active;
     }
-    if (d) d->list.active = src->list.active;
-    return d;
+    if (ok) return d;
+    ie_doc_free(d);
+    return NULL;
+}
+
+bool ie_doc_layers_plain(const ie_doc *d) {
+    for (int i = 0; i < d->list.count; i++) {
+        const layer_item *it = &d->list.items[i];
+        if (it->kind == IE_LAYER_GROUP || it->kind == IE_LAYER_ADJUST || it->mask) return false;
+    }
+    return true;
 }
 
 const uint8_t *ie_doc_paper(const ie_doc *d) { return d->paper; }

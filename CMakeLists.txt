@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(img_edit_modern VERSION 0.2.0 LANGUAGES C CXX)
+project(img_edit_modern VERSION 0.3.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
@@ -36,13 +36,19 @@ add_library(ie_core STATIC
   src/core/paint.c
   src/core/infinite.c
   src/core/infinite_io.c
+  src/core/adjust.c
+  src/core/compose.c
+  src/core/geometry.c
+  src/core/layers.c
+  src/core/select.c
+  src/core/text.c
   src/core/io.c
   src/platform/dynlib.c)
 target_include_directories(ie_core PUBLIC include PRIVATE src/core)
 target_compile_options(ie_core PRIVATE ${IE_WARNINGS})
 
 # ---- vendored image codecs, kept apart so our warnings do not apply ----
-add_library(ie_stb STATIC src/core/stb_impl.c src/core/deflate.c)
+add_library(ie_stb STATIC src/core/stb_impl.c src/core/deflate.c src/core/truetype.c)
 target_include_directories(ie_stb SYSTEM PUBLIC third_party)
 target_link_libraries(ie_core PRIVATE ie_stb)
 if(UNIX)
@@ -76,6 +82,10 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_canvas_tests PRIVATE ie_core)
   target_compile_options(ie_canvas_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME canvas_modes COMMAND ie_canvas_tests)
+  add_executable(ie_edit_tests tests/test_edit.c)
+  target_link_libraries(ie_edit_tests PRIVATE ie_core)
+  target_compile_options(ie_edit_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME editing_tools COMMAND ie_edit_tests)
 endif()
 
 # ---- app ----
@@ -101,7 +111,8 @@ if(IE_BUILD_APP)
     target_compile_definitions(ie_imgui PUBLIC IMGUI_DISABLE_DEMO_WINDOWS IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
     target_link_libraries(ie_imgui PUBLIC SDL3::SDL3)
 
-    add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c)
+    add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c
+      src/app/edit_tools.cpp src/app/fonts.c)
     target_compile_options(img_edit_modern PRIVATE ${IE_WARNINGS})
     target_compile_definitions(img_edit_modern PRIVATE IE_VERSION="${PROJECT_VERSION}-alpha")
     target_link_libraries(img_edit_modern PRIVATE ie_core ie_imgui SDL3::SDL3)

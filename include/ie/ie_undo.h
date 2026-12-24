@@ -27,6 +27,9 @@ void        ie_undo_free(ie_undo *u);
 
 void        ie_undo_begin(ie_undo *u, const char *label);
 void        ie_undo_end(ie_undo *u);            /* empty transactions are dropped */
+/* The same for a step that does not change what a file would hold: the state id
+ * stays as it was. */
+void        ie_undo_end_neutral(ie_undo *u);
 void        ie_undo_cancel(ie_undo *u);         /* revert and forget the open transaction */
 bool        ie_undo_in_transaction(const ie_undo *u);
 
