@@ -218,23 +218,16 @@ bool ie_image_fill_holes(ie_image *im, const uint8_t *hole) {
 
 /* ---- masks and shifting ---- */
 
-/* The middle of a thick part passes its thickness on as far as it reaches. */
-static void pass_on(uint8_t *thick, uint8_t *reach, size_t from, size_t to) {
-    if (reach[from] > 1 && (thick[from] > thick[to] || (thick[from] == thick[to] && reach[from] - 1 > reach[to]))) {
-        thick[to] = thick[from];
-        reach[to] = (uint8_t)(reach[from] - 1);
-    }
-}
-
 /* The ramp follows the distance to the mask's edge. Where the mask is thin,
- * such as a scratch, the ramp gets shorter so that the middle stays solid. */
+ * such as a scratch, the ramp gets shorter so that the middle stays solid. The
+ * largest distance nearby tells how thick the mask is there. */
 bool ie_mask_feather(uint8_t *out, const uint8_t *mask, int w, int h, int radius) {
     const size_t n = (size_t)w * (size_t)h;
     if (radius > 32) radius = 32;
     if (radius <= 0) { memcpy(out, mask, n); return true; }
-    const int far_off = radius * 3;
-    uint8_t *dist = (uint8_t *)calloc(n, 1), *thick = (uint8_t *)malloc(n), *reach = (uint8_t *)malloc(n);
-    const bool ok = dist && thick && reach;
+    const int far_off = radius * 2;
+    uint8_t *dist = (uint8_t *)calloc(n, 1), *row = (uint8_t *)malloc(n), *thick = (uint8_t *)malloc(n);
+    const bool ok = dist && row && thick;
     if (ok) {
         /* City-block distance in two sweeps, capped. The image border is not an edge. */
         for (int y = 0; y < h; y++)
@@ -253,26 +246,29 @@ bool ie_mask_feather(uint8_t *out, const uint8_t *mask, int w, int h, int radius
                 if (y < h - 1 && dist[i + (size_t)w] + 1 < d) d = dist[i + (size_t)w] + 1;
                 dist[i] = (uint8_t)d;
             }
-        memcpy(thick, dist, n);
-        memcpy(reach, dist, n);
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {
-                const size_t i = (size_t)y * (size_t)w + (size_t)x;
-                if (x > 0) pass_on(thick, reach, i - 1, i);
-                if (y > 0) pass_on(thick, reach, i - (size_t)w, i);
+                const uint8_t *line = dist + (size_t)y * (size_t)w;
+                const int from = x > radius ? x - radius : 0, to = x + radius < w ? x + radius : w - 1;
+                uint8_t most = 0;
+                for (int j = from; j <= to && line[x]; j++) if (line[j] > most) most = line[j];
+                row[(size_t)y * (size_t)w + (size_t)x] = most;
             }
-        for (int y = h - 1; y >= 0; y--)
-            for (int x = w - 1; x >= 0; x--) {
-                const size_t i = (size_t)y * (size_t)w + (size_t)x;
-                if (x < w - 1) pass_on(thick, reach, i + 1, i);
-                if (y < h - 1) pass_on(thick, reach, i + (size_t)w, i);
+        for (int y = 0; y < h; y++) {
+            const int from = y > radius ? y - radius : 0, to = y + radius < h ? y + radius : h - 1;
+            uint8_t *line = thick + (size_t)y * (size_t)w;
+            memset(line, 0, (size_t)w);
+            for (int j = from; j <= to; j++) {
+                const uint8_t *other = row + (size_t)j * (size_t)w;
+                for (int x = 0; x < w; x++) if (other[x] > line[x]) line[x] = other[x];
             }
+        }
         for (size_t i = 0; i < n; i++) {
-            const int ramp = 1 + (thick[i] / 3 < radius ? thick[i] / 3 : radius);
+            const int ramp = 1 + thick[i] / 2 < radius ? 1 + thick[i] / 2 : radius;
             out[i] = (uint8_t)(mask[i] * (dist[i] < ramp ? dist[i] : ramp) / ramp);
         }
     }
-    free(dist); free(thick); free(reach);
+    free(dist); free(row); free(thick);
     return ok;
 }
 

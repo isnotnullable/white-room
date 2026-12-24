@@ -79,6 +79,16 @@ static void test_images(void) {
     for (int i = 0; i < 6000; i++) inside = inside && soft[i] <= m[i];
     CHECK(inside && soft[30 * 100 + 50] == 255 && soft[20 * 100 + 50] > 0 && soft[20 * 100 + 50] < 100);
     CHECK(soft[50 * 100 + 50] == 255);
+    free(m);
+    /* Every part of a square's edge is soft, and all four sides are alike. */
+    m = box_mask(100, 60, 30, 10, 70, 50);
+    CHECK(ie_mask_feather(soft, m, 100, 60, 8) && soft[30 * 100 + 50] == 255);
+    bool even = true;
+    for (int i = 0; i < 40; i++) {
+        const uint8_t top = soft[10 * 100 + 30 + i];
+        even = even && top > 0 && top < 100 && top == soft[49 * 100 + 30 + i] && top == soft[(10 + i) * 100 + 30] && top == soft[(10 + i) * 100 + 69];
+    }
+    CHECK(even);
     free(m); free(soft);
     ie_image_free(&a);
 }
@@ -412,7 +422,12 @@ static void test_local(char **argv) {
         r.task = IE_TASK_INPAINT; r.mask = m;
         for (int y = 20; y < 60; y++) for (int x = 20; x < 60; x++) at(&im, x, y)[0] = 255;
         JOB_OK("onnx_local", set, 3, "lama-2025jan", &r);
-        CHECK(res.count == 1 && near_px(at(&res.out[0].image, 20, 20), 40, 60, 70, 25));
+        /* The result is a patch with its own place in the picture. */
+        const ie_run_output *o = &res.out[0];
+        CHECK(res.count == 1 && o->x <= 20 && o->y <= 20 && o->x + o->image.w >= 60 && o->y + o->image.h >= 60);
+        if (res.count == 1 && o->x <= 20 && o->y <= 20 && o->x + o->image.w >= 60 && o->y + o->image.h >= 60)
+            for (int y = 20; y < 60; y += 13) for (int x = 20; x < 60; x += 13)
+                CHECK(near_px(at(&o->image, x - o->x, y - o->y), 40, 60, 70, 12) && at(&o->image, x - o->x, y - o->y)[3] >= (x > 30 && x < 50 && y > 30 && y < 50 ? 255 : 20));
         ie_run_result_free(&res);
         free(m);
     } else fprintf(stderr, "LaMa skipped: %s\n", err);
