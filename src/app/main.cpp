@@ -15,6 +15,7 @@
 #include "edit_tools.h"
 #include "files.h"
 #include "font_list.h"
+#include "gfx.h"
 #include "gpu_warm.h"
 #include "material_ws.h"
 #include "startup.h"
@@ -672,6 +673,19 @@ static void handle_event(App *a, const SDL_Event *e) {
 
 /* ---- user interface ---- */
 
+static void graphics_menu(App *a) {
+    if (!ImGui::BeginMenu("Graphics")) return;
+    for (int i = 0; i < gfx_count(); i++) {
+        const char *d = gfx_driver(i);
+        if (!ImGui::MenuItem(gfx_name(d), NULL, !SDL_strcmp(d, gfx_choice())) || !SDL_strcmp(d, gfx_choice())) continue;
+        if (gfx_choose(d)) set_status(a, "Graphics: %s, from the next start on.", gfx_name(d));
+        else set_status(a, "The graphics setting could not be saved.");
+    }
+    ImGui::Separator();
+    ImGui::TextDisabled("In use: %s", gfx_name(SDL_GetRendererName(a->ren)));
+    ImGui::EndMenu();
+}
+
 static void menu_bar(App *a) {
     if (!titlebar_begin()) return;
     const bool idle = a->dialog == DIALOG_NONE;
@@ -727,6 +741,7 @@ static void menu_bar(App *a) {
         if (ImGui::MenuItem("Zoom in", "Ctrl++")) zoom_centre(a, 1.25);
         if (ImGui::MenuItem("Zoom out", "Ctrl+-")) zoom_centre(a, 0.8);
         ImGui::Separator();
+        graphics_menu(a);
         if (ImGui::MenuItem("Material and shader workspace", "F6", matws_is_open(a->material), !endless(a))) matws_toggle(a->material);
         ImGui::EndMenu();
     }
@@ -1037,10 +1052,10 @@ static void popups(App *a) {
     }
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_ABOUT], NULL, fl)) {
-        ImGui::Text("%s %s   (graphics: %s)", APP_NAME, IE_VERSION, SDL_GetRendererName(a->ren));
+        ImGui::Text("%s %s   (graphics: %s)", APP_NAME, IE_VERSION, gfx_name(SDL_GetRendererName(a->ren)));
         ImGui::Text("Started in %.2f seconds", startup_total() / 1000.0);
         ImGui::SetItemTooltip("%s", startup_report());
-        ImGui::TextUnformatted("MIT licence. Uses SDL3, Dear ImGui, stb, cgltf, ufbx, MikkTSpace and yyjson.");
+        ImGui::TextUnformatted("MIT licence. Uses SDL3, Dear ImGui, stb, cgltf, ufbx, MikkTSpace, glslang, SPIRV-Cross and yyjson.");
         ImGui::SeparatorText("Shortcuts");
         static const char *const KEYS[][2] = {
             { "B  E  G  I  H", "Brush, eraser, fill, picker, pan" },
@@ -1178,7 +1193,7 @@ static bool frame(App *a) {
     ed_draw_selection(a->ed);
     SDL_SetRenderScale(a->ren, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), a->ren);
-    SDL_RenderPresent(a->ren);
+    if (SDL_RenderPresent(a->ren)) gfx_shown();
     update_title(a);
     a->drawing = false;
     return pending || moving || print_ui_waiting() || font_list_busy();
@@ -1226,7 +1241,7 @@ int main(int argc, char **argv) {
         else file = argv[i];
     }
     SDL_SetAppMetadata(APP_NAME, IE_VERSION, APP_ID);
-    if (!driver) gpu_warm_start();          /* so --renderer direct3d11 shows the time without it */
+    if (!driver && gfx_is_automatic()) gpu_warm_start();          /* so --renderer direct3d11 shows the time without it */
     if (!SDL_Init(SDL_INIT_VIDEO)) return fatal("Could not start the graphics system.");
     startup_step("SDL");
 
@@ -1248,8 +1263,7 @@ int main(int argc, char **argv) {
     SDL_SetWindowMinimumSize(a->win, SDL_min((int)(720 * scale), room.w), SDL_min((int)(480 * scale), room.h));
     titlebar_init(a->win);
     startup_step("window");
-    a->ren = SDL_CreateRenderer(a->win, driver);
-    if (!a->ren) a->ren = SDL_CreateRenderer(a->win, "software");
+    a->ren = gfx_open(a->win, driver);
     gpu_warm_end();
     if (!a->ren) return fatal("Could not draw in the window.");
     SDL_SetRenderVSync(a->ren, 1);
@@ -1303,6 +1317,7 @@ int main(int argc, char **argv) {
         open_path(a, file);
         startup_step("open the file");
     }
+    if (gfx_note()) set_status(a, "%s Now using %s. See View > Graphics.", gfx_note(), gfx_name(SDL_GetRendererName(a->ren)));
 
     int frames = 5;                        /* frames to draw before sleeping */
     while (a->running) {

@@ -176,7 +176,17 @@ if(IE_BUILD_APP)
       # COM interfaces have no virtual destructor by design.
       target_compile_options(ie_render3d PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wno-non-virtual-dtor>)
     endif()
-    target_link_libraries(ie_render3d PUBLIC ie_core SDL3::SDL3)
+    include(cmake/shader_tools.cmake)
+    target_link_libraries(ie_render3d PUBLIC ie_core SDL3::SDL3 PRIVATE ie_glslang)
+    # Metal's half of the compiler. Built everywhere, so that it is tested
+    # everywhere, but only part of the program on Apple systems.
+    add_library(ie_spirv_msl STATIC src/render3d/spirv_msl.cpp)
+    target_include_directories(ie_spirv_msl PUBLIC src/render3d)
+    target_compile_options(ie_spirv_msl PRIVATE ${IE_WARNINGS} $<$<CXX_COMPILER_ID:MSVC>:/EHsc>)
+    target_link_libraries(ie_spirv_msl PRIVATE ie_spirv_cross)
+    if(APPLE)
+      target_link_libraries(ie_render3d PRIVATE ie_spirv_msl)
+    endif()
     if(IE_BUILD_TESTS)
       add_executable(ie_render3d_tests tests/test_render3d.c)
       target_link_libraries(ie_render3d_tests PRIVATE ie_render3d)
@@ -187,9 +197,16 @@ if(IE_BUILD_APP)
       # Skipped where there is no graphics device or shader compiler.
       add_test(NAME render3d COMMAND ie_render3d_tests)
       set_tests_properties(render3d PROPERTIES SKIP_RETURN_CODE 77)
+      add_executable(ie_metal_tests tests/test_metal.c)
+      target_link_libraries(ie_metal_tests PRIVATE ie_render3d ie_spirv_msl)
+      target_compile_options(ie_metal_tests PRIVATE ${IE_WARNINGS})
+      if(MINGW)
+        target_link_options(ie_metal_tests PRIVATE -static)
+      endif()
+      add_test(NAME metal_shaders COMMAND ie_metal_tests)
     endif()
 
-    add_executable(whiteroom WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c
+    add_executable(whiteroom WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c src/app/gfx.c
       src/app/colour_panel.cpp src/app/theme.cpp src/app/titlebar.cpp
       src/app/edit_tools.cpp src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
