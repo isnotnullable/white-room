@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-14, macos-15-intel]
+        os: [macos-26, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +33,16 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+      # What the 3D view hands to Metal, through Apple's own compiler.
+      - name: Shaders
+        if: runner.os == 'macOS'
+        run: |
+          mkdir msl
+          build/ie_metal_tests msl
+          for f in msl/*.metal; do
+            xcrun -sdk macosx metal -mmacosx-version-min=11.0 -Werror -Wno-unused-variable -c "$f" -o /tmp/x.air && echo "ok $f" || touch msl/failed
+          done
+          test ! -e msl/failed
       - name: Package
         shell: bash
         # A tar file, because artifact uploads drop the executable permission.
