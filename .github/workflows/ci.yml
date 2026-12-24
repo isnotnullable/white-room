@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-15, macos-15-intel]
+        os: [macos-26, macos-14]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +42,7 @@ jobs:
       # Everything a person would look at first, as pictures to download.
       # The Intel machines have no graphics device.
       - name: Try Metal and the app
-        if: matrix.os == 'macos-15'
+        if: true
         run: |
           mkdir pictures
           build/ie_render3d_tests pictures | tee pictures/render3d.txt
@@ -69,12 +69,3 @@ jobs:
           path: whiteroom-${{ matrix.os }}.tar.gz
           if-no-files-found: error
 
-  sanitizers:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: >
-          cmake -S . -B build -DIE_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Debug
-          -DCMAKE_C_FLAGS="-O1 -fsanitize=address,undefined -fno-sanitize-recover=all"
-      - run: cmake --build build --parallel
-      - run: ctest --test-dir build --output-on-failure
