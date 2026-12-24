@@ -184,7 +184,10 @@ static bool inpaint(runner *k, ie_task task, const ie_image *src, const uint8_t 
     }
     if (!ok) no_memory(k);
     if (ok) {
-        for (size_t i = 0; i < (size_t)v.sw * (size_t)v.sh; i++) smask[i] = smask[i] >= 64 ? 255 : 0;
+        /* After resizing, every pixel that holds some of the masked area counts,
+         * or its old content would guide the model. Only the mask itself is kept. */
+        const uint8_t least = v.sw == v.w && v.sh == v.h ? 64 : 1;
+        for (size_t i = 0; i < (size_t)v.sw * (size_t)v.sh; i++) smask[i] = smask[i] >= least ? 255 : 0;
         const ie_task native = k->m->task_mask & (uint32_t)task ? task : IE_TASK_INPAINT;
         ok = invoke(k, native, &sent, smask, false, 0, &o);
     }

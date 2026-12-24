@@ -282,7 +282,15 @@ static bool run(const char *id, void *state, const ie_infer_request *q, ip_outpu
     ie_image sent = { 0, 0, NULL }, wide = { 0, 0, NULL }, got = { 0, 0, NULL };
     int w = in.w, h = in.h;
     bool ok;
-    if (m->size > 0) { w = h = m->size; ok = ie_image_resize(&sent, &in, w, h, false); }
+    if (m->size > 0) {
+        w = h = m->size;
+        if (m->task == IE_TASK_INPAINT && q->mask.data) {
+            /* The model does not look under the mask, but resizing would smear
+             * what is there across the edge of the mask, so take it out first. */
+            ok = ie_image_copy(&wide, &in) && ie_image_fill_holes(&wide, (const uint8_t *)q->mask.data) && ie_image_resize(&sent, &wide, w, h, false);
+            ie_image_free(&wide);
+        } else ok = ie_image_resize(&sent, &in, w, h, false);
+    }
     else {                      /* repeat the edges up to the next multiple */
         w = (w + m->multiple - 1) / m->multiple * m->multiple;
         h = (h + m->multiple - 1) / m->multiple * m->multiple;
