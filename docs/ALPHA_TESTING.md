@@ -143,6 +143,8 @@ File > New offers three, and the Image menu changes an open image.
 - AI models on a graphics card are untested. The processor always works.
 - The 3D view needs Direct3D 12, Vulkan or Metal. Vulkan was tested with a
   software driver, not yet on a real graphics card.
+- On a Mac, the window was tested with Metal on an Intel machine. The 3D view's
+  shaders pass Apple's compiler, but nobody has seen the 3D view on a Mac yet.
 - The material workspace needs a canvas with a size.
 - Models: no animation and no automatic unwrapping, so painting needs a model
   with texture coordinates. Textures inside a model file are not imported.
