@@ -153,22 +153,32 @@ static void stamp(ie_doc *d, stroke *s, pt c) {
     else dab_bounded(d, s, &b);
 }
 
-void paint_blend(const ie_brush *br, uint8_t *out, const uint8_t *base, const uint16_t *cov,
-                 int k, int cx, int cy, int x0, int y0, int x1, int y1) {
+/* How much is hidden where paint of this colour ends up: light shows, dark hides. */
+static float hides(const uint8_t rgb[3]) { return 255.0f - (0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2]); }
+
+void paint_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0, int y0, int x1, int y1) {
+    const ie_brush *br = in->brush;
     const float *lin = ie_srgb8_to_linear_table();
     const uint8_t *enc = ie_linear_to_srgb8_table();
-    const float cr = lin[br->rgb[0]], cg = lin[br->rgb[1]], cb = lin[br->rgb[2]];
+    float cr = lin[br->rgb[0]], cg = lin[br->rgb[1]], cb = lin[br->rgb[2]];
+    float to_hide = br->erase ? 255.0f : hides(br->rgb);
     const float scale = br->opacity / 65535.0f;
     for (int y = y0; y < y1; y++) {
-        const uint16_t *row = cov + (size_t)(cy + (y >> k)) * IE_TILE_SIZE + cx;
+        const size_t row = (size_t)(in->cy + (y >> in->k)) * IE_TILE_SIZE + (size_t)in->cx;
         for (int x = x0; x < x1; x++) {
-            const uint16_t v = row[x >> k];
-            if (v == 0) continue;
-            const size_t i = (size_t)y * IE_TILE_SIZE + (size_t)x;
-            const float a = (float)v * scale;
+            const size_t c = row + (size_t)(x >> in->k), i = (size_t)y * IE_TILE_SIZE + (size_t)x;
+            if (in->cov[c] == 0) continue;
+            float a = (float)in->cov[c] * scale;
+            if (in->sel) a *= (float)in->sel[i] / 255.0f;
+            if (in->colour) {
+                const uint8_t *p = in->colour + (in->own_colour ? i : c) * 4;
+                a *= (float)p[3] / 255.0f;
+                if (in->mask) to_hide = hides(p);
+                else { cr = lin[p[0]]; cg = lin[p[1]]; cb = lin[p[2]]; }
+            }
+            if (in->mask) { out[i] = (uint8_t)lrintf((float)base[i] + (to_hide - (float)base[i]) * a); continue; }
             uint8_t *o = out + i * 4;
-            uint8_t b[4] = { 0, 0, 0, 0 };
-            if (base) memcpy(b, base + i * 4, 4);
+            const uint8_t *b = base + i * 4;
             const float ab = (float)b[3] / 255.0f;
             if (br->erase) {
                 o[3] = (uint8_t)lrintf((float)b[3] * (1.0f - a));
@@ -177,7 +187,7 @@ void paint_blend(const ie_brush *br, uint8_t *out, const uint8_t *base, const ui
             }
             const float kb = ab * (1.0f - a), ao = a + kb;
             const uint8_t oa = (uint8_t)lrintf(ao * 255.0f);
-            if (oa == 0) { memcpy(o, b, 4); continue; }
+            if (oa == 0 || a == 0.0f) { memcpy(o, b, 4); continue; }
             const float inv = 65535.0f / ao;
             o[0] = enc[(int)fminf((cr * a + lin[b[0]] * kb) * inv + 0.5f, 65535.0f)];
             o[1] = enc[(int)fminf((cg * a + lin[b[1]] * kb) * inv + 0.5f, 65535.0f)];
@@ -194,9 +204,6 @@ static const uint8_t *before_tile(const ie_doc *d, const painted *on, int64_t tx
     else t = ie_tile_store_get(on->store, ie_key(0, tx, ty));
     return t ? (const uint8_t *)ie_tile_data(t) : NULL;
 }
-
-/* How much is hidden where paint of this colour ends up: light shows, dark hides. */
-static float hides(const uint8_t rgb[3]) { return 255.0f - (0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2]); }
 
 /* Recompute one layer inside a dirty rectangle of one tile. */
 static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched *t, const uint8_t *sel, int tx, int ty) {
@@ -382,7 +389,7 @@ static bool open_stroke(ie_doc *d, const ie_brush *b, double x, double y, const 
     ie_doc_commit_preview(d, NULL);
     ie_target what;
     layer_px *px = doc_target_px(d, &what);
-    if (!px || (b->clone && (what != IE_TARGET_PIXELS || d->space))) return false;
+    if (!px || (b->clone && what != IE_TARGET_PIXELS)) return false;
     stroke *s = (stroke *)calloc(1, sizeof *s);
     if (!s) return false;
     s->brush = *b;
@@ -391,7 +398,7 @@ static bool open_stroke(ie_doc *d, const ie_brush *b, double x, double y, const 
     s->brush.opacity = clamp01(b->opacity);
     if (b->erase) s->brush.clone = false;
     s->mask = what == IE_TARGET_MASK;
-    if (d->space) s->space = space_paint_new(d, px->store);
+    if (d->space) s->space = space_paint_new(d, px, s->brush.clone);
     else s->tiles = (touched *)calloc((size_t)d->nx * (size_t)d->ny, sizeof(touched));
     bool ok = (s->tiles || s->space) && add_target(d, s, d->list.active, px->store, b->rgb);
     for (int i = 0; ok && i < also && !s->mask && !d->space; i++) {
@@ -540,51 +547,6 @@ bool doc_flood(int w, int h, const uint8_t *img, int x, int y, int tolerance, bo
     return !st.failed;
 }
 
-/* Infinite canvas: the area may never end, so only its visible part is filled. */
-static bool fill_view(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) {
-    const ie_view *v = &d->cam;
-    const double fx1 = ceil(v->x + v->w / v->zoom), fy1 = ceil(v->y + v->h / v->zoom);
-    const int x0 = (int)floor(v->x), y0 = (int)floor(v->y);
-    if (!(fx1 - x0 <= IE_DOC_MAX_SIDE && fy1 - y0 <= IE_DOC_MAX_SIDE)) return false;
-    const int w = (int)fx1 - x0, h = (int)fy1 - y0;
-    if (x < x0 || y < y0 || x >= x0 + w || y >= y0 + h) return false;
-    const size_t W = (size_t)w;
-    ie_tile_store *store = d->list.items[d->list.active].px->store;
-    uint8_t *img = (uint8_t *)malloc(W * (size_t)h * 4);
-    uint8_t *hit = (uint8_t *)calloc(W, (size_t)h);
-    space_paint *p = space_paint_new(d, store);
-    bool ok = img && hit && p && space_read(d, store, x0, y0, w, h, img) &&
-              doc_flood(w, h, img, x - x0, y - y0, tolerance, false, hit);
-    if (ok) {
-        ie_brush b;
-        memset(&b, 0, sizeof b);
-        memcpy(b.rgb, rgba, 3);
-        b.opacity = (float)rgba[3] / 255.0f;
-        for (int64_t ty = ie_floordiv(y0, IE_TILE_SIZE); ok && ty * IE_TILE_SIZE < y0 + h; ty++) {
-            for (int64_t tx = ie_floordiv(x0, IE_TILE_SIZE); ok && tx * IE_TILE_SIZE < x0 + w; tx++) {
-                const int ox = (int)tx * IE_TILE_SIZE, oy = (int)ty * IE_TILE_SIZE;
-                const int ax = x0 > ox ? x0 - ox : 0, ay = y0 > oy ? y0 - oy : 0;
-                const int bx = x0 + w - ox < IE_TILE_SIZE ? x0 + w - ox : IE_TILE_SIZE;
-                const int by = y0 + h - oy < IE_TILE_SIZE ? y0 + h - oy : IE_TILE_SIZE;
-                uint16_t *cov = space_paint_cover(p, tx, ty, ax, ay, bx, by);
-                if (!cov) { ok = false; break; }
-                for (int r = ay; r < by; r++)
-                    for (int c = ax; c < bx; c++)
-                        if (hit[(size_t)(oy + r - y0) * W + (size_t)(ox + c - x0)]) cov[r * IE_TILE_SIZE + c] = 65535;
-            }
-        }
-        if (ok) {
-            ie_undo_begin(d->undo, "Fill");
-            space_paint_resolve(p, &b);
-            ie_undo_end(d->undo);
-        }
-    }
-    space_paint_free(p);
-    free(img);
-    free(hit);
-    return ok;
-}
-
 /* ---- painting an area ---- */
 
 bool doc_paint(ie_doc *d, const char *label, const uint8_t *cover, doc_shade_fn shade, void *user) {
@@ -638,9 +600,59 @@ bool doc_paint(ie_doc *d, const char *label, const uint8_t *cover, doc_shade_fn 
     return ok;
 }
 
+/* The same on an infinite canvas, for the rectangle that cover[] describes;
+ * NULL means all of it. */
+static bool paint_rect(ie_doc *d, const char *label, int x0, int y0, int w, int h, const uint8_t *cover, doc_shade_fn shade, void *user) {
+    layer_px *px = doc_target_px(d, NULL);
+    space_paint *p = px ? space_paint_new(d, px, false) : NULL;
+    bool ok = p != NULL;
+    for (int64_t ty = ie_floordiv(y0, IE_TILE_SIZE); ok && ty * IE_TILE_SIZE < (int64_t)y0 + h; ty++) {
+        for (int64_t tx = ie_floordiv(x0, IE_TILE_SIZE); ok && tx * IE_TILE_SIZE < (int64_t)x0 + w; tx++) {
+            const int ox = (int)tx * IE_TILE_SIZE, oy = (int)ty * IE_TILE_SIZE;
+            const int ax = x0 > ox ? x0 - ox : 0, ay = y0 > oy ? y0 - oy : 0;
+            const int bx = x0 + w - ox < IE_TILE_SIZE ? x0 + w - ox : IE_TILE_SIZE;
+            const int by = y0 + h - oy < IE_TILE_SIZE ? y0 + h - oy : IE_TILE_SIZE;
+            uint16_t *cov = space_paint_cover(p, tx, ty, ax, ay, bx, by);
+            if (!cov) { ok = false; break; }
+            for (int r = ay; r < by; r++)
+                for (int c = ax; c < bx; c++)
+                    if (!cover || cover[(size_t)(oy + r - y0) * (size_t)w + (size_t)(ox + c - x0)]) cov[r * IE_TILE_SIZE + c] = 65535;
+        }
+    }
+    if (ok) {
+        ie_brush b;
+        memset(&b, 0, sizeof b);
+        b.opacity = 1.0f;
+        space_paint_shade(p, shade, user);
+        ie_undo_begin(d->undo, label);
+        space_paint_resolve(p, &b);
+        ie_undo_end(d->undo);
+    }
+    space_paint_free(p);
+    return ok;
+}
+
 static void shade_solid(void *user, int x, int y, int n, uint8_t *rgba) {
     (void)x; (void)y;
     for (int i = 0; i < n; i++) memcpy(rgba + i * 4, user, 4);
+}
+
+/* Infinite canvas: the area may never end, so only its visible part is filled. */
+static bool fill_view(ie_doc *d, int x, int y, uint8_t rgba[4], int tolerance) {
+    int x0, y0, w, h;
+    if (!space_view_rect(d, &x0, &y0, &w, &h) || x < x0 || y < y0 || x >= x0 + w || y >= y0 + h) return false;
+    ie_target target;
+    const layer_px *px = doc_target_px(d, &target);
+    const size_t n = (size_t)w * (size_t)h;
+    uint8_t *img = (uint8_t *)malloc(n * 4), *hit = (uint8_t *)calloc(n, 1);
+    bool ok = img && hit && space_read(d, px, d->cam.node, x0, y0, w, h, img);
+    if (ok && target == IE_TARGET_MASK)
+        for (size_t i = n; i-- > 0;) { const uint8_t v = img[i]; img[i * 4] = img[i * 4 + 1] = img[i * 4 + 2] = v; img[i * 4 + 3] = 255; }
+    ok = ok && doc_flood(w, h, img, x - x0, y - y0, tolerance, false, hit) &&
+         paint_rect(d, "Fill", x0, y0, w, h, hit, shade_solid, rgba);
+    free(img);
+    free(hit);
+    return ok;
 }
 
 bool ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) {
@@ -652,7 +664,7 @@ bool ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) 
     layer_px *px = doc_target_px(d, &target);
     if (!px) return false;
     if (rgba[3] == 0) return true;
-    if (d->space) return fill_view(d, x, y, rgba, tolerance);
+    if (d->space) { uint8_t c[4]; memcpy(c, rgba, 4); return fill_view(d, x, y, c, tolerance); }
     const size_t W = (size_t)d->w, H = (size_t)d->h;
     uint8_t *img = (uint8_t *)malloc(W * H * 4);
     uint8_t *hit = (uint8_t *)calloc(W, H);
@@ -717,5 +729,14 @@ bool ie_doc_gradient(ie_doc *d, const ie_gradient *g) {
     const double len2 = q.dx * q.dx + q.dy * q.dy;
     if (!(len2 >= 1e-6 && len2 < 1e18)) return false;
     q.inv = 1.0 / len2;
-    return doc_paint(d, "Gradient", NULL, shade_gradient, &q);
+    if (!d->space) return doc_paint(d, "Gradient", NULL, shade_gradient, &q);
+    /* All of the selection if it is not huge, or else what is in view. */
+    if (doc_busy(d)) return false;
+    ie_doc_commit_preview(d, NULL);
+    int x, y, w, h, b[4];
+    if (d->sel && ie_doc_selection_bounds(d, &b[0], &b[1], &b[2], &b[3]) &&
+        ie_doc_size_ok(b[2] - b[0], b[3] - b[1]) && (int64_t)(b[2] - b[0]) * (b[3] - b[1]) <= 32 * 1024 * 1024) {
+        x = b[0]; y = b[1]; w = b[2] - b[0]; h = b[3] - b[1];
+    } else if (!space_view_rect(d, &x, &y, &w, &h)) return false;
+    return paint_rect(d, "Gradient", x, y, w, h, NULL, shade_gradient, &q);
 }

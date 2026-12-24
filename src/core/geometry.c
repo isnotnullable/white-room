@@ -7,7 +7,7 @@
  * and a rest that bicubic sampling handles. All of it runs on premultiplied
  * linear light. Beyond the pixels' bounding box the edge pixels repeat, and
  * the box's own outline is antialiased exactly, so photo edges stay clean. */
-#include "doc_internal.h"
+#include "infinite.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -459,6 +459,16 @@ static layer_text *move_text(const layer_text *t, const double m[6]) {
     return n;
 }
 
+/* m, given in the frame's positions, for something that counts from `node`. */
+static bool from_node(const ie_doc *d, int32_t node, const double m[6], double q[6]) {
+    double s, x, y;
+    if (!ie_view_from(d, node, &s, &x, &y)) return false;
+    memcpy(q, m, 6 * sizeof *q);
+    q[2] = (m[0] * x + m[1] * y + m[2] - x) / s;
+    q[5] = (m[3] * x + m[4] * y + m[5] - y) / s;
+    return true;
+}
+
 /* Replace an entry's pixels, mask and text by transformed ones. Any of the new
  * parts may equal the old one. */
 static void set_parts(layer_item *it, layer_px *px, layer_px *mask, layer_text *text) {
@@ -556,12 +566,59 @@ static layer_px *empty_to_null(layer_px *sel) {
     return sel;
 }
 
+static bool transform_infinite(ie_doc *d, const double m[6], ie_filter f, const char *label) {
+    const int a = d->list.active, lo = ie_doc_layer_first(d, a), n = a - lo + 1;
+    double inv[6];
+    for (int i = 0; i < 6; i++) if (!(fabs(m[i]) < 1e12)) return false;
+    if (!invert(m, inv)) return false;
+    if (partial(d)) {
+        layer_item *it = &d->list.items[a];
+        layer_px *in = space_selected(d, it->px, d->sel, false), *rest = space_selected(d, it->px, d->sel, true);
+        layer_px *moved = in && rest && ie_tile_store_count(in->store) ? space_transform(d, in, m, f) : NULL;
+        layer_px *px = moved ? space_over(d, rest, moved) : NULL, *sel = px ? space_transform(d, d->sel, m, f) : NULL;
+        doc_px_unref(in);
+        doc_px_unref(rest);
+        doc_px_unref(moved);
+        if (!sel || !doc_edit_begin(d, label)) { doc_px_unref(px); doc_px_unref(sel); return false; }
+        it = &d->list.items[a];
+        doc_invalidate_entry(d, a);
+        if (it->mask) it->mask->refs++;
+        set_parts(it, px, it->mask, NULL);
+        doc_invalidate_entry(d, a);
+        if (!sel->outside) sel = empty_to_null(sel);
+        if (!doc_sel_record(d, sel)) return doc_edit_abort(d);
+        return doc_edit_commit(d);
+    }
+    struct part { layer_px *px, *mask; layer_text *text; } *p = calloc((size_t)n, sizeof *p);
+    if (!p) return false;
+    bool ok = true, any = false;
+    for (int i = 0; ok && i < n; i++) {
+        const layer_item *it = &d->list.items[lo + i];
+        double q[6];
+        any = any || ie_tile_store_count(it->px->store) || (it->mask && ie_tile_store_count(it->mask->store));
+        p[i].px = space_transform(d, it->px, m, f);
+        p[i].mask = it->mask && p[i].px ? space_transform(d, it->mask, m, f) : NULL;
+        p[i].text = it->text && from_node(d, it->text->node, m, q) ? move_text(it->text, q) : NULL;
+        ok = p[i].px && (!it->mask || p[i].mask);
+    }
+    ok = ok && any && doc_edit_begin(d, label);
+    if (ok) {
+        doc_invalidate_entry(d, a);
+        for (int i = 0; i < n; i++) set_parts(&d->list.items[lo + i], p[i].px, p[i].mask, p[i].text);
+        doc_invalidate_all(d);
+        doc_edit_commit(d);
+    } else for (int i = 0; i < n; i++) { doc_px_unref(p[i].px); doc_px_unref(p[i].mask); doc_text_unref(p[i].text); }
+    free(p);
+    return ok;
+}
+
 bool ie_doc_transform(ie_doc *d, const double m[6], ie_filter f) {
     const int a = d->list.active;
-    if (a < 0 || doc_unfit(d)) return false;
+    if (a < 0 || doc_busy(d)) return false;
     ie_doc_commit_preview(d, NULL);
     const bool move = unit(m[0]) && m[0] > 0 && unit(m[4]) && m[4] > 0 && fabs(m[1]) < 1e-9 && fabs(m[3]) < 1e-9;
     const char *label = move ? "Move" : "Transform";
+    if (d->space) return transform_infinite(d, m, f, label);
     const int lo = ie_doc_layer_first(d, a), n = a - lo + 1;
     if (partial(d)) {
         layer_px *rest = NULL, *in = selected_px(d, d->list.items[a].px, &rest), *moved = NULL, *sel = NULL;
@@ -616,12 +673,14 @@ bool ie_doc_transform(ie_doc *d, const double m[6], ie_filter f) {
 bool ie_doc_lifted(const ie_doc *d) { return d->lift_on; }
 
 bool ie_doc_lift_begin(ie_doc *d) {
-    if (d->list.active < 0 || doc_unfit(d)) return false;
+    if (d->list.active < 0 || doc_busy(d)) return false;
     ie_doc_commit_preview(d, NULL);
     d->lift_hi = d->list.active;
     d->lift_lo = ie_doc_layer_first(d, d->lift_hi);
     d->lift_sel = partial(d);
     int b[4];
+    doc_px_unref(d->lift_px);
+    d->lift_px = d->space && d->lift_sel ? space_selected(d, d->list.items[d->lift_hi].px, d->sel, false) : NULL;
     if (!ie_doc_lift_bounds(d, &b[0], &b[1], &b[2], &b[3])) return false;
     d->lift_on = true;
     doc_invalidate_entry(d, d->lift_hi);
@@ -631,6 +690,8 @@ bool ie_doc_lift_begin(ie_doc *d) {
 void ie_doc_lift_end(ie_doc *d) {
     if (!d->lift_on) return;
     d->lift_on = false;
+    doc_px_unref(d->lift_px);
+    d->lift_px = NULL;
     doc_invalidate_entry(d, d->lift_hi);
 }
 
@@ -643,6 +704,17 @@ static void join(doc_rect *r, const doc_rect *q) {
 
 bool ie_doc_lift_bounds(const ie_doc *d, int *x0, int *y0, int *x1, int *y1) {
     doc_rect r = { INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN }, q;
+    if (d->space) {
+        space_rect s, t = { 1e18, 1e18, -1e18, -1e18 };
+        for (int i = d->lift_sel ? d->lift_hi : d->lift_lo; i <= d->lift_hi; i++) {
+            const layer_px *px = d->lift_sel ? d->lift_px : d->list.items[i].px;
+            if (!px || !space_bounds((ie_doc *)(uintptr_t)d, px, &s)) continue;
+            t.x0 = fmin(t.x0, s.x0); t.y0 = fmin(t.y0, s.y0); t.x1 = fmax(t.x1, s.x1); t.y1 = fmax(t.y1, s.y1);
+        }
+        if (!(t.x0 < t.x1 && t.x0 > -1e8 && t.y0 > -1e8 && t.x1 < 1e8 && t.y1 < 1e8)) return false;
+        *x0 = (int)floor(t.x0); *y0 = (int)floor(t.y0); *x1 = (int)ceil(t.x1); *y1 = (int)ceil(t.y1);
+        return true;
+    }
     if (d->lift_sel) {
         layer_px *in = selected_px(d, d->list.items[d->lift_hi].px, NULL);
         if (in && doc_px_bounds(in, &q)) join(&r, &q);
@@ -655,9 +727,53 @@ bool ie_doc_lift_bounds(const ie_doc *d, int *x0, int *y0, int *x1, int *y1) {
     return true;
 }
 
+/* From the coarsest level that is fine enough. */
+static uint8_t *lift_infinite(ie_doc *d, const int b[4], int max_side, int *w, int *h, int *k) {
+    int32_t node = doc_frame(d);
+    int s = 1;
+    double ox = 0, oy = 0;                           /* the node's corner, in the frame's pixels */
+    while ((b[2] - b[0]) / s >= max_side || (b[3] - b[1]) / s >= max_side) {
+        const int32_t up = space_parent(d->space, node);     /* may only now decide the quadrant */
+        if (up < 0) return NULL;
+        ox -= (d->space->v[node].q & 1) * (double)IE_TILE_SIZE * s;
+        oy -= (d->space->v[node].q >> 1) * (double)IE_TILE_SIZE * s;
+        node = up;
+        s *= 2;
+    }
+    *k = s; *w = (b[2] - b[0] + s - 1) / s; *h = (b[3] - b[1] + s - 1) / s;
+    const int64_t x0 = (int64_t)floor((b[0] - ox) / s), y0 = (int64_t)floor((b[1] - oy) / s);
+    uint8_t *out = (uint8_t *)calloc((size_t)*w * (size_t)*h, 4), *tile = (uint8_t *)malloc(IE_TILE_PIXELS * 4), *sb = (uint8_t *)malloc(IE_TILE_PIXELS);
+    bool ok = out && tile && sb;
+    d->lift_on = false;                              /* compose them as if they were still there */
+    for (int64_t ty = ie_floordiv(y0, IE_TILE_SIZE); ok && ty * IE_TILE_SIZE < y0 + *h; ty++) {
+        for (int64_t tx = ie_floordiv(x0, IE_TILE_SIZE); ok && tx * IE_TILE_SIZE < x0 + *w; tx++) {
+            const int32_t n = space_step(d->space, node, tx, ty);
+            if (n < 0) { ok = false; break; }
+            if (!doc_compose(d, d->lift_lo, d->lift_hi + 1, space_key(d->space, n), false, IE_CH_COLOUR, false, tile)) continue;
+            const uint8_t *sel = d->lift_sel ? space_tile(d, d->sel, n, sb) : NULL;
+            if (d->lift_sel && !sel && !d->sel->outside) continue;
+            for (int y = 0; y < IE_TILE_SIZE; y++) for (int x = 0; x < IE_TILE_SIZE; x++) {
+                const int64_t px = tx * IE_TILE_SIZE + x - x0, py = ty * IE_TILE_SIZE + y - y0;
+                if (px < 0 || py < 0 || px >= *w || py >= *h) continue;
+                const size_t i = (size_t)y * IE_TILE_SIZE + (size_t)x;
+                uint8_t *o = out + ((size_t)py * (size_t)*w + (size_t)px) * 4;
+                memcpy(o, tile + i * 4, 4);
+                if (sel) o[3] = (uint8_t)((o[3] * sel[i] + 127) / 255);
+            }
+        }
+    }
+    d->lift_on = true;
+    free(tile);
+    free(sb);
+    if (ok) return out;
+    free(out);
+    return NULL;
+}
+
 uint8_t *ie_doc_lift_image(ie_doc *d, int max_side, int *w, int *h, int *k) {
     int x0, y0, x1, y1;
     if (!d->lift_on || max_side < 1 || !ie_doc_lift_bounds(d, &x0, &y0, &x1, &y1)) return NULL;
+    if (d->space) { const int b[4] = { x0, y0, x1, y1 }; return lift_infinite(d, b, max_side, w, h, k); }
     const int side = x1 - x0 > y1 - y0 ? x1 - x0 : y1 - y0, s = (side + max_side - 1) / max_side;
     *k = s; *w = (x1 - x0 + s - 1) / s; *h = (y1 - y0 + s - 1) / s;
     uint8_t *out = (uint8_t *)calloc((size_t)*w * (size_t)*h, 4), *tile = (uint8_t *)malloc(IE_TILE_PIXELS * 4);

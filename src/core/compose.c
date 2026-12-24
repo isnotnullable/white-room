@@ -5,7 +5,7 @@
  * group entry that follows it. An isolated group is composed on its own first
  * and then blended like a layer; a pass-through group's children go straight
  * onto what is below, and its opacity and mask fade between before and after. */
-#include "doc_internal.h"
+#include "infinite.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -102,12 +102,33 @@ static void compose_range(const comp *c, int lo, int hi, int depth, float *acc, 
     }
 }
 
+/* The tile of a store at k. In infinite documents it may have to be enlarged
+ * from a coarser one; such buffers are kept in *made until the end. */
+typedef struct made { struct made *next; uint8_t px[]; } made;
+static const uint8_t *layer_tile(const ie_doc *d, const layer_px *p, ie_tile_key k, made **list) {
+    if (!d->space) {
+        const ie_tile *t = ie_tile_store_get(p->store, k);
+        return t ? (const uint8_t *)ie_tile_data(t) : NULL;
+    }
+    const size_t size = IE_TILE_PIXELS * ie_format_bpp(ie_tile_store_format(p->store));
+    made *m = (made *)malloc(sizeof *m + size);
+    if (!m) return NULL;
+    const uint8_t *t = space_tile(d, p, (int32_t)k.tx, m->px);
+    if (!t && p->outside) { memset(m->px, p->outside, size); t = m->px; }
+    if (t != m->px) { free(m); return t; }
+    m->next = *list;
+    *list = m;
+    return t;
+}
+
 bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel ch, bool based, uint8_t *out) {
     comp c;
+    made *extra = NULL;
+    if (d->space) clip = false;
     c.channel = ch;
     c.d = d;
     c.w = IE_TILE_SIZE;
-    c.sel = d->lift_on && d->lift_sel ? doc_sel_tile(d, k.tx, k.ty) : NULL;
+    c.sel = d->lift_on && d->lift_sel ? layer_tile(d, d->sel, k, &extra) : NULL;
     int h = IE_TILE_SIZE;
     if (clip) {
         if (k.tx < 0 || k.ty < 0 || k.tx >= d->nx || k.ty >= d->ny) return false;
@@ -124,16 +145,13 @@ bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel
         const bool gone = d->lift_on && !d->lift_sel && i >= d->lift_lo && i <= d->lift_hi;
         if (it->kind == IE_LAYER_ADJUST) { if (!gone) c.adj[i] = prog_for(d, &it->props.adjust); }
         else if (!gone) {
-            const ie_tile *t = ie_tile_store_get(it->px->store, k);
-            c.px[i] = t ? (const uint8_t *)ie_tile_data(t) : NULL;
-            any |= t != NULL;
+            c.px[i] = layer_tile(d, it->px, k, &extra);
+            any |= c.px[i] != NULL;
         }
-        if (it->mask && !it->props.mask_off) {
-            const ie_tile *t = ie_tile_store_get(it->mask->store, k);
-            c.hide[i] = t ? (const uint8_t *)ie_tile_data(t) : NULL;
-        }
+        if (it->mask && !it->props.mask_off) c.hide[i] = layer_tile(d, it->mask, k, &extra);
     }
-    if (!any && !based) return false;                           /* adjusting nothing gives nothing */
+#define DROP_EXTRA() while (extra) { made *m = extra; extra = m->next; free(m); }
+    if (!any && !based) { DROP_EXTRA(); return false; }         /* adjusting nothing gives nothing */
     /* The range may be the inside of a group. */
     int depth = d->list.items[hi - 1].depth;
     float acc[IE_TILE_SIZE * 4], base[4] = { 0, 0, 0, 0 };
@@ -150,6 +168,8 @@ bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel
         ie_channel_from_f32(ch, o, acc, (size_t)c.w);
         memset(o + c.w * 4, 0, (size_t)(IE_TILE_SIZE - c.w) * 4);
     }
+    DROP_EXTRA();
+#undef DROP_EXTRA
     return true;
 }
 
@@ -172,6 +192,8 @@ layer_px *doc_compose_px(ie_doc *d, int lo, int hi, bool clip, ie_channel ch) {
     px_ctx c = { d, px->store, lo, hi, clip, true, ch };
     for (int i = lo; i < hi; i++) {
         ie_tile_store_foreach(d->list.items[i].px->store, px_visit, &c);
+        /* A mask may be finer than the pixels it hides. */
+        if (d->space && d->list.items[i].mask) ie_tile_store_foreach(d->list.items[i].mask->store, px_visit, &c);
         px->wide |= !clip && d->list.items[i].px->wide;
     }
     if (c.ok) return px;

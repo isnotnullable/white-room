@@ -35,6 +35,7 @@ add_library(ie_core STATIC
   src/core/doc.c
   src/core/paint.c
   src/core/infinite.c
+  src/core/infinite_edit.c
   src/core/infinite_io.c
   src/core/adjust.c
   src/core/compose.c

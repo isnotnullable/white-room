@@ -544,32 +544,16 @@ static void test_wrap_editing(void) {
     ie_doc_free(b);
 }
 
-static bool all_refused(ie_doc *d) {
-    const double m[6] = { 1, 0, 5, 0, 1, 5 };
-    const ie_adjust adj = ie_adjust_default(IE_ADJUST_INVERT);
-    const ie_gradient g = { IE_GRADIENT_LINEAR, 0, 0, 10, 10, { 0, 0, 0, 255 }, { 0, 0, 0, 255 }, 1 };
-    ie_brush br;
-    memset(&br, 0, sizeof br);
-    br.size = 10; br.opacity = 1; br.clone = true;
-    int x, y, w, h;
-    uint8_t *copy = ie_doc_copy_selected(d, true, &x, &y, &w, &h);
-    free(copy);
-    return !copy && !ie_doc_select_all(d) && !ie_doc_select_none(d) && !ie_doc_select_invert(d) && !ie_doc_select_rect(d, 0, 0, 9, 9, IE_SEL_REPLACE) &&
-           !ie_doc_select_ellipse(d, 0, 0, 9, 9, IE_SEL_ADD) && !ie_doc_select_similar(d, 0, 0, 0, true, true, IE_SEL_REPLACE) &&
-           !ie_doc_select_layer(d, 0, IE_SEL_REPLACE) && !ie_doc_select_grow(d, 3) && !ie_doc_select_feather(d, 3) &&
-           !ie_doc_clear_selected(d) && !ie_doc_layer_from_selected(d, false) && !ie_doc_gradient(d, &g) &&
-           !ie_doc_transform(d, m, IE_FILTER_SMOOTH) && !ie_doc_lift_begin(d) && !ie_doc_set_canvas(d, 0, 0, 9, 9, true, "x") &&
-           !ie_doc_scale_image(d, 9, 9, IE_FILTER_SMOOTH) && !ie_doc_turn_image(d, IE_TURN_LEFT) && !ie_doc_add_group(d, "g") &&
-           !ie_doc_group_layer(d, 0, "g") && !ie_doc_ungroup(d, 0) && !ie_doc_merge_group(d, 0) && !ie_doc_flatten_layers(d) &&
-           !ie_doc_add_adjustment(d, "a", &adj) && !ie_doc_add_mask(d, 0, IE_MASK_SHOW_ALL) && !ie_doc_rasterize(d, 0) &&
-           !ie_doc_stroke_begin(d, &br, 0, 0, 1);
+/* What has no meaning without a canvas size. */
+static bool size_refused(ie_doc *d) {
+    return !ie_doc_set_canvas(d, 0, 0, 9, 9, true, "x") && !ie_doc_scale_image(d, 9, 9, IE_FILTER_SMOOTH) && !ie_doc_turn_image(d, IE_TURN_LEFT);
 }
 
 static void test_infinite_editing(void) {
     ie_doc *d = solid(400, 300, WHITE);
     box(d, "Box", 50, 50, 100, 100, RED);
     ie_doc *e = ie_doc_to_infinite(d);
-    CHECK(e && ie_doc_layer_count(e) == 2 && all_refused(e) && !ie_doc_can_undo(e));
+    CHECK(e && ie_doc_layer_count(e) == 2 && size_refused(e) && !ie_doc_can_undo(e));
     if (e) {                                         /* plain layers still work */
         ie_view_resize(e, 800, 600);
         ie_view_home(e);
@@ -585,15 +569,15 @@ static void test_infinite_editing(void) {
     }
     ie_doc_free(e);
 
-    /* Groups, masks and adjustments become one layer that looks the same. */
+    /* Groups, masks and adjustments come along and look the same. */
     const ie_adjust adj = ie_adjust_default(IE_ADJUST_INVERT);
     CHECK(ie_doc_group_layer(d, 1, "Group") && ie_doc_select_rect(d, 0, 0, 100, 300, IE_SEL_REPLACE));
     CHECK(ie_doc_add_mask(d, 2, IE_MASK_FROM_SELECTION) && ie_doc_select_none(d));
     ie_doc_set_active(d, 2);
-    CHECK(ie_doc_add_adjustment(d, "Invert", &adj) && !ie_doc_layers_plain(d));
+    CHECK(ie_doc_add_adjustment(d, "Invert", &adj));
     uint8_t *want = flat(d);
     e = ie_doc_to_infinite(d);
-    CHECK(e && ie_doc_layer_count(e) == 1 && ie_doc_layers_plain(e));
+    CHECK(e && ie_doc_layer_count(e) == ie_doc_layer_count(d));
     if (e) {
         ie_view_resize(e, 800, 600);
         ie_view_home(e);
@@ -605,6 +589,345 @@ static void test_infinite_editing(void) {
     }
     free(want);
     ie_doc_free(e);
+    ie_doc_free(d);
+}
+
+/* ---- the infinite canvas ---- */
+
+static ie_doc *endless(void) {
+    ie_doc *d = ie_doc_new_infinite(CLEAR);
+    CHECK(d && ie_doc_load_solid_layer(d, "Layer 1", CLEAR));
+    ie_view_resize(d, 800, 600);
+    ie_view_home(d);
+    return d;
+}
+static void zoom_levels(ie_doc *d, int n) {
+    for (int i = 0; i < abs(n); i++) ie_view_zoom(d, n > 0 ? 2.0 : 0.5, 400, 300);
+}
+static void middle(const ie_doc *d, int *x, int *y) {
+    const ie_view *v = ie_doc_view(d);
+    *x = (int)floor(v->x + 400 / v->zoom); *y = (int)floor(v->y + 300 / v->zoom);
+}
+static int esel(ie_doc *d, int x, int y) { uint8_t v = 0; return ie_doc_read_selection(d, x, y, 1, 1, &v) ? v : 0; }
+static bool dab(ie_doc *d, const ie_brush *br, int x, int y) {
+    if (!ie_doc_stroke_begin(d, br, (float)x, (float)y, 1)) return false;
+    ie_doc_stroke_end(d);
+    return true;
+}
+/* What is in view, for comparing. */
+#define VIEW_BYTES (5 * 4 * 256 * 256 * 4)
+static uint8_t *view_px(ie_doc *d) {
+    enum { TW = 5, TH = 4 };                         /* tiles, enough for the view at zoom 1 */
+    uint8_t *p = malloc(VIEW_BYTES);
+    const ie_view v = *ie_doc_view(d);
+    const int tx = (int)floor(v.x / 256), ty = (int)floor(v.y / 256);
+    for (int i = 0; p && i < TW * TH; i++) {
+        const int32_t n = ie_node_step(d, v.node, tx + i % TW, ty + i / TW);
+        CHECK(n >= 0);
+        if (!ie_node_render(d, n, p + (size_t)i * 256 * 256 * 4)) memset(p + (size_t)i * 256 * 256 * 4, 0, 256 * 256 * 4);
+    }
+    return p;
+}
+static bool view_same(ie_doc *d, const uint8_t *want) {
+    uint8_t *p = view_px(d);
+    const bool same = memcmp(p, want, VIEW_BYTES) == 0;
+    free(p);
+    return same;
+}
+
+static void test_endless_selection(void) {
+    ie_doc *d = endless();
+    int x, y, x0, y0, x1, y1;
+    middle(d, &x, &y);
+    box(d, "Box", x - 200, y - 200, 400, 400, RED);
+    CHECK(ie_doc_select_rect(d, x - 100, y - 50, x + 300, y + 50, IE_SEL_REPLACE));
+    CHECK(ie_doc_selection_bounds(d, &x0, &y0, &x1, &y1) && x0 == x - 100 && y0 == y - 50 && x1 == x + 300 && y1 == y + 50);
+    CHECK(esel(d, x, y) == 255 && esel(d, x - 101, y) == 0 && esel(d, x + 299, y + 49) == 255);
+    /* Add a much finer hole, seven levels in. */
+    zoom_levels(d, 7);
+    middle(d, &x, &y);
+    CHECK(esel(d, x, y) == 255);
+    CHECK(ie_doc_select_ellipse(d, x - 40, y - 40, x + 40, y + 40, IE_SEL_SUBTRACT));
+    CHECK(esel(d, x, y) == 0 && esel(d, x + 38, y) == 0 && esel(d, x + 44, y) == 255 && esel(d, x + 300, y) == 255);
+    uint8_t *before = view_px(d);
+    CHECK(ie_doc_clear_selected(d) && px_is(d, x, y, RED, 0) && px_is(d, x + 60, y, CLEAR, 0));
+    zoom_levels(d, -7);
+    middle(d, &x, &y);
+    CHECK(px_is(d, x - 90, y, CLEAR, 0) && px_is(d, x - 110, y, RED, 0) && px_is(d, x + 50, y + 60, RED, 0));
+    CHECK(ie_doc_undo(d) && px_is(d, x - 90, y, RED, 0) && esel(d, x - 90, y) == 255);
+    zoom_levels(d, 7);
+    CHECK(view_same(d, before));
+    free(before);
+    middle(d, &x, &y);
+    CHECK(ie_doc_undo(d) && esel(d, x, y) == 255 && ie_doc_redo(d) && esel(d, x, y) == 0);
+    /* The rest of the endless canvas, and all of it. */
+    CHECK(ie_doc_select_invert(d) && esel(d, x, y) == 255 && esel(d, x + 60, y) == 0);
+    zoom_levels(d, -20);
+    middle(d, &x, &y);
+    CHECK(esel(d, x + 390, y) == 255 && !ie_doc_selection_bounds(d, &x0, &y0, &x1, &y1));
+    CHECK(ie_doc_select_invert(d) && esel(d, x + 390, y) == 0 && ie_doc_select_all(d) && esel(d, x, y) == 255 && esel(d, x + 390, y) == 255);
+    CHECK(ie_doc_select_none(d) && !ie_doc_has_selection(d));
+    zoom_levels(d, 20);
+    middle(d, &x, &y);
+    CHECK(ie_doc_select_rect(d, x - 20, y - 20, x + 20, y + 20, IE_SEL_REPLACE));
+    CHECK(ie_doc_select_grow(d, 10) && ie_doc_selection_bounds(d, &x0, &y0, &x1, &y1) && x0 == x - 30 && x1 == x + 30);
+    CHECK(ie_doc_select_grow(d, -5) && ie_doc_selection_bounds(d, &x0, &y0, &x1, &y1) && x0 == x - 26 && y1 == y + 26);
+    CHECK(esel(d, x - 26, y) == 128 && esel(d, x - 25, y) == 255);      /* half a pixel is soft */
+    CHECK(ie_doc_select_feather(d, 6) && esel(d, x, y) > 240 && esel(d, x + 25, y) > 90 && esel(d, x + 25, y) < 165);
+    CHECK(ie_doc_select_rect(d, x - 5, y - 5, x + 5, y + 5, IE_SEL_INTERSECT) && esel(d, x + 6, y) == 0 && esel(d, x, y) > 240);
+    ie_doc_free(d);
+
+    /* Similar colours, a layer's pixels, copy, cut. */
+    d = endless();
+    zoom_levels(d, 3);
+    middle(d, &x, &y);
+    box(d, "Left", x - 200, y - 50, 100, 100, RED);
+    box(d, "Right", x + 100, y - 50, 100, 100, RED);
+    CHECK(ie_doc_select_similar(d, x - 150, y, 10, true, true, IE_SEL_REPLACE) && esel(d, x - 150, y) == 255 && esel(d, x + 150, y) == 0 && esel(d, x, y) == 0);
+    CHECK(ie_doc_select_similar(d, x - 150, y, 10, false, true, IE_SEL_REPLACE) && esel(d, x + 150, y) == 255 && esel(d, x, y) == 0);
+    CHECK(ie_doc_select_layer(d, 1, IE_SEL_SUBTRACT) && esel(d, x - 150, y) == 0 && esel(d, x + 150, y) == 255);
+    CHECK(ie_doc_select_rect(d, x + 150, y, x + 900, y + 900, IE_SEL_REPLACE));
+    int w, h;
+    uint8_t *copy = ie_doc_copy_selected(d, false, &x0, &y0, &w, &h);
+    CHECK(copy && x0 == x + 150 && y0 == y && w == 50 && h == 50 && !memcmp(copy, RED, 4) && !memcmp(copy + (50 * 50 - 1) * 4, RED, 4));
+    free(copy);
+    CHECK(ie_doc_layer_from_selected(d, true) && ie_doc_layer_count(d) == 4);
+    ie_layer_props p = *ie_doc_layer(d, 3);
+    p.visible = false;
+    CHECK(ie_doc_set_props(d, 3, &p, NULL) && px_is(d, x + 160, y + 10, CLEAR, 0) && px_is(d, x + 140, y + 10, RED, 0));
+    ie_doc_free(d);
+}
+
+static void test_endless_paint(void) {
+    ie_doc *d = endless();
+    int x, y;
+    middle(d, &x, &y);
+    box(d, "Box", x - 100, y - 100, 100, 200, RED);
+    box(d, "Paint", x + 200, y, 1, 1, GREEN);
+    /* A stroke stays inside the selection, here half of the box's right side. */
+    CHECK(ie_doc_select_rect(d, x, y - 300, x + 300, y, IE_SEL_REPLACE));
+    ie_brush br;
+    memset(&br, 0, sizeof br);
+    br.size = 60; br.hardness = 1; br.opacity = 1; br.rgb[2] = 255;
+    CHECK(dab(d, &br, x, y));
+    CHECK(px_is(d, x + 10, y - 10, BLUE, 1) && px_is(d, x - 10, y - 10, RED, 1) && px_is(d, x + 10, y + 10, CLEAR, 1));
+    CHECK(ie_doc_select_none(d));
+    /* Clone the box to the right, from the layer below. */
+    ie_doc_set_active(d, 1);
+    br.clone = true; br.clone_dx = -150; br.clone_dy = 0;
+    CHECK(dab(d, &br, x + 100, y + 50) && px_is(d, x + 100, y + 50, RED, 1) && px_is(d, x + 160, y + 50, CLEAR, 1));
+    CHECK(ie_doc_undo(d) && px_is(d, x + 100, y + 50, CLEAR, 0));
+    /* A gradient over a selection and over the view. */
+    CHECK(ie_doc_select_rect(d, x - 50, y + 150, x + 50, y + 250, IE_SEL_REPLACE));
+    const ie_gradient g = { IE_GRADIENT_LINEAR, x - 50, 0, x + 50, 0, { 255, 0, 0, 255 }, { 0, 0, 255, 255 }, 1 };
+    CHECK(ie_doc_gradient(d, &g) && px_is(d, x - 50, y + 200, RED, 6) && px_is(d, x + 49, y + 200, BLUE, 6) && px_is(d, x + 51, y + 200, CLEAR, 0));
+    CHECK(ie_doc_select_none(d) && ie_doc_gradient(d, &g) && px_is(d, x + 300, y + 200, BLUE, 0) && px_is(d, x - 300, y - 200, RED, 0));
+    zoom_levels(d, -3);
+    middle(d, &x, &y);
+    CHECK(px_is(d, x + 100, y, CLEAR, 0));           /* only what was in view */
+    ie_doc_free(d);
+}
+
+static void test_endless_layers(void) {
+    ie_doc *d = endless();
+    int x, y;
+    middle(d, &x, &y);
+    box(d, "Red", x - 100, y - 100, 200, 200, RED);
+    box(d, "Blue", x, y - 100, 200, 200, BLUE);
+    CHECK(ie_doc_group_layer(d, 2, "G") && ie_doc_move_layer_step(d, 1, true) && ie_doc_layer_depth(d, 1) == 1);
+    set(d, 3, 0.5f, IE_BLEND_NORMAL, false);
+    const uint8_t hb[4] = { 0, 0, 255, 128 }, hr[4] = { 255, 0, 0, 128 };
+    CHECK(px_is(d, x + 50, y, hb, 1) && px_is(d, x - 50, y, hr, 1));
+    /* A mask made far zoomed in, on the group. */
+    zoom_levels(d, 6);
+    middle(d, &x, &y);
+    CHECK(ie_doc_select_rect(d, x + 20, y - 200, x + 100, y + 200, IE_SEL_REPLACE) && ie_doc_add_mask(d, 3, IE_MASK_FROM_SELECTION));
+    CHECK(px_is(d, x + 50, y, hb, 1) && px_is(d, x + 110, y, CLEAR, 0) && px_is(d, x + 10, y, CLEAR, 0));
+    CHECK(ie_doc_invert_mask(d, 3) && px_is(d, x + 50, y, CLEAR, 0) && px_is(d, x + 110, y, hb, 1));
+    zoom_levels(d, -6);
+    middle(d, &x, &y);
+    CHECK(px_is(d, x + 150, y, hb, 1) && px_is(d, x - 50, y, hr, 1) && ie_doc_select_none(d));
+    /* Paint on it. */
+    ie_brush br;
+    memset(&br, 0, sizeof br);
+    br.size = 40; br.hardness = 1; br.opacity = 1;
+    CHECK(dab(d, &br, x - 50, y) && px_is(d, x - 50, y, CLEAR, 1) && px_is(d, x - 50, y + 40, hr, 1));
+    const ie_adjust inv = ie_adjust_default(IE_ADJUST_INVERT);
+    CHECK(ie_doc_add_adjustment(d, "Invert", &inv) && ie_doc_active(d) == 3);     /* goes into the group */
+    const uint8_t cy[4] = { 0, 255, 255, 128 };
+    CHECK(px_is(d, x - 50, y + 40, cy, 1));
+    CHECK(ie_doc_add_mask(d, 3, IE_MASK_HIDE_ALL) && px_is(d, x - 50, y + 40, hr, 1));
+    zoom_levels(d, -12);
+    ie_view_home(d);
+    CHECK(px_is(d, x - 50, y + 40, hr, 1) && ie_doc_undo(d) && px_is(d, x - 50, y + 40, cy, 1));
+
+    /* Save all of it and open it again. */
+    char err[200] = "";
+    ie_buf o;
+    memset(&o, 0, sizeof o);
+    bool whole = false, simplified = true;
+    CHECK(ie_doc_add_mask(d, 3, IE_MASK_HIDE_ALL) && ie_doc_undo(d));
+    uint8_t *want = view_px(d);
+    CHECK(ie_io_encode(d, IE_FILE_IEM, &o, &whole, err, sizeof err) && whole && o.len > 16 && o.data[8] == 2);
+    ie_doc *e = ie_io_decode(o.data, o.len, NULL, &simplified, err, sizeof err);
+    CHECK(e && !simplified && ie_doc_layer_count(e) == 5 && ie_doc_layer_kind(e, 4) == IE_LAYER_GROUP && ie_doc_has_mask(e, 4) &&
+          ie_doc_layer_depth(e, 2) == 1 && ie_doc_layer_kind(e, 3) == IE_LAYER_ADJUST);
+    if (e) {
+        ie_view_resize(e, 800, 600);
+        CHECK(view_same(e, want));
+        zoom_levels(e, 6); zoom_levels(d, 6);
+        uint8_t *deep = view_px(d);
+        CHECK(view_same(e, deep));
+        free(deep);
+        zoom_levels(d, -6);
+    }
+    ie_doc_free(e);
+    /* Damage past a corrected checksum never crashes. */
+    uint8_t *copy = malloc(o.len);
+    uint32_t rng = 5;
+    for (int i = 0; copy && i < 200; i++) {
+        memcpy(copy, o.data, o.len);
+        for (int k = 0; k < 4; k++) {
+            rng = rng * 1664525u + 1013904223u;
+            copy[16 + (rng >> 8) % (o.len - 16)] = (uint8_t)(rng >> 3 & (i & 1 ? 255 : 7));
+        }
+        uint32_t c = 0xFFFFFFFFu;
+        for (size_t j = 16; j < o.len; j++) { c ^= copy[j]; for (int b = 0; b < 8; b++) c = c & 1 ? 0xEDB88320u ^ c >> 1 : c >> 1; }
+        c = ~c;
+        for (int j = 0; j < 4; j++) copy[12 + j] = (uint8_t)(c >> (8 * j));
+        e = ie_io_decode(copy, o.len, NULL, NULL, err, sizeof err);
+        if (e) { ie_view_resize(e, 100, 100); (void)ie_view_fit(e); uint8_t p[4]; (void)ie_doc_pick(e, 0, 0, p); }
+        ie_doc_free(e);
+    }
+    free(copy);
+    ie_buf_free(&o);
+
+    CHECK(ie_doc_merge_group(d, 4) && ie_doc_layer_count(d) == 2 && view_same(d, want));
+    CHECK(ie_doc_undo(d) && view_same(d, want) && ie_doc_flatten_layers(d) && ie_doc_layer_count(d) == 1 && view_same(d, want));
+    while (ie_doc_can_undo(d)) CHECK(ie_doc_undo(d));
+    while (ie_doc_can_redo(d)) CHECK(ie_doc_redo(d));
+    CHECK(view_same(d, want));
+    free(want);
+    ie_doc_free(d);
+}
+
+static void test_endless_transform(void) {
+    ie_doc *d = endless();
+    int x, y, x0, y0, x1, y1;
+    middle(d, &x, &y);
+    box(d, "Box", x - 101, y - 57, 200, 100, RED);
+    box(d, "Up", 0, 0, 1, 1, CLEAR);
+    CHECK(ie_doc_delete_layer(d, 2));
+    ie_doc_set_active(d, 1);
+    /* A dot with far more detail on it. */
+    zoom_levels(d, 4);
+    middle(d, &x, &y);
+    ie_brush br;
+    memset(&br, 0, sizeof br);
+    br.size = 9; br.hardness = 1; br.opacity = 1; br.rgb[1] = 255;
+    CHECK(dab(d, &br, x, y) && px_is(d, x, y, GREEN, 0));
+    zoom_levels(d, -4);
+    middle(d, &x, &y);
+    uint8_t *want = view_px(d);
+    /* A whole pixel move there and back is exact, the fine dot too. */
+    const double go[6] = { 1, 0, 37, 0, 1, -11 }, back[6] = { 1, 0, -37, 0, 1, 11 };
+    CHECK(ie_doc_transform(d, go, IE_FILTER_SMOOTH) && px_is(d, x + 135, y - 60, RED, 0) && px_is(d, x + 136, y - 60, CLEAR, 0));
+    CHECK(px_is(d, x - 64, y - 68, RED, 0) && px_is(d, x - 65, y - 68, CLEAR, 0) && px_is(d, x, y - 69, CLEAR, 0));
+    CHECK(ie_doc_transform(d, back, IE_FILTER_SMOOTH) && view_same(d, want));
+    zoom_levels(d, 4);
+    middle(d, &x, &y);
+    CHECK(px_is(d, x, y, GREEN, 0) && px_is(d, x + 3, y, GREEN, 0) && px_is(d, x + 6, y, RED, 0));
+    /* Moved while zoomed in, by one fine pixel. */
+    const double one[6] = { 1, 0, 1, 0, 1, 0 };
+    uint8_t edge[4];
+    CHECK(ie_doc_pick(d, x + 4, y, edge) && ie_doc_transform(d, one, IE_FILTER_SMOOTH));
+    CHECK(px_is(d, x + 4, y, GREEN, 0) && px_is(d, x + 5, y, edge, 0) && px_is(d, x + 7, y, RED, 0) && ie_doc_undo(d));
+    zoom_levels(d, -4);
+    /* Turn, flip, double, half. */
+    middle(d, &x, &y);
+    const double turn[6] = { 0, -1, x + y, 1, 0, y - x }, twice[6] = { 2, 0, -x, 0, 2, -y }, half[6] = { 0.5, 0, x * 0.5, 0, 0.5, y * 0.5 };
+    CHECK(ie_doc_transform(d, turn, IE_FILTER_SMOOTH) && px_is(d, x + 56, y - 101, RED, 0) && px_is(d, x + 57, y, CLEAR, 0) && px_is(d, x - 43, y + 98, RED, 0) && px_is(d, x - 44, y, CLEAR, 0));
+    CHECK(ie_doc_undo(d) && ie_doc_transform(d, twice, IE_FILTER_SMOOTH) && px_is(d, x - 202, y - 114, RED, 0) && px_is(d, x - 203, y, CLEAR, 0));
+    CHECK(ie_doc_transform(d, half, IE_FILTER_SMOOTH) && view_same(d, want));
+    while (ie_doc_can_undo(d) && !view_same(d, want)) CHECK(ie_doc_undo(d));
+    /* A tilt keeps the area and stays smooth. */
+    const double a = 0.3, c = cos(a), s = sin(a), tilt[6] = { c, -s, x - c * x + s * y, s, c, y - s * x - c * y };
+    CHECK(ie_doc_transform(d, tilt, IE_FILTER_SMOOTH) && px_is(d, x + 40, y + 5, RED, 1) && px_is(d, x + 95, y - 45, CLEAR, 0));
+    CHECK(ie_doc_undo(d));
+    /* Only the selection moves, and it moves along. */
+    CHECK(ie_doc_select_rect(d, x - 300, y - 300, x - 50, y + 300, IE_SEL_REPLACE) && ie_doc_transform(d, go, IE_FILTER_SMOOTH));
+    CHECK(px_is(d, x - 80, y, CLEAR, 0) && px_is(d, x - 60, y - 11, RED, 0) && px_is(d, x - 101, y, CLEAR, 0) && px_is(d, x + 98, y, RED, 0));
+    CHECK(esel(d, x - 14, y) == 255 && esel(d, x - 13, y) == 0);
+    CHECK(ie_doc_undo(d) && view_same(d, want) && ie_doc_select_none(d));
+
+    /* A long drag: hold the frame, move the view, then drop. */
+    const int32_t node = ie_doc_view(d)->node;
+    CHECK(ie_doc_lift_begin(d) && ie_doc_lift_bounds(d, &x0, &y0, &x1, &y1) && x0 == x - 101 && x1 == x + 99 && y0 == y - 57 && y1 == y + 43);
+    int w, h, k;
+    uint8_t *img = ie_doc_lift_image(d, 1024, &w, &h, &k);
+    CHECK(img && k == 1 && w == 200 && h == 100 && !memcmp(img, RED, 4));
+    free(img);
+    ie_doc_lift_end(d);
+    ie_doc_hold(d, node);
+    zoom_levels(d, -5);
+    ie_view_pan(d, 3000, 100);
+    CHECK(ie_doc_frame(d) == node && ie_doc_transform(d, go, IE_FILTER_SMOOTH));
+    ie_doc_hold(d, -1);
+    CHECK(ie_doc_frame(d) == ie_doc_view(d)->node);
+    double f, fx, fy;
+    CHECK(ie_view_from(d, node, &f, &fx, &fy) && f == 1.0 / 32);
+    CHECK(px_is(d, (int)floor((x + 100) * f + fx), (int)floor((y - 20) * f + fy), RED, 1));
+    ie_view_home(d);
+    CHECK(px_is(d, x + 135, y - 60, RED, 0) && ie_doc_undo(d) && view_same(d, want));
+    free(want);
+
+    ie_doc_free(d);
+}
+
+/* Text knows where it is, whatever the view does. */
+static void test_endless_text(void) {
+    size_t n = 0;
+    uint8_t *font = read_font(&n);
+    if (!font) return;
+    ie_doc *d = endless();
+    int x, y;
+    zoom_levels(d, 5);
+    middle(d, &x, &y);
+    ie_text t;
+    memset(&t, 0, sizeof t);
+    strcpy(t.text, "H"); strcpy(t.font, "Test Sans");
+    t.x = x; t.y = y; t.size = 100; t.line = 1; t.rgb[0] = 255;
+    CHECK(ie_doc_preview_text(d, -1, &t, font, n, 0));
+    strcpy(t.text, "HH");
+    CHECK(ie_doc_preview_text(d, 1, &t, font, n, 0));
+    ie_doc_commit_preview(d, NULL);
+    CHECK(px_is(d, x + 14, y - 30, RED, 0) && ie_doc_text_at(d, x + 14, y - 30, 1) == 1 && ie_doc_text_at(d, x + 14, y + 40, 1) == -1);
+    const int32_t node = ie_doc_text_node(d, 1);
+    CHECK(node == ie_doc_view(d)->node && ie_doc_text_node(d, 0) == -1);
+    ie_buf o;
+    memset(&o, 0, sizeof o);
+    char err[200];
+    CHECK(ie_io_encode(d, IE_FILE_IEM, &o, NULL, err, sizeof err));
+    ie_doc *e = ie_io_decode(o.data, o.len, NULL, NULL, err, sizeof err);
+    CHECK(e && ie_doc_text(e, 1) && !strcmp(ie_doc_text(e, 1)->text, "HH") && ie_doc_text(e, 1)->x == x && ie_doc_text_node(e, 1) == ie_doc_view(e)->node);
+    ie_doc_free(e);
+    ie_buf_free(&o);
+    /* Edit it from three levels out: the same place, the same detail. */
+    zoom_levels(d, -3);
+    ie_doc_hold(d, node);
+    t.rgb[0] = 0; t.rgb[2] = 255;
+    CHECK(ie_doc_preview_text(d, 1, &t, font, n, 0));
+    ie_doc_commit_preview(d, NULL);
+    ie_doc_hold(d, -1);
+    /* Twice the size, seen from there. */
+    int mx, my;
+    middle(d, &mx, &my);
+    const double twice[6] = { 2, 0, -mx, 0, 2, -my };
+    CHECK(ie_doc_transform(d, twice, IE_FILTER_SMOOTH) && ie_doc_text(d, 1) && fabs(ie_doc_text(d, 1)->size - (ie_doc_text_node(d, 1) == node ? 200 : 25)) < 0.01);
+    zoom_levels(d, 3);
+    middle(d, &x, &y);
+    CHECK(px_is(d, x + 28, y - 60, BLUE, 40) && ie_doc_undo(d) && px_is(d, x + 14, y - 30, BLUE, 0) && ie_doc_undo(d) && px_is(d, x + 14, y - 30, RED, 0));
+    free(font);
     ie_doc_free(d);
 }
 
@@ -620,6 +943,11 @@ int main(void) {
     test_project_file();
     test_wrap_editing();
     test_infinite_editing();
+    test_endless_selection();
+    test_endless_paint();
+    test_endless_layers();
+    test_endless_transform();
+    test_endless_text();
     CHECK(ie_tile_live_count() == 0);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

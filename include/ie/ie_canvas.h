@@ -33,11 +33,8 @@ bool           ie_doc_set_wrap(ie_doc *d, bool on);
 /* No layers. `paper` is the sRGB colour shown behind the layers, alpha 0 or 255. */
 ie_doc        *ie_doc_new_infinite(const uint8_t paper[4]);
 /* A new infinite document with the layers of a bounded one at level 0. Shares
- * pixels, so it is cheap. The history is not copied. Infinite documents have
- * plain pixel layers only: text becomes pixels, and if ie_doc_layers_plain is
- * false the picture becomes a single layer. */
+ * pixels, so it is cheap. The history is not copied. */
 ie_doc        *ie_doc_to_infinite(ie_doc *src);
-bool           ie_doc_layers_plain(const ie_doc *d);      /* no groups, masks or adjustments */
 const uint8_t *ie_doc_paper(const ie_doc *d);
 
 /* ---- the view of an infinite document; saved with it ---- */
@@ -57,6 +54,24 @@ void           ie_view_zoom(ie_doc *d, double factor, double sx, double sy);  /*
 void           ie_view_actual_size(ie_doc *d);                        /* level 0, zoom 1 */
 bool           ie_view_fit(ie_doc *d);                                /* false when nothing is painted */
 void           ie_view_home(ie_doc *d);                               /* where the document started */
+
+/* ---- the frame ----
+ * The functions in ie_edit.h count positions from the frame: normally the
+ * view's anchor, which changes as the view moves. Hold a node to keep
+ * positions valid while a longer piece of work (a transform, a text) goes on;
+ * -1 follows the view again. Painting, filling and picking always count from
+ * the view. */
+void           ie_doc_hold(ie_doc *d, int32_t node);
+int32_t        ie_doc_frame(const ie_doc *d);
+/* A position p of `node` is at p * scale + (x, y) of the frame. False when the
+ * two are too far apart for doubles. */
+bool           ie_view_from(const ie_doc *d, int32_t node, double *scale, double *x, double *y);
+/* Where a text layer's positions count from, or -1. */
+int32_t        ie_doc_text_node(const ie_doc *d, int i);
+/* The visible text layer from the top with pixels within `pad` of (x, y), or -1. */
+int            ie_doc_text_at(ie_doc *d, double x, double y, double pad);
+/* The selection as w*h bytes at (x, y), counted from the view's anchor. */
+bool           ie_doc_read_selection(ie_doc *d, int64_t x, int64_t y, int w, int h, uint8_t *out);
 
 /* Node `tx`, `ty` tiles from `node` at the same level; -1 without memory. */
 int32_t        ie_node_step(ie_doc *d, int32_t node, int64_t tx, int64_t ty);

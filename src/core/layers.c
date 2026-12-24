@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Groups, masks, adjustment and text entries in the layer list. */
-#include "doc_internal.h"
+#include "infinite.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +20,7 @@ int ie_doc_layer_first(const ie_doc *d, int i) {
 
 /* The nearest tag counts: the entry's own, or that of a group around it. */
 ie_channel ie_doc_layer_channel(const ie_doc *d, int i) {
-    if (!item(d, i)) return IE_CH_COLOUR;
+    if (!item(d, i) || d->space) return IE_CH_COLOUR;            /* no texture channels without a size */
     for (int depth = IE_DOC_MAX_DEPTH + 1; depth > 0 && i < d->list.count; i++) {
         const char *name = d->list.items[i].props.name;
         if (d->list.items[i].depth >= depth) continue;
@@ -38,7 +38,7 @@ static bool too_deep(const ie_doc *d, int lo, int hi) {
 /* ---- groups ---- */
 
 bool ie_doc_add_group(ie_doc *d, const char *name) {
-    if (doc_unfit(d)) return false;
+    if (doc_busy(d)) return false;
     layer_px *px = doc_px_new(IE_FMT_RGBA8);
     if (!px) return false;
     layer_item it = doc_item_new(px, IE_LAYER_GROUP, name);
@@ -50,7 +50,7 @@ bool ie_doc_add_group(ie_doc *d, const char *name) {
 
 bool ie_doc_group_layer(ie_doc *d, int i, const char *name) {
     const int lo = ie_doc_layer_first(d, i);
-    if (!item(d, i) || doc_unfit(d) || too_deep(d, lo, i)) return false;
+    if (!item(d, i) || doc_busy(d) || too_deep(d, lo, i)) return false;
     layer_px *px = doc_px_new(IE_FMT_RGBA8);
     if (!px) return false;
     layer_item it = doc_item_new(px, IE_LAYER_GROUP, name);
@@ -147,7 +147,7 @@ bool ie_doc_merge_group(ie_doc *d, int i) {
 }
 
 bool ie_doc_flatten_layers(ie_doc *d) {
-    if (d->list.count == 0 || doc_unfit(d)) return false;
+    if (d->list.count == 0 || doc_busy(d)) return false;
     ie_doc_commit_preview(d, NULL);
     layer_list flat;
     memset(&flat, 0, sizeof flat);
@@ -193,14 +193,14 @@ bool ie_doc_rasterize(ie_doc *d, int i) {
 /* ---- adjustment and text entries ---- */
 
 bool ie_doc_add_adjustment(ie_doc *d, const char *name, const ie_adjust *a) {
-    if (doc_unfit(d)) return false;
+    if (doc_busy(d)) return false;
     layer_px *px = doc_px_new(IE_FMT_RGBA8);
     if (!px) return false;
     layer_item it = doc_item_new(px, IE_LAYER_ADJUST, name);
     it.props.adjust = ie_adjust_clean(a);
     /* With a selection the adjustment starts out limited to it. */
     if (d->sel) {
-        it.mask = doc_px_new(IE_FMT_A8);
+        it.mask = d->space ? space_inverse(d, d->sel) : doc_px_new(IE_FMT_A8);
         if (!it.mask) { doc_px_unref(px); return false; }
         for (int ty = 0; ty < d->ny; ty++) for (int tx = 0; tx < d->nx; tx++) {
             const uint8_t *s = doc_sel_tile(d, tx, ty);
@@ -216,10 +216,11 @@ bool ie_doc_add_adjustment(ie_doc *d, const char *name, const ie_adjust *a) {
 
 const ie_text *ie_doc_text(const ie_doc *d, int i) { return item(d, i) && item(d, i)->text ? &item(d, i)->text->t : NULL; }
 
-static layer_text *text_new(const ie_text *t) {
+static layer_text *text_new(const ie_doc *d, const ie_text *t) {
     layer_text *n = (layer_text *)calloc(1, sizeof *n);
     if (!n) return NULL;
     n->refs = 1;
+    n->node = d->space ? doc_frame(d) : 0;
     n->t = *t;
     n->t.text[sizeof n->t.text - 1] = 0;
     n->t.font[sizeof n->t.font - 1] = 0;
@@ -236,8 +237,8 @@ static void text_name(char name[IE_LAYER_NAME_MAX], const char *text) {
 }
 
 bool ie_doc_preview_text(ie_doc *d, int i, const ie_text *t, const uint8_t *font, size_t len, int index) {
-    if (doc_unfit(d) || (i >= 0 && ie_doc_layer_kind(d, i) != IE_LAYER_TEXT) || i >= d->list.count) return false;
-    layer_text *tx = text_new(t);
+    if (doc_busy(d) || (i >= 0 && ie_doc_layer_kind(d, i) != IE_LAYER_TEXT) || i >= d->list.count) return false;
+    layer_text *tx = text_new(d, t);
     layer_px *px = tx ? doc_text_render(d, &tx->t, font, len, index) : NULL;
     /* Typing on in a text that is still being added belongs to the same step. */
     const bool adding = d->preview_open && d->preview_before.count != d->list.count;
@@ -274,7 +275,7 @@ fail:
 
 bool ie_doc_load_entry(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p,
                        int x, int y, int w, int h, const uint8_t *rgba) {
-    if (depth < 0 || depth > IE_DOC_MAX_DEPTH || (d->space && (kind != IE_LAYER_RASTER || depth))) return false;
+    if (depth < 0 || depth > IE_DOC_MAX_DEPTH) return false;
     layer_px *px = doc_px_new(IE_FMT_RGBA8);
     if (!px) return false;
     layer_item it = doc_item_new(px, kind == IE_LAYER_TEXT ? IE_LAYER_RASTER : kind, "");
@@ -291,7 +292,7 @@ bool ie_doc_load_entry(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_
 
 bool ie_doc_load_text(ie_doc *d, const ie_text *t) {
     layer_item *it = item(d, d->list.count - 1);
-    layer_text *tx = it && it->kind == IE_LAYER_RASTER ? text_new(t) : NULL;
+    layer_text *tx = it && it->kind == IE_LAYER_RASTER ? text_new(d, t) : NULL;
     if (!tx) return false;
     it->text = tx;
     it->kind = IE_LAYER_TEXT;
@@ -314,7 +315,14 @@ const ie_tile_store *ie_doc_mask_store(const ie_doc *d, int i) { return ie_doc_h
 
 /* A mask over the whole canvas made from an optional mask or selection tile:
  * out = 255 - in, or all 255 when `from` is NULL. */
-static layer_px *inverse_mask(const ie_doc *d, const ie_tile_store *from) {
+static layer_px *inverse_mask(ie_doc *d, const layer_px *in) {
+    if (d->space && in) return space_inverse(d, in);
+    if (d->space) {
+        layer_px *all = doc_px_new(IE_FMT_A8);
+        if (all) all->outside = 255;
+        return all;
+    }
+    const ie_tile_store *from = in ? in->store : NULL;
     layer_px *m = doc_px_new(IE_FMT_A8);
     for (int ty = 0; m && ty < d->ny; ty++) for (int tx = 0; m && tx < d->nx; tx++) {
         const ie_tile *t = from ? ie_tile_store_get(from, ie_key(0, tx, ty)) : NULL;
@@ -340,9 +348,9 @@ static bool set_mask(ie_doc *d, int i, layer_px *m, const char *label) {
 }
 
 bool ie_doc_add_mask(ie_doc *d, int i, ie_mask_init init) {
-    if (!item(d, i) || doc_unfit(d) || item(d, i)->mask || (init == IE_MASK_FROM_SELECTION && !d->sel)) return false;
+    if (!item(d, i) || doc_busy(d) || item(d, i)->mask || (init == IE_MASK_FROM_SELECTION && !d->sel)) return false;
     layer_px *m = init == IE_MASK_SHOW_ALL ? doc_px_new(IE_FMT_A8)
-                : inverse_mask(d, init == IE_MASK_FROM_SELECTION ? d->sel->store : NULL);
+                : inverse_mask(d, init == IE_MASK_FROM_SELECTION ? d->sel : NULL);
     if (!m || !set_mask(d, i, m, "Add layer mask")) return false;
     if (i == d->list.active) d->edit_mask = true;
     return true;
@@ -350,7 +358,7 @@ bool ie_doc_add_mask(ie_doc *d, int i, ie_mask_init init) {
 
 bool ie_doc_invert_mask(ie_doc *d, int i) {
     if (!ie_doc_has_mask(d, i)) return false;
-    layer_px *m = inverse_mask(d, item(d, i)->mask->store);
+    layer_px *m = inverse_mask(d, item(d, i)->mask);
     return m && set_mask(d, i, m, "Invert layer mask");
 }
 
@@ -378,11 +386,11 @@ bool ie_doc_remove_mask(ie_doc *d, int i, bool apply) {
     if (i == d->list.active) d->edit_mask = false;
     if (!apply) return set_mask(d, i, NULL, "Delete layer mask");
     if (it->kind == IE_LAYER_GROUP || it->kind == IE_LAYER_ADJUST) return false;
-    layer_px *px = doc_px_new(IE_FMT_RGBA8);
+    layer_px *px = d->space ? space_selected(d, it->px, it->mask, true) : doc_px_new(IE_FMT_RGBA8);
     if (!px) return false;
     px->wide = it->px->wide;
     bake b = { it->mask, px->store, true };
-    ie_tile_store_foreach(it->px->store, bake_visit, &b);
+    if (!d->space) ie_tile_store_foreach(it->px->store, bake_visit, &b);
     if (!b.ok || !doc_edit_begin(d, "Apply layer mask")) { doc_px_unref(px); return false; }
     it = item(d, i);
     doc_invalidate_entry(d, i);
