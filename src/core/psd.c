@@ -573,6 +573,7 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
     rd pal = part(&r, u32(&r));
     if (f.mode == INDEXED && left_of(&pal) >= 768) f.palette = pal.p;
     *simplified = f.depth > 8 || (f.mode != RGB && f.mode != GREY && f.mode != INDEXED);
+    double dpi = 0;
     bool real = true;                      /* does the file hold the picture as a whole? */
     for (rd res = part(&r, u32(&r)); left_of(&res) >= 12;) {
         take(&res, 4);
@@ -584,6 +585,11 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
         if (id == 1039 && fmt_foreign_profile(b.p, left_of(&b))) *simplified = true;
         if (id >= 2000 && id < 2998) *simplified = true;       /* saved paths */
         if (id == 1032) { take(&b, 12); if (u32(&b)) *simplified = true; }       /* guides */
+        if (id == 1005) {                                      /* always per inch; the unit is for display */
+            rd q = b;
+            const double v = u32(&q) / 65536.0;
+            if (!q.bad) dpi = v;
+        }
         if (id == 1057) { u32(&b); const uint32_t v = u8(&b); if (!b.bad) real = v != 0; }
     }
     rd sec = part(&r, len_of(&r, f.psb));
@@ -637,7 +643,7 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
     }
     free(px);
     if (odd) *simplified = true;
-    if (d) ie_doc_mark_saved(d);
+    if (d) { ie_doc_set_dpi(d, dpi); ie_doc_mark_saved(d); }
     return d;
 }
 
@@ -827,8 +833,9 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
     w32(out, 0);
     const size_t res = out->len;
     w32(out, 0);
-    wstr(out, "8BIM"); w16(out, 1005); w16(out, 0); w32(out, 16);             /* 72 pixels per inch */
-    for (int i = 0; i < 2; i++) { w32(out, 72u << 16); w16(out, 1); w16(out, 1); }
+    wstr(out, "8BIM"); w16(out, 1005); w16(out, 0); w32(out, 16);             /* pixels per inch */
+    const uint32_t dpi = (uint32_t)((ie_doc_dpi(d) > 0 ? ie_doc_dpi(d) : 72) * 65536 + 0.5);
+    for (int i = 0; i < 2; i++) { w32(out, dpi); w16(out, 1); w16(out, 1); }
     wstr(out, "8BIM"); w16(out, 1057); w16(out, 0); w32(out, 4 + 1 + 4 + 4 + 4);     /* a picture of the whole is there */
     w32(out, 1); w8(out, 1); w32(out, 0); w32(out, 0); w32(out, 1); w8(out, 0);
     patch32(out, res);

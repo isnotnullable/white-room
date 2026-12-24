@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "edit_tools.h"
+#include "print_ui.h"
 
 #include <stdlib.h>
 
@@ -62,6 +63,7 @@ struct Editor {
     int      clip_x, clip_y, clip_w, clip_h;
 
     Ask      ask;
+    int      ask_dpi;
     int      ask_w, ask_h, ask_anchor, ask_px;
     float    ask_feather;
     bool     ask_keep, ask_nearest;
@@ -874,6 +876,7 @@ static void ask(Editor *e, Ask what) {
     ed_settle(e);
     e->ask = what;
     e->ask_w = ie_doc_width(e->h.doc);
+    e->ask_dpi = (int)SDL_lround(ie_doc_dpi(e->h.doc));
     e->ask_h = ie_doc_height(e->h.doc);
     e->ask_anchor = 4;
 }
@@ -939,6 +942,12 @@ void ed_popups(Editor *e) {
                 if (e->ask_keep && cw && e->ask_w > 0) e->ask_h = SDL_max(1, (int)SDL_round((double)SDL_min(e->ask_w, IE_DOC_MAX_SIDE) * h / w));
                 if (e->ask_keep && ch && e->ask_h > 0) e->ask_w = SDL_max(1, (int)SDL_round((double)SDL_min(e->ask_h, IE_DOC_MAX_SIDE) * w / h));
                 ImGui::Checkbox("Hard pixels (for pixel art)", &e->ask_nearest);
+                dpi_input("Resolution", &e->ask_dpi);
+                if (e->ask_dpi > 0 && e->ask_w > 0 && e->ask_h > 0) {
+                    char size[96];
+                    paper_size_text(e->ask_w * 25.4 / e->ask_dpi, e->ask_h * 25.4 / e->ask_dpi, size, sizeof size);
+                    ImGui::TextDisabled("Prints at %s", size);
+                }
             } else {
                 ImGui::TextUnformatted("Keep the picture at:");
                 for (int k = 0; k < 9; k++) {
@@ -958,6 +967,7 @@ void ed_popups(Editor *e) {
             bool done = true;
             switch (i) {
             case ASK_IMAGE_SIZE:
+                if (e->ask_dpi != (int)SDL_lround(ie_doc_dpi(d))) ie_doc_set_dpi(d, e->ask_dpi);
                 if (e->ask_w != w || e->ask_h != h) canvas_changed(e, ie_doc_scale_image(d, e->ask_w, e->ask_h, e->ask_nearest ? IE_FILTER_NEAREST : IE_FILTER_SMOOTH));
                 break;
             case ASK_CANVAS_SIZE: {

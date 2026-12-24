@@ -33,6 +33,9 @@ const uint8_t *ie_linear_to_srgb8_table(void);
 void  ie_rgba8_to_f32(float *dst, const uint8_t *src, size_t npix);
 void  ie_f32_to_rgba8(uint8_t *dst, const float *src, size_t npix);
 
+/* Put straight-alpha pixels on white, in linear light. Says whether any changed. */
+bool  ie_rgba8_on_white(uint8_t *px, size_t npix);
+
 /* dst = blend(src over dst) on premultiplied linear RGBA32F pixels.
  * Scalar reference; SIMD versions must match it within 1e-5. */
 void  ie_composite_span(float *dst, const float *src, size_t npix,

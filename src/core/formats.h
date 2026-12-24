@@ -13,6 +13,7 @@ extern "C" {
 typedef struct fmt_image {
     uint8_t *px;            /* malloc'd RGBA8, straight alpha */
     int      w, h;
+    double   dpi;           /* 0 = not known */
     bool     simplified;    /* as in ie_io_decode */
     char     note[160];     /* a remark for the user, or empty */
 } fmt_image;
@@ -32,6 +33,8 @@ int  fmt_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e);
 bool fmt_foreign_profile(const uint8_t *icc, size_t len);
 /* EXIF orientation 1..8 from a TIFF block, 0 when it has none. */
 int  fmt_orientation(const uint8_t *tiff, size_t len);
+/* Pixels per inch from a TIFF block, 0 when it does not say. */
+double fmt_resolution(const uint8_t *tiff, size_t len);
 
 void fmt_lab_to_rgb(float L, float a, float b, uint8_t *rgb);     /* CIE L*a*b*, D50 */
 static inline bool fmt_finite(double v) { return v - v == 0; }
@@ -56,6 +59,7 @@ typedef struct tiff_ifd { int n; tiff_tag tag[TIFF_TAGS_MAX]; uint64_t next; } t
 typedef struct tiff_file { const uint8_t *d; size_t n; bool le, big; uint64_t first; } tiff_file;
 
 bool            tiff_open(tiff_file *t, const uint8_t *data, size_t len);
+double          tiff_dpi(const tiff_file *t, const tiff_ifd *ifd);
 bool            tiff_read_ifd(const tiff_file *t, uint64_t off, tiff_ifd *ifd);
 const tiff_tag *tiff_find(const tiff_ifd *ifd, unsigned id);
 /* Value i of a tag of any number type; `def` when there is none. */
@@ -86,7 +90,7 @@ float    tiff_sample_f(const uint8_t *row, size_t s, unsigned bps, bool le);
 
 bool tiff_is(const uint8_t *data, size_t len);
 bool tiff_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e);
-bool tiff_encode(const uint8_t *px, int w, int h, ie_buf *out);
+bool tiff_encode(const uint8_t *px, int w, int h, double dpi, ie_buf *out);
 
 /* ---- ljpeg.c: lossless JPEG, for raw photos ---- */
 /* Fills out[] with `want` samples in reading order. */

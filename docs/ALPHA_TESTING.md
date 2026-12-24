@@ -47,6 +47,13 @@ If the picture area looks wrong, start with `--renderer software`.
    better results open AI > Models and keys and get a model, or add a server
    or service. Select an area, or paint it with the AI mask tool (K), then AI > Fill selected area.
    See [AI_MODELS.md](AI_MODELS.md).
+16. File > New: choose A4, A5, Letter or another paper under Size, and a
+   resolution. 300 DPI is usual for print. Any other number can be typed in at
+   the end of the list. Image > Image size changes the resolution later.
+17. File > Print (Ctrl+P). An image made for a paper size starts at its actual
+   size, others are fitted to the page. The preview shows where the picture
+   lands. On Windows the system's print dialog follows, where you choose the
+   printer and the copies. On an infinite canvas the current view is printed.
 
 ## Materials and shaders
 
@@ -129,6 +136,12 @@ File > New offers three, and the Image menu changes an open image.
 - Texture export writes 8-bit PNG or uncompressed KTX2, no EXR.
 - A shader that takes very long can make the graphics driver stop. The editor
   then offers to start the 3D view again.
+- A0 at 300 DPI is larger than an image can be. Use 200 DPI, or a smaller paper.
+- Most printers leave a few millimetres blank at the edges, so an image that
+  fills the paper loses its rim at actual size. Fit to page keeps all of it.
+- One image prints on one page: no posters over several sheets.
+- On Linux and macOS printing uses CUPS. The preview does not know the blank
+  edges of the printer.
 - 8 bits per channel. Colour profiles and photo metadata are dropped on save.
 - Saving a large image blocks the window for some seconds.
 - Layer names outside Latin scripts show as question marks, but save correctly.

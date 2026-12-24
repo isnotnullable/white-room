@@ -14,8 +14,10 @@
 #include "edit_tools.h"
 #include "files.h"
 #include "material_ws.h"
+#include "print_ui.h"
 #include "ie/ie_doc.h"
 #include "ie/ie_io.h"
+#include "ie/ie_print.h"
 #include "ie/ie_run.h"
 
 #ifndef IE_VERSION
@@ -85,7 +87,9 @@ struct App {
     char    *overwrite_path;
     char    *save_path;            /* write this file after the next frame */
     char     status[256];
-    int      new_w, new_h, new_bg, new_kind;
+    int      new_w, new_h, new_bg, new_kind, new_dpi;
+    int      new_paper;            /* see ie_paper_at; -1 = a size in pixels */
+    bool     new_landscape;
     int      rename;               /* layer being renamed, or -1 */
     bool     rename_focus;
     char     rename_text[IE_LAYER_NAME_MAX];
@@ -322,6 +326,14 @@ static void save(App *a, bool as) {
     else start_dialog(a, DIALOG_SAVE);
 }
 
+static void start_print(App *a) {
+    if (a->dialog != DIALOG_NONE || ie_doc_in_stroke(a->doc)) return;
+    ed_settle(a->ed);
+    ie_doc_commit_preview(a->doc, NULL);
+    matws_flush(a->material, a->doc);
+    print_ui_open(a->ren, a->doc, a->path ? app_basename(a->path) : "Untitled");
+}
+
 static void do_next(App *a) {
     const Next n = a->next;
     a->next = NEXT_NONE;
@@ -530,6 +542,7 @@ static void key_down(App *a, const SDL_KeyboardEvent *e) {
         case SDLK_N: if (shift) add_layer(a); else request(a, NEXT_NEW, NULL); break;
         case SDLK_O: request(a, NEXT_OPEN, NULL); break;
         case SDLK_S: save(a, shift); break;
+        case SDLK_P: start_print(a); break;
         case SDLK_Q: request(a, NEXT_QUIT, NULL); break;
         case SDLK_Z: if (shift) redo(a); else undo(a); break;
         case SDLK_Y: redo(a); break;
@@ -634,6 +647,7 @@ static void handle_event(App *a, const SDL_Event *e) {
     case SDL_EVENT_RENDER_DEVICE_RESET:
         canvas_rebuild(a->view);
         matws_textures_lost(a->material);
+        print_ui_textures_lost();
         ImGui_ImplSDLRenderer3_DestroyDeviceObjects();
         break;
     default: break;
@@ -652,6 +666,8 @@ static void menu_bar(App *a) {
         ImGui::Separator();
         if (ImGui::MenuItem("Save", "Ctrl+S", false, idle)) save(a, false);
         if (ImGui::MenuItem("Save as / Export...", "Ctrl+Shift+S", false, idle)) save(a, true);
+        ImGui::Separator();
+        if (ImGui::MenuItem("Print...", "Ctrl+P", false, idle)) start_print(a);
         ImGui::Separator();
         if (ImGui::MenuItem("Quit", "Ctrl+Q", false, idle)) request(a, NEXT_QUIT, NULL);
         ImGui::EndMenu();
@@ -886,18 +902,45 @@ static void popups(App *a) {
         ImGui::Combo("Canvas", &a->new_kind, "Fixed size\0Seamless texture\0Infinite\0");
         const bool sized = a->new_kind != 2;
         if (sized) {
+            char text[96];
+            paper_label(a->new_paper, text, sizeof text);
+            bool changed = false;
+            if (ImGui::BeginCombo("Size", text, ImGuiComboFlags_HeightLarge)) {
+                for (int i = -1; i < ie_paper_count(); i++) {
+                    paper_label(i, text, sizeof text);
+                    if (ImGui::Selectable(text, i == a->new_paper)) { a->new_paper = i; changed = true; }
+                }
+                ImGui::EndCombo();
+            }
+            if (dpi_input("Resolution", &a->new_dpi)) changed = true;
+            const ie_paper *p = ie_paper_at(a->new_paper);
+            if (p) {
+                if (ImGui::RadioButton("Portrait", !a->new_landscape)) { a->new_landscape = false; changed = true; }
+                ImGui::SameLine();
+                if (ImGui::RadioButton("Landscape", a->new_landscape)) { a->new_landscape = true; changed = true; }
+                if (changed && a->new_dpi > 0) {
+                    a->new_w = ie_mm_to_px(a->new_landscape ? p->h : p->w, a->new_dpi);
+                    a->new_h = ie_mm_to_px(a->new_landscape ? p->w : p->h, a->new_dpi);
+                }
+            }
             ImGui::PushItemFlag(ImGuiItemFlags_LiveEditOnInputScalar, true);   /* Enter creates at once */
-            ImGui::InputInt("Width", &a->new_w, 0);
-            ImGui::InputInt("Height", &a->new_h, 0);
+            if (ImGui::InputInt("Width", &a->new_w, 0)) a->new_paper = -1;
+            if (ImGui::InputInt("Height", &a->new_h, 0)) a->new_paper = -1;
             ImGui::PopItemFlag();
         } else ImGui::TextUnformatted("No size and no zoom limit.");
         ImGui::Combo("Background", &a->new_bg, "White\0Transparent\0");
         const bool ok = !sized || ie_doc_size_ok(a->new_w, a->new_h);
-        if (!ok) ImGui::TextWrapped("Sizes run from 1 to %d pixels, up to %d megapixels.", IE_DOC_MAX_SIDE, IE_DOC_MAX_PIXELS / 1000000);
+        if (sized && ok && a->new_dpi > 0) {
+            char size[96];
+            paper_size_text(a->new_w * 25.4 / a->new_dpi, a->new_h * 25.4 / a->new_dpi, size, sizeof size);
+            ImGui::TextDisabled("Prints at %s", size);
+        }
+        if (!ok) ImGui::TextWrapped("Sizes run from 1 to %d pixels, up to %d megapixels.%s", IE_DOC_MAX_SIDE, IE_DOC_MAX_PIXELS / 1000000,
+                                    a->new_paper >= 0 ? " Choose a lower resolution for this paper." : "");
         ImGui::BeginDisabled(!ok);
         if (dialog_button("Create") || (enter && ok)) {
             ie_doc *d = sized ? make_doc(a->new_w, a->new_h, a->new_bg == 1, a->new_kind == 1) : make_endless(a->new_bg == 1);
-            if (d) { use_doc(a, d, NULL); set_status(a, "New image"); }
+            if (d) { if (sized) { ie_doc_set_dpi(d, a->new_dpi); ie_doc_mark_saved(d); } use_doc(a, d, NULL); set_status(a, "New image"); }
             else show_error(a, "There is not enough memory for an image of this size.");
             ImGui::CloseCurrentPopup();
         }
@@ -971,7 +1014,7 @@ static void popups(App *a) {
             { "Ctrl+J, Ctrl+G", "Copy to new layer, group" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
             { "Space+drag", "Move the view (also middle-mouse drag)" }, { "Ctrl+0, Ctrl+1", "Fit, actual size" },
-            { "Ctrl+Z, Ctrl+Y", "Undo, redo" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
+            { "Ctrl+Z, Ctrl+Y", "Undo, redo" }, { "Ctrl+P", "Print" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
         for (int i = 0; i < (int)SDL_arraysize(KEYS); i++) {
             ImGui::TextUnformatted(KEYS[i][0]);
             ImGui::SameLine(em * 11.0f);
@@ -1036,6 +1079,8 @@ static bool frame(App *a) {
     const bool moving = matws_frame(a->material, &mat, a->area);
     popups(a);
     ed_popups(a->ed);
+    print_ui_frame(a->doc);
+    if (print_ui_waiting()) set_status(a, "Printing...");
     ai_ui_windows(a->doc, a->dialog == DIALOG_NONE && !a->save_path && a->want_popup == POPUP_NONE && !ed_dragging(a->ed),
                   ed_pending(a->ed), settle, a);
     if (const char *text = ai_ui_status()) set_status(a, "%s", text);
@@ -1083,7 +1128,7 @@ static bool frame(App *a) {
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), a->ren);
     SDL_RenderPresent(a->ren);
     update_title(a);
-    return pending || moving;
+    return pending || moving || print_ui_waiting();
 }
 
 static void apply_scale(App *a) {
@@ -1149,7 +1194,7 @@ int main(int argc, char **argv) {
     a->brush.pressure_size = true;
     a->pen_pressure = 1.0f;
     a->fill_tolerance = 16;
-    a->new_w = 1920; a->new_h = 1080;
+    a->new_w = 1920; a->new_h = 1080; a->new_dpi = 300; a->new_paper = -1;
     a->rename = -1;
     a->running = a->fit_wanted = true;
     EdHost host;
@@ -1184,6 +1229,12 @@ int main(int argc, char **argv) {
         if (!a->running) break;
         if (frame(a)) frames = 3; else frames--;
         if (a->save_path) { write_now(a); frames = 3; }
+        if (print_ui_ready()) {
+            char said[400];
+            if (print_ui_run(a->win, a->doc, said, sizeof said)) set_status(a, "%s", said);
+            else { a->status[0] = 0; show_error(a, said); }
+            frames = 3;
+        }
         if (ai_ui_doc_wanted() && a->dialog == DIALOG_NONE && !a->popup_open && a->want_popup == POPUP_NONE) {
             request(a, NEXT_AI_RESULT, NULL);
             frames = 3;
@@ -1199,6 +1250,7 @@ int main(int argc, char **argv) {
 
     matws_free(a->material);
     ai_ui_shutdown();
+    print_ui_shutdown();
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();

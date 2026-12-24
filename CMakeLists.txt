@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
-project(img_edit_modern VERSION 0.7.0 LANGUAGES C CXX)
+project(img_edit_modern VERSION 0.8.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
@@ -48,6 +48,7 @@ add_library(ie_core STATIC
   src/core/ccitt.c
   src/core/gif.c
   src/core/ljpeg.c
+  src/core/print.c
   src/core/psd.c
   src/core/raw.c
   src/core/svg.cpp
@@ -124,8 +125,12 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_format_tests PRIVATE ie_core)
   target_compile_options(ie_format_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME image_formats COMMAND ie_format_tests)
+  add_executable(ie_print_tests tests/test_print.c)
+  target_link_libraries(ie_print_tests PRIVATE ie_core)
+  target_compile_options(ie_print_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME paper_and_printing COMMAND ie_print_tests)
   if(MINGW)                                # the SVG reader is C++
-    foreach(t ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_format_tests ie_ai_tests)
+    foreach(t ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_format_tests ie_print_tests ie_ai_tests)
       target_link_options(${t} PRIVATE -static)
     endforeach()
   endif()
@@ -180,11 +185,15 @@ if(IE_BUILD_APP)
 
     add_executable(img_edit_modern WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c
       src/app/edit_tools.cpp src/app/fonts.c src/app/material_ws.cpp src/app/bake_job.c
-      src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c)
+      src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
+      src/app/print_ui.cpp src/app/print_job.c)
     target_compile_options(img_edit_modern PRIVATE ${IE_WARNINGS})
     target_compile_definitions(img_edit_modern PRIVATE IE_VERSION="${PROJECT_VERSION}-alpha")
     target_link_libraries(img_edit_modern PRIVATE ie_core ie_infer ie_yyjson ie_render3d ie_imgui SDL3::SDL3)
     add_dependencies(img_edit_modern ${IE_PROVIDER_TARGETS})
+    if(WIN32)
+      target_link_libraries(img_edit_modern PRIVATE comdlg32 winspool gdi32)
+    endif()
     if(MINGW)
       target_link_options(img_edit_modern PRIVATE -static)
     endif()

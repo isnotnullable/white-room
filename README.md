@@ -2,7 +2,7 @@
 
 A clean-room, MIT-licensed raster image editor for Windows, Linux and macOS.
 
-**Status: 0.7.0-alpha.** You can open an image, paint, select, move and
+**Status: 0.8.0-alpha.** You can open an image, paint, select, move and
 transform, crop and resize, write text, work with layers, groups, masks and
 adjustment layers, undo, and save. Canvases can have a fixed size, repeat
 without seams, or be infinite. AI models fill, extend and upscale pictures,
@@ -19,6 +19,8 @@ limits.
 - Tile-based documents with copy-on-write undo.
 - Opens and saves PNG, JPEG, PSD, TIFF, WebP, GIF, BMP and TGA, and opens SVG
   and raw photos. See [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md).
+- New images in paper sizes (A0 to A7, B3 to B5, Letter, Legal, Tabloid, photo
+  sizes) at 72 to 1200 DPI, and printing with a page preview.
 - Three canvas types: fixed size, seamless (wrap-around) textures, and an
   infinite canvas with unlimited zoom (`include/ie/ie_canvas.h`).
 - Material and shader workspace (F6): layers belong to texture channels such as

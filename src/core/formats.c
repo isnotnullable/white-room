@@ -54,3 +54,8 @@ int fmt_orientation(const uint8_t *tiff, size_t len) {
     return v >= 1 && v <= 8 ? (int)v : 0;
 }
 
+double fmt_resolution(const uint8_t *tiff, size_t len) {
+    tiff_file t;
+    tiff_ifd ifd;
+    return tiff_open(&t, tiff, len) && tiff_read_ifd(&t, t.first, &ifd) ? tiff_dpi(&t, &ifd) : 0;
+}

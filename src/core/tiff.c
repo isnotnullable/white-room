@@ -466,6 +466,12 @@ static bool old_jpeg(const tiff_file *t, const tiff_ifd *ifd, fmt_image *im, fmt
     return im->px || fmt_fail(e, "The TIFF image is damaged.");
 }
 
+double tiff_dpi(const tiff_file *t, const tiff_ifd *ifd) {
+    const uint64_t unit = tiff_int(t, ifd, 296, 0, 2);         /* 2 = inches, 3 = centimetres */
+    const double v = tiff_num(t, tiff_find(ifd, 282), 0, 0);
+    return !fmt_finite(v) || v <= 0 ? 0 : unit == 2 ? v : unit == 3 ? v * 2.54 : 0;
+}
+
 static bool decode_ifd(const tiff_file *t, const tiff_ifd *ifd, fmt_image *im, fmt_err e) {
     tiff_layout l;
     if (tiff_int(t, ifd, 259, 0, 1) == 6) return old_jpeg(t, ifd, im, e);
@@ -561,6 +567,7 @@ bool tiff_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e) {
         if (!at->next || !tiff_read_ifd(&t, at->next, at)) break;
     }
     bool ok = decode_ifd(&t, ifd, im, e);
+    im->dpi = tiff_dpi(&t, ifd);
     if (ok && pages > 1) { im->simplified = true; fmt_note(im, "Only the first of its pages was opened."); }
     if (ok) {
         im->px = io_orient(im->px, &im->w, &im->h, (int)tiff_int(&t, ifd, 274, 0, 1));
@@ -577,7 +584,7 @@ static void w16(ie_buf *b, unsigned v) { const uint8_t p[2] = { (uint8_t)v, (uin
 static void w32(ie_buf *b, uint32_t v) { w16(b, v & 0xFFFF); w16(b, v >> 16); }
 static void entry(ie_buf *b, unsigned id, unsigned type, uint32_t count, uint32_t v) { w16(b, id); w16(b, type); w32(b, count); w32(b, v); }
 
-bool tiff_encode(const uint8_t *px, int w, int h, ie_buf *out) {
+bool tiff_encode(const uint8_t *px, int w, int h, double dpi, ie_buf *out) {
     bool alpha = false;
     for (size_t i = 0, n = (size_t)w * (size_t)h; !alpha && i < n; i++) alpha = px[i * 4 + 3] != 255;
     const int spp = alpha ? 4 : 3;
@@ -611,7 +618,7 @@ bool tiff_encode(const uint8_t *px, int w, int h, ie_buf *out) {
         const uint32_t bits = (uint32_t)out->len;
         for (int c = 0; c < spp; c++) w16(out, 8);
         const uint32_t res = (uint32_t)out->len;
-        w32(out, 72); w32(out, 1);
+        w32(out, dpi > 0 ? (uint32_t)(dpi * 1000 + 0.5) : 1); w32(out, dpi > 0 ? 1000 : 1);
         const uint32_t lists = (uint32_t)out->len;
         if (strips > 1) for (uint32_t s = 0; s < strips * 2; s++) w32(out, at[s]);
         const uint32_t dir = (uint32_t)out->len;
@@ -628,7 +635,7 @@ bool tiff_encode(const uint8_t *px, int w, int h, ie_buf *out) {
         entry(out, 282, 5, 1, res);
         entry(out, 283, 5, 1, res);
         entry(out, 284, 3, 1, 1);
-        entry(out, 296, 3, 1, 2);
+        entry(out, 296, 3, 1, dpi > 0 ? 2 : 1);        /* inches, or no unit */
         entry(out, 317, 3, 1, 2);
         if (alpha) entry(out, 338, 3, 1, 2);
         w32(out, 0);

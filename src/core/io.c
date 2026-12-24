@@ -111,6 +111,43 @@ int io_jpeg_orientation(const uint8_t *d, size_t n) {
     return 0;
 }
 
+static unsigned rd16(const uint8_t *p) { return (unsigned)(p[0] | p[1] << 8); }
+static uint32_t rd32(const uint8_t *p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static unsigned be16(const uint8_t *p) { return (unsigned)(p[0] << 8 | p[1]); }
+static uint32_t be32(const uint8_t *p) { return (uint32_t)be16(p) << 16 | be16(p + 2); }
+#define PER_METRE 0.0254
+
+/* Pixels per inch of a PNG, JPEG or BMP file, 0 when it does not say. */
+static double flat_dpi(const uint8_t *d, size_t n) {
+    if (n >= 46 && d[0] == 'B' && d[1] == 'M') return rd32(d + 14) >= 40 && rd32(d + 38) < 1u << 30 ? rd32(d + 38) * PER_METRE : 0;
+    if (n >= 33 && !memcmp(d, "\x89PNG\r\n\x1a\n", 8)) {
+        for (size_t p = 8; n - p >= 12;) {
+            const size_t len = be32(d + p);
+            if (len > n - p - 12 || !memcmp(d + p + 4, "IDAT", 4)) break;
+            if (!memcmp(d + p + 4, "pHYs", 4) && len == 9) return d[p + 16] == 1 ? be32(d + p + 8) * PER_METRE : 0;
+            p += 12 + len;
+        }
+        return 0;
+    }
+    if (n < 4 || d[0] != 0xFF || d[1] != 0xD8) return 0;
+    double exif = 0;
+    for (size_t i = 2; i + 4 <= n && d[i] == 0xFF;) {
+        const uint8_t marker = d[i + 1];
+        if (marker == 0xFF) { i++; continue; }
+        if (marker == 0xDA || marker == 0xD9) break;
+        const size_t len = be16(d + i + 2);
+        if (len < 2 || len > n - i - 2) break;
+        const uint8_t *b = d + i + 4;
+        if (marker == 0xE0 && len >= 16 && !memcmp(b, "JFIF", 5) && (b[7] == 1 || b[7] == 2)) return be16(b + 8) * (b[7] == 2 ? 2.54 : 1);
+        if (marker == 0xE1 && len >= 16 && !memcmp(b, "Exif\0\0", 6)) exif = fmt_resolution(b + 6, len - 8);
+        i += 2 + len;
+    }
+    return exif;
+}
+
 /* Returns a new upright image, the input when nothing needs doing, or NULL when
  * memory runs out. Takes over src. */
 uint8_t *io_orient(uint8_t *src, int *w, int *h, int o) {
@@ -193,6 +230,7 @@ static bool decode_image(const uint8_t *data, size_t len, fmt_image *im, char *e
     }
     im->simplified = png_simplified(data, len);
     im->px = decode_flat(data, len, &im->w, &im->h, err, errlen);
+    im->dpi = flat_dpi(data, len);
     return im->px != NULL;
 }
 
@@ -258,11 +296,6 @@ static void zip_finish(zip_out *z) {
 }
 
 /* ---- ZIP reading ---- */
-
-static unsigned rd16(const uint8_t *p) { return (unsigned)(p[0] | p[1] << 8); }
-static uint32_t rd32(const uint8_t *p) {
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
 
 /* Extract one entry into a malloc'd buffer with a NUL after the data. */
 static uint8_t *zip_read(const uint8_t *z, size_t n, const char *name, size_t *out_len) {
@@ -336,6 +369,7 @@ typedef struct tag {
     char src[512], label[512], op[64];
     long w, h, x, y;
     float opacity;
+    double dpi;
     bool visible, closing, selfclosing;
     /* Our own attributes, see encode_ora. */
     bool wrap, pass_through, has_adjust, has_text, mask_off, local_only;
@@ -467,6 +501,7 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
         else if (KEY("iem:recipe")) { t->recipe = v; t->recipe_end = p; }
         else if (KEY("iem:local-only")) t->local_only = num[0] == '1';
         else if (KEY("iem:wrap")) t->wrap = num[0] == '1';
+        else if (KEY("xres")) t->dpi = parse_num(num);
         else if (KEY("w")) t->w = clamp_long(parse_num(num));
         else if (KEY("h")) t->h = clamp_long(parse_num(num));
         else if (KEY("x")) t->x = clamp_long(parse_num(num));
@@ -544,6 +579,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
             d = ie_doc_new((int)t.w, (int)t.h);
             if (!d || !ie_doc_set_wrap(d, t.wrap)) { set_err(err, errlen, "Out of memory."); goto fail; }
             ie_doc_set_local_only(d, t.local_only);
+            ie_doc_set_dpi(d, t.dpi);
         } else if (!strcmp(t.name, "stack")) {
             if (t.closing) { if (depth > 0) depth--; continue; }
             if (depth > 0) {                                 /* a group; the outermost stack is the image */
@@ -643,6 +679,9 @@ ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bo
             ie_doc_free(d);
             d = NULL;
             set_err(err, errlen, "Out of memory.");
+        } else {
+            ie_doc_set_dpi(d, im.dpi);
+            ie_doc_mark_saved(d);
         }
         free(im.px);
     }
@@ -675,6 +714,30 @@ bool ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *
 
 static bool encode_png(const uint8_t *px, int w, int h, ie_buf *out) {
     return stbi_write_png_to_func(stb_sink, out, w, h, 4, px, w * 4) && !out->failed;
+}
+
+/* stb writes no resolution, so put it into what it made. */
+static bool add_dpi(ie_buf *b, ie_file_kind kind, double dpi) {
+    if (!(dpi > 0) || b->failed) return !b->failed;
+    const uint32_t metre = (uint32_t)(dpi / PER_METRE + 0.5), inch = (uint32_t)(dpi + 0.5);
+    if (kind == IE_FILE_BMP && b->len >= 54) {
+        for (size_t i = 0; i < 8; i++) b->data[38 + i] = (uint8_t)(metre >> (i % 4 * 8));
+    } else if (kind == IE_FILE_JPEG && b->len >= 20 && !memcmp(b->data + 6, "JFIF", 5)) {
+        b->data[13] = 1;
+        b->data[14] = b->data[16] = (uint8_t)(inch >> 8);
+        b->data[15] = b->data[17] = (uint8_t)inch;
+    } else if (kind == IE_FILE_PNG && b->len >= 33) {
+        uint8_t c[21] = { 0, 0, 0, 9, 'p', 'H', 'Y', 's' };
+        for (size_t i = 0; i < 8; i++) c[8 + i] = (uint8_t)(metre >> (24 - i % 4 * 8));
+        c[16] = 1;
+        const uint32_t crc = ie_io_crc32(c + 4, 13);
+        for (size_t i = 0; i < 4; i++) c[17 + i] = (uint8_t)(crc >> (24 - i * 8));
+        ie_buf_append(b, c, sizeof c);     /* make room, then move the rest up */
+        if (b->failed) return false;
+        memmove(b->data + 33 + sizeof c, b->data + 33, b->len - 33 - sizeof c);
+        memcpy(b->data + 33, c, sizeof c);
+    }
+    return true;
 }
 
 bool ie_write_png(const uint8_t *px, int w, int h, ie_buf *out) { return encode_png(px, w, h, out); }
@@ -840,7 +903,7 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     zip_out z;
     ie_buf xml, png;
-    char line[256], file[64];
+    char line[320], file[64];
     memset(&z, 0, sizeof z);
     memset(&xml, 0, sizeof xml);
     memset(&png, 0, sizeof png);
@@ -857,7 +920,10 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
         free(t);
     }
     free(flat);
-    snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" xmlns:iem=\"urn:img-edit-modern:1\" w=\"%d\" h=\"%d\"%s%s>\n <stack>\n", w, h,
+    char res[64] = "";                     /* whole numbers, says OpenRaster */
+    const int dpi = (int)lrint(ie_doc_dpi(d));
+    if (dpi > 0) snprintf(res, sizeof res, " xres=\"%d\" yres=\"%d\"", dpi, dpi);
+    snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" xmlns:iem=\"urn:img-edit-modern:1\" w=\"%d\" h=\"%d\"%s%s%s>\n <stack>\n", w, h, res,
              ie_doc_mode(d) == IE_CANVAS_WRAP ? " iem:wrap=\"1\"" : "", ie_doc_local_only(d) ? " iem:local-only=\"1\"" : "");
     buf_str(&xml, line);
     int depth = 0;
@@ -943,26 +1009,16 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
     case IE_FILE_PNG: ok = encode_png(px, w, h, out); break;
     case IE_FILE_BMP:
     case IE_FILE_JPEG: {
-        /* No alpha in these: put the image on white, in linear light. */
-        const float white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-        for (size_t i = 0; i < n; i++) {
-            if (px[i * 4 + 3] != 255) {
-                whole = false;
-                float a[4], b[4];
-                memcpy(a, white, sizeof a);
-                ie_rgba8_to_f32(b, px + i * 4, 1);
-                ie_composite_span(a, b, 1, IE_BLEND_NORMAL, 1.0f);
-                ie_f32_to_rgba8(px + i * 4, a, 1);
-            }
-            memmove(px + i * 3, px + i * 4, 3);
-        }
+        /* No alpha in these. */
+        if (ie_rgba8_on_white(px, n)) whole = false;
+        for (size_t i = 0; i < n; i++) memmove(px + i * 3, px + i * 4, 3);
         ok = kind == IE_FILE_BMP ? stbi_write_bmp_to_func(stb_sink, out, w, h, 3, px)
                                  : stbi_write_jpg_to_func(stb_sink, out, w, h, 3, px, 92);
         break;
     }
     case IE_FILE_TGA: ok = stbi_write_tga_to_func(stb_sink, out, w, h, 4, px); break;
     case IE_FILE_PSD: ok = psd_encode(d, px, out, &whole); break;
-    case IE_FILE_TIFF: ok = tiff_encode(px, w, h, out); break;
+    case IE_FILE_TIFF: ok = tiff_encode(px, w, h, ie_doc_dpi(d), out); break;
     case IE_FILE_WEBP: {
         const fmt_err e = { err, errlen };
         if (!webp_encode(px, w, h, out, e)) { free(px); return false; }
@@ -980,6 +1036,7 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
     default: set_err(err, errlen, "Unknown file type."); free(px); return false;
     }
     free(px);
+    ok = ok && add_dpi(out, kind, ie_doc_dpi(d));
     if (!ok || out->failed) { set_err(err, errlen, "The image could not be encoded (out of memory or too large for this file type)."); return false; }
     if (complete) *complete = whole;
     return true;

@@ -19,6 +19,9 @@ CMYK or Lab are converted, and embedded colour profiles are not applied yet, so
 colours of such files can look a little different. After opening a file that had
 to be simplified, Ctrl+S asks for a name instead of writing over it.
 
+The print resolution (DPI) is kept in `.ora`, PNG, JPEG, PSD, TIFF and BMP files.
+WebP, GIF, TGA and `.iem` files do not hold it.
+
 ## PSD
 
 Kept in both directions: layers, groups, layer masks, names, opacity,

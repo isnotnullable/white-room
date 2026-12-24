@@ -105,6 +105,12 @@ bool        ie_doc_load_recipe(ie_doc *d, int i, const char *recipe);  /* for fi
 bool        ie_doc_local_only(const ie_doc *d);
 void        ie_doc_set_local_only(ie_doc *d, bool on);
 
+/* Pixels per inch on paper, 0 when not known. Changes no pixels and is not
+ * part of the undo history. PNG, JPEG, TIFF, BMP, PSD and .ora files keep it. */
+#define IE_DOC_MAX_DPI 9600
+double      ie_doc_dpi(const ie_doc *d);
+void        ie_doc_set_dpi(ie_doc *d, double dpi);         /* out of range counts as not known */
+
 /* ---- painting on the active layer ---- */
 bool        ie_doc_stroke_begin(ie_doc *d, const ie_brush *b, double x, double y, float pressure);
 void        ie_doc_stroke_to(ie_doc *d, double x, double y, float pressure);

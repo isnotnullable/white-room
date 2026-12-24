@@ -984,6 +984,13 @@ const char *ie_doc_layer_recipe(const ie_doc *d, int i) { return valid_index(d, 
 bool ie_doc_load_recipe(ie_doc *d, int i, const char *recipe) { return valid_index(d, i) && set_recipe(d->list.items[i].px, recipe); }
 bool ie_doc_local_only(const ie_doc *d) { return d->local_only; }
 void ie_doc_set_local_only(ie_doc *d, bool on) { d->local_only = on; }
+double ie_doc_dpi(const ie_doc *d) { return d->dpi; }
+void ie_doc_set_dpi(ie_doc *d, double dpi) {
+    /* Files that count in metres come out as 299.9994. */
+    const double whole = floor(dpi + 0.5);
+    if (fabs(dpi - whole) < 0.02) dpi = whole;
+    d->dpi = dpi >= 1 && dpi <= IE_DOC_MAX_DPI ? dpi : 0;
+}
 
 /* ---- history ---- */
 
@@ -1006,13 +1013,14 @@ const char *ie_doc_undo_label(const ie_doc *d) {
 }
 
 bool ie_doc_modified(const ie_doc *d) {
-    return d->stroke || d->preview_open || ie_undo_state_id(d->undo) != d->saved_id || d->local_only != d->saved_local_only;
+    return d->stroke || d->preview_open || ie_undo_state_id(d->undo) != d->saved_id || d->local_only != d->saved_local_only || d->dpi != d->saved_dpi;
 }
 
 void ie_doc_mark_saved(ie_doc *d) {
     ie_doc_commit_preview(d, NULL);
     d->saved_id = ie_undo_state_id(d->undo);
     d->saved_local_only = d->local_only;
+    d->saved_dpi = d->dpi;
 }
 
 void ie_doc_mark_unsaved(ie_doc *d) { d->saved_id = UINT64_MAX; }

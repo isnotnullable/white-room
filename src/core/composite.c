@@ -100,3 +100,16 @@ void ie_composite_span(float *dst, const float *src, size_t npix,
         d[3] = as + ab * (1.0f - as);
     }
 }
+
+bool ie_rgba8_on_white(uint8_t *px, size_t npix) {
+    bool any = false;
+    for (size_t i = 0; i < npix; i++) {
+        if (px[i * 4 + 3] == 255) continue;
+        any = true;
+        float a[4] = { 1.0f, 1.0f, 1.0f, 1.0f }, b[4];
+        ie_rgba8_to_f32(b, px + i * 4, 1);
+        ie_composite_span(a, b, 1, IE_BLEND_NORMAL, 1.0f);
+        ie_f32_to_rgba8(px + i * 4, a, 1);
+    }
+    return any;
+}

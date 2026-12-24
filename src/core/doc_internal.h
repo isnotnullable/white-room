@@ -77,6 +77,7 @@ struct ie_doc {
     ie_stroke_target also[IE_CH_COUNT];     /* for the next stroke */
     int            nalso;
     bool           local_only, saved_local_only;
+    double         dpi, saved_dpi;      /* 0 = not known */
     bool           wrap;        /* the edges join up */
     ie_space      *space;       /* infinite documents only; w, h and levels are 0 then */
     ie_view        cam;
