@@ -17,6 +17,7 @@
 #include "font_list.h"
 #include "material_ws.h"
 #include "theme.h"
+#include "titlebar.h"
 #include "print_ui.h"
 #include "ie/ie_doc.h"
 #include "ie/ie_io.h"
@@ -100,6 +101,8 @@ struct App {
     bool     rename_focus;
     char     rename_text[IE_LAYER_NAME_MAX];
     bool     running, quit_wanted;
+    bool     drawing;              /* inside frame() */
+    int      drawn_w, drawn_h;     /* window size of the last frame */
 };
 
 /* ---- small helpers ---- */
@@ -667,7 +670,7 @@ static void handle_event(App *a, const SDL_Event *e) {
 /* ---- user interface ---- */
 
 static void menu_bar(App *a) {
-    if (!ImGui::BeginMainMenuBar()) return;
+    if (!titlebar_begin()) return;
     const bool idle = a->dialog == DIALOG_NONE;
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("New...", "Ctrl+N", false, idle)) request(a, NEXT_NEW, NULL);
@@ -728,7 +731,7 @@ static void menu_bar(App *a) {
         if (ImGui::MenuItem("Shortcuts and version")) a->want_popup = POPUP_ABOUT;
         ImGui::EndMenu();
     }
-    ImGui::EndMainMenuBar();
+    titlebar_end();
 }
 
 static const ImGuiWindowFlags PANEL = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
@@ -1080,6 +1083,8 @@ static void fill(SDL_Renderer *ren, ImU32 colour, const SDL_FRect *where) {
 
 /* Build and draw one frame. Returns true when another one is needed soon. */
 static bool frame(App *a) {
+    a->drawing = true;
+    SDL_GetWindowSize(a->win, &a->drawn_w, &a->drawn_h);
     ImGuiIO &io = ImGui::GetIO();
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
@@ -1170,7 +1175,19 @@ static bool frame(App *a) {
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), a->ren);
     SDL_RenderPresent(a->ren);
     update_title(a);
+    a->drawing = false;
     return pending || moving || print_ui_waiting() || font_list_busy();
+}
+
+/* While the border is dragged, Windows keeps the main loop waiting. Draw from
+ * here, or the old picture would be stretched to the new size. */
+static bool SDLCALL while_resizing(void *user, SDL_Event *e) {
+    App *a = (App *)user;
+    if (e->type != SDL_EVENT_WINDOW_EXPOSED || e->window.data1 != 1 || a->drawing || !a->running) return true;
+    int w = 0, h = 0;
+    SDL_GetWindowSize(a->win, &w, &h);
+    if (w != a->drawn_w || h != a->drawn_h) frame(a);
+    return true;
 }
 
 static void apply_scale(App *a) {
@@ -1219,6 +1236,7 @@ int main(int argc, char **argv) {
         SDL_SetWindowSize(a->win, SDL_min((int)(1280 * scale), room.w), SDL_min((int)(800 * scale), room.h));
     }
     SDL_SetWindowMinimumSize(a->win, SDL_min((int)(720 * scale), room.w), SDL_min((int)(480 * scale), room.h));
+    titlebar_init(a->win);
     a->ren = SDL_CreateRenderer(a->win, driver);
     if (!a->ren) a->ren = SDL_CreateRenderer(a->win, "software");
     if (!a->ren) return fatal("Could not draw in the window.");
@@ -1258,6 +1276,7 @@ int main(int argc, char **argv) {
     ImGui_ImplSDL3_InitForSDLRenderer(a->win, a->ren);
     ImGui_ImplSDLRenderer3_Init(a->ren);
     SDL_ShowWindow(a->win);
+    SDL_AddEventWatch(while_resizing, a);
     if (file) open_path(a, file);
 
     int frames = 5;                        /* frames to draw before sleeping */
@@ -1291,6 +1310,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    SDL_RemoveEventWatch(while_resizing, a);
     matws_free(a->material);
     ai_ui_shutdown();
     print_ui_shutdown();

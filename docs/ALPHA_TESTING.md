@@ -57,6 +57,10 @@ If the picture area looks wrong, start with `--renderer software`.
    size, others are fitted to the page. The preview shows where the picture
    lands. On Windows the system's print dialog follows, where you choose the
    printer and the copies. On an infinite canvas the current view is printed.
+18. On Windows the editor draws its own title bar. Drag the free space beside the
+   menus to move the window or snap it to a side, double-click it to maximize,
+   right-click it for the window menu, and pull the edges to resize. On Windows
+   11, pointing at the maximize button should offer the snap layouts.
 
 ## Materials and shaders
 
