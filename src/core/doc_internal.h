@@ -3,7 +3,7 @@
 #ifndef IE_DOC_INTERNAL_H
 #define IE_DOC_INTERNAL_H
 
-#include "ie/ie_doc.h"
+#include "ie/ie_canvas.h"
 
 typedef struct layer_px {       /* pixels, shared between list snapshots */
     int            refs;
@@ -27,6 +27,7 @@ typedef struct view_level {
 } view_level;
 
 typedef struct stroke stroke;
+typedef struct ie_space ie_space;    /* infinite.h */
 
 struct ie_doc {
     int            w, h;        /* pixels */
@@ -40,6 +41,10 @@ struct ie_doc {
     layer_list     preview_before;
     bool           preview_open;
     stroke        *stroke;
+    bool           wrap;        /* the edges join up */
+    ie_space      *space;       /* infinite documents only; w, h and levels are 0 then */
+    ie_view        cam;
+    uint8_t        paper[4];
 };
 
 void doc_invalidate_tile(ie_doc *d, int64_t tx, int64_t ty);

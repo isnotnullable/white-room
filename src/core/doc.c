@@ -4,7 +4,7 @@
  * Structural edits are undone by swapping whole layer lists. A list only
  * holds references to layers, so a snapshot costs a few hundred bytes and one
  * command type covers add, delete, reorder, merge and property changes. */
-#include "doc_internal.h"
+#include "infinite.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -100,6 +100,7 @@ static ie_layer_props default_props(const char *name) {
 /* ---- view cache ---- */
 
 void doc_invalidate_tile(ie_doc *d, int64_t tx, int64_t ty) {
+    if (d->space) { space_touch(d->space, (int32_t)tx); return; }
     for (int l = 0; l < d->nlevels; l++) {
         view_level *v = &d->levels[l];
         size_t i = (size_t)(ty >> l) * (size_t)v->nx + (size_t)(tx >> l);
@@ -108,7 +109,15 @@ void doc_invalidate_tile(ie_doc *d, int64_t tx, int64_t ty) {
     }
 }
 
+static void invalidate_visit(ie_tile_key k, const ie_tile *t, void *user) {
+    (void)t;
+    doc_invalidate_tile((ie_doc *)user, k.tx, k.ty);
+}
+
 static void invalidate_all(ie_doc *d) {
+    if (d->space)
+        for (int i = 0; i < d->list.count; i++)
+            ie_tile_store_foreach(d->list.items[i].px->store, invalidate_visit, d);
     for (int l = 0; l < d->nlevels; l++) {
         view_level *v = &d->levels[l];
         size_t n = (size_t)v->nx * (size_t)v->ny;
@@ -117,10 +126,6 @@ static void invalidate_all(ie_doc *d) {
     }
 }
 
-static void invalidate_visit(ie_tile_key k, const ie_tile *t, void *user) {
-    (void)t;
-    doc_invalidate_tile((ie_doc *)user, k.tx, k.ty);
-}
 
 static void on_undo_tile(ie_tile_store *s, ie_tile_key k, void *user) {
     (void)s;
@@ -265,6 +270,7 @@ void ie_doc_free(ie_doc *d) {
     list_free(&d->list);
     if (d->preview_open) list_free(&d->preview_before);
     ie_tile_store_free(d->view);
+    space_free(d->space);
     for (int l = 0; l < d->nlevels; l++) { free(d->levels[l].valid); free(d->levels[l].version); }
     free(d);
 }
@@ -273,7 +279,7 @@ int ie_doc_width(const ie_doc *d)  { return d->w; }
 int ie_doc_height(const ie_doc *d) { return d->h; }
 int ie_doc_layer_count(const ie_doc *d) { return d->list.count; }
 bool ie_doc_is_flat(const ie_doc *d) {
-    if (d->list.count != 1) return false;
+    if (d->space || d->list.count != 1) return false;
     const ie_layer_props *p = &d->list.items[0].props;
     return p->visible && p->opacity >= 1.0f && p->blend == IE_BLEND_NORMAL;
 }
@@ -335,9 +341,31 @@ static bool edit_begin(ie_doc *d, const char *label) {
 static bool edit_abort(ie_doc *d) { ie_undo_cancel(d->undo); return false; }
 static bool edit_commit(ie_doc *d) { ie_undo_end(d->undo); return true; }
 
+/* ---- canvas mode ---- */
+
+ie_canvas_mode ie_doc_mode(const ie_doc *d) {
+    return d->space ? IE_CANVAS_INFINITE : d->wrap ? IE_CANVAS_WRAP : IE_CANVAS_BOUNDED;
+}
+
+static void wrap_flip(void *p) { ie_doc *d = (ie_doc *)p; d->wrap = !d->wrap; }
+
+bool ie_doc_set_wrap(ie_doc *d, bool on) {
+    static const ie_undo_command FLIP = { wrap_flip, wrap_flip, NULL };
+    if (d->space || d->stroke) return false;
+    if (d->wrap == on) return true;
+    if (d->list.count == 0) { d->wrap = on; return true; }     /* still being built */
+    ie_doc_commit_preview(d, NULL);
+    ie_undo_begin(d->undo, on ? "Seamless on" : "Seamless off");
+    if (!ie_undo_record_command(d->undo, &FLIP, d)) { ie_undo_cancel(d->undo); return false; }
+    d->wrap = on;
+    ie_undo_end(d->undo);
+    return true;
+}
+
 /* ---- layer operations ---- */
 
 static bool fill_store(ie_doc *d, layer_px *px, int x0, int y0, int w, int h, const uint8_t *rgba) {
+    if (d->space) return space_fill_store(d, px->store, x0, y0, w, h, rgba);
     const int64_t cx0 = x0 > 0 ? x0 : 0, cy0 = y0 > 0 ? y0 : 0;
     int64_t cx1 = (int64_t)x0 + w, cy1 = (int64_t)y0 + h;
     if (cx1 > d->w) cx1 = d->w;
@@ -405,6 +433,18 @@ bool ie_doc_load_layer(ie_doc *d, const ie_layer_props *pin, int x, int y, int w
     }
     layer_px_unref(px);
     return false;
+}
+
+bool doc_push_layer(ie_doc *d, const ie_layer_props *pin, ie_tile_store *take) {
+    layer_px *px = (layer_px *)calloc(1, sizeof *px);
+    if (!px) return false;
+    px->refs = 1;
+    px->store = take;
+    const ie_layer_props p = clean_props(pin);
+    if (!list_insert(&d->list, d->list.count, px, &p)) { free(px); return false; }
+    d->list.active = d->list.count - 1;
+    invalidate_all(d);
+    return true;
 }
 
 bool ie_doc_load_solid_layer(ie_doc *d, const char *name, const uint8_t rgba[4]) {
@@ -555,8 +595,9 @@ bool ie_doc_merge_down(ie_doc *d, int i) {
     memset(&m, 0, sizeof m);
     m.d = d; m.out = px->store; m.upper = up->px->store;
     m.up = up->props; m.lo = lo->props; m.ok = true;
-    ie_tile_store_foreach(lo->px->store, merge_visit, &m);
-    if (m.up.visible) ie_tile_store_foreach(up->px->store, merge_visit_upper, &m);
+    if (d->space) m.ok = space_merge(d, lo, up, px->store);
+    else ie_tile_store_foreach(lo->px->store, merge_visit, &m);
+    if (m.up.visible && !d->space) ie_tile_store_foreach(up->px->store, merge_visit_upper, &m);
     if (!m.ok || !edit_begin(d, "Merge down")) { layer_px_unref(px); return false; }
     ie_tile_store_foreach(px->store, invalidate_visit, d);
     layer_px_unref(d->list.items[i - 1].px);
@@ -655,6 +696,8 @@ void ie_doc_set_undo_budget(ie_doc *d, size_t bytes) { ie_undo_set_budget(d->und
 /* ---- reading the result ---- */
 
 bool ie_doc_pick(ie_doc *d, int x, int y, uint8_t rgba[4]) {
+    if (d->space) return space_pick(d, x, y, rgba);
+    if (d->wrap) { x = (int)ie_floormod(x, d->w); y = (int)ie_floormod(y, d->h); }
     if (x < 0 || y < 0 || x >= d->w || y >= d->h) return false;
     int budget = 1;
     if (!ie_doc_view_prepare(d, 0, x / IE_TILE_SIZE, y / IE_TILE_SIZE, &budget)) return false;

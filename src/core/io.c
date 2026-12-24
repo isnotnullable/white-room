@@ -4,7 +4,9 @@
  * Sources: the OpenRaster specification (openraster.org), PKWARE's APPNOTE
  * for the ZIP container, the EXIF/TIFF 6.0 layout for the orientation tag.
  * PNG, JPEG, BMP, TGA and GIF go through stb_image / stb_image_write. */
+#include "ie/ie_canvas.h"
 #include "ie/ie_io.h"
+#include "infinite_io.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -75,6 +77,7 @@ ie_file_kind ie_io_kind_from_path(const char *path) {
     }
     if (!dot) return IE_FILE_UNKNOWN;
     if (ext_is(dot, "ora")) return IE_FILE_ORA;
+    if (ext_is(dot, "iem")) return IE_FILE_IEM;
     if (ext_is(dot, "png")) return IE_FILE_PNG;
     if (ext_is(dot, "jpg") || ext_is(dot, "jpeg")) return IE_FILE_JPEG;
     if (ext_is(dot, "bmp")) return IE_FILE_BMP;
@@ -188,7 +191,7 @@ static uint8_t *decode_flat(const uint8_t *data, size_t len, int *w, int *h, cha
 
 /* ---- CRC-32 (ISO 3309), as ZIP uses it ---- */
 
-static uint32_t crc32_of(const uint8_t *p, size_t n) {
+uint32_t ie_io_crc32(const uint8_t *p, size_t n) {
     static uint32_t table[256];
     static bool ready = false;
     if (!ready) {
@@ -215,7 +218,7 @@ typedef struct zip_out {
 static void zip_add(zip_out *z, const char *name, const uint8_t *data, size_t n) {
     /* No ZIP64: everything must stay below 4 GB. */
     if (n > 0xF0000000u || z->out->len > 0xF0000000u - n || z->count >= 65000) { z->out->failed = true; return; }
-    const uint32_t at = (uint32_t)z->out->len, crc = crc32_of(data, n);
+    const uint32_t at = (uint32_t)z->out->len, crc = ie_io_crc32(data, n);
     const unsigned nl = (unsigned)strlen(name);
     buf_u32(z->out, 0x04034b50);
     buf_u16(z->out, 20); buf_u16(z->out, 0); buf_u16(z->out, 0);
@@ -282,7 +285,7 @@ static uint8_t *zip_read(const uint8_t *z, size_t n, const char *name, size_t *o
         else if (stbi_zlib_decode_noheader_buffer((char *)buf, (int)us, (const char *)z + at, (int)cs) != (int)us) {
             free(buf); return NULL;
         }
-        if (crc32_of(buf, us) != crc) { free(buf); return NULL; }
+        if (ie_io_crc32(buf, us) != crc) { free(buf); return NULL; }
         buf[us] = 0;
         *out_len = us;
         return buf;
@@ -297,7 +300,7 @@ typedef struct tag {
     char src[512], label[512], op[64];
     long w, h, x, y;
     float opacity;
-    bool visible, closing, selfclosing;
+    bool visible, closing, selfclosing, wrap;
 } tag;
 
 static void put_utf8(char *dst, size_t cap, size_t *n, unsigned long c) {
@@ -393,6 +396,7 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
         else if (KEY("composite-op")) unescape(t->op, sizeof t->op, v, p);
         else if (KEY("visibility")) t->visible = strcmp(num, "hidden") != 0;
         else if (KEY("opacity")) t->opacity = (float)parse_num(num);
+        else if (KEY("iem:wrap")) t->wrap = num[0] == '1';
         else if (KEY("w")) t->w = clamp_long(parse_num(num));
         else if (KEY("h")) t->h = clamp_long(parse_num(num));
         else if (KEY("x")) t->x = clamp_long(parse_num(num));
@@ -434,7 +438,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         if (!strcmp(t.name, "image") && !t.closing && !d) {
             if (!ie_doc_size_ok(t.w, t.h)) { set_err(err, errlen, "The project's canvas size, %ld x %ld, is not supported.", t.w, t.h); goto fail; }
             d = ie_doc_new((int)t.w, (int)t.h);
-            if (!d) { set_err(err, errlen, "Out of memory."); goto fail; }
+            if (!d || !ie_doc_set_wrap(d, t.wrap)) { set_err(err, errlen, "Out of memory."); goto fail; }
         } else if (!strcmp(t.name, "stack")) {
             if (t.closing) { if (depth > 0) depth--; continue; }
             if (t.selfclosing) continue;
@@ -495,6 +499,7 @@ ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bo
     if (!simplified) simplified = &unused;
     *simplified = png_simplified(data, len);
     if (len >= 4 && rd32(data) == 0x04034b50) return decode_ora(data, len, simplified, err, errlen);
+    if (iem_is(data, len)) return iem_decode(data, len, simplified, err, errlen);
     int w = 0, h = 0;
     uint8_t *px = decode_flat(data, len, &w, &h, err, errlen);
     if (!px) return NULL;
@@ -514,13 +519,19 @@ ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bo
 
 bool ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name, char *err, size_t errlen) {
     int w = 0, h = 0;
-    if (len >= 4 && rd32(data) == 0x04034b50) {
+    if ((len >= 4 && rd32(data) == 0x04034b50) || iem_is(data, len)) {
         set_err(err, errlen, "Projects cannot be imported as a layer yet. Open it instead.");
         return false;
     }
     uint8_t *px = decode_flat(data, len, &w, &h, err, errlen);
     if (!px) return false;
-    const bool ok = ie_doc_add_image_layer(d, layer_name, (ie_doc_width(d) - w) / 2, (ie_doc_height(d) - h) / 2, w, h, px);
+    int x = (ie_doc_width(d) - w) / 2, y = (ie_doc_height(d) - h) / 2;
+    if (ie_doc_mode(d) == IE_CANVAS_INFINITE) {
+        const ie_view *v = ie_doc_view(d);
+        x = (int)floor(v->x + (v->w / v->zoom - w) * 0.5);
+        y = (int)floor(v->y + (v->h / v->zoom - h) * 0.5);
+    }
+    const bool ok = ie_doc_add_image_layer(d, layer_name, x, y, w, h, px);
     stbi_image_free(px);
     if (!ok) set_err(err, errlen, "The layer could not be added (layer limit or memory).");
     return ok;
@@ -633,7 +644,8 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
         free(t);
     }
     free(flat);
-    snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" w=\"%d\" h=\"%d\">\n <stack>\n", w, h);
+    snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" w=\"%d\" h=\"%d\"%s>\n <stack>\n", w, h,
+             ie_doc_mode(d) == IE_CANVAS_WRAP ? " xmlns:iem=\"https://github.com/isnotnullable/img_edit_modern\" iem:wrap=\"1\"" : "");
     buf_str(&xml, line);
     for (int i = ie_doc_layer_count(d) - 1; ok && i >= 0; i--) {
         const ie_layer_props *p = ie_doc_layer(d, i);
@@ -663,6 +675,16 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
 }
 
 bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, char *err, size_t errlen) {
+    if ((ie_doc_mode(d) == IE_CANVAS_INFINITE) != (kind == IE_FILE_IEM)) {
+        set_err(err, errlen, kind == IE_FILE_IEM ? "Only infinite canvases are saved as .iem. Use .ora for this image."
+                                                 : "An infinite canvas is saved as .iem.");
+        return false;
+    }
+    if (kind == IE_FILE_IEM) {
+        if (!iem_encode(d, out)) { set_err(err, errlen, "Out of memory."); return false; }
+        if (complete) *complete = true;
+        return true;
+    }
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     const size_t n = (size_t)w * (size_t)h;
     uint8_t *px = (uint8_t *)malloc(n * 4);
@@ -691,6 +713,7 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
         break;
     }
     case IE_FILE_TGA: ok = stbi_write_tga_to_func(stb_sink, out, w, h, 4, px); break;
+    case IE_FILE_IEM:
     case IE_FILE_UNKNOWN:
     default: set_err(err, errlen, "Unknown file type."); free(px); return false;
     }

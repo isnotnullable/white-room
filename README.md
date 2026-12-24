@@ -10,7 +10,9 @@ limits.
 - C11 core with a stable C API. The app layer uses C-style C++, only for the
   Dear ImGui panels.
 - Tile-based documents with copy-on-write undo.
-- Planned: infinite canvases, wrap-around textures, a shader workspace, and
+- Three canvas types: fixed size, seamless (wrap-around) textures, and an
+  infinite canvas with unlimited zoom (`include/ie/ie_canvas.h`).
+- Planned: a shader workspace, and
   inference providers (local or hosted models) behind the C plugin interface.
 
 See [CLEANROOM.md](CLEANROOM.md) and [CONTRIBUTING.md](CONTRIBUTING.md) before

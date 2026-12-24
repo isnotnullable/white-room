@@ -34,6 +34,8 @@ add_library(ie_core STATIC
   src/core/coords.c
   src/core/doc.c
   src/core/paint.c
+  src/core/infinite.c
+  src/core/infinite_io.c
   src/core/io.c
   src/platform/dynlib.c)
 target_include_directories(ie_core PUBLIC include PRIVATE src/core)
@@ -69,6 +71,11 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_doc_tests PRIVATE ie_core)
   target_compile_options(ie_doc_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME documents_and_files COMMAND ie_doc_tests)
+
+  add_executable(ie_canvas_tests tests/test_canvas.c)
+  target_link_libraries(ie_canvas_tests PRIVATE ie_core)
+  target_compile_options(ie_canvas_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME canvas_modes COMMAND ie_canvas_tests)
 endif()
 
 # ---- app ----
