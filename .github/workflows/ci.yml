@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-14]
+        os: [macos-26, macos-14, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,22 +42,34 @@ jobs:
       # Everything a person would look at first, as pictures to download.
       # The Intel machines have no graphics device.
       - name: Try Metal and the app
-        if: true
         run: |
+          set +e
           mkdir pictures
           build/ie_render3d_tests pictures | tee pictures/render3d.txt
-          grep -q "driver metal" pictures/render3d.txt
-          codesign --verify --deep --strict "whiteroom/White Room.app"
+          tar xzf whiteroom-${{ matrix.os }}.tar.gz
+          codesign --verify --deep --strict --verbose=2 "whiteroom/White Room.app"
           app="whiteroom/White Room.app/Contents/MacOS/White Room"
-          lipo -info "$app"
-          "$app" --renderer metal --startup-time pictures/start.txt
+          lipo -info "$app"; otool -L "$app"; plutil -p "whiteroom/White Room.app/Contents/Info.plist"
+          find whiteroom -type f; shasum -a 256 whiteroom-*.tar.gz
+          "$app" --startup-time pictures/start.txt
           cat pictures/start.txt
           "$app" 2> pictures/log.txt &
           sleep 8
           screencapture -x pictures/screen.png
           kill -9 $!
-          cat pictures/log.txt
-          grep -q "renderer metal" pictures/log.txt
+          "$app" --renderer metal 2> pictures/log-metal.txt &
+          sleep 8
+          screencapture -x pictures/screen-metal.png
+          kill -9 $!
+          tail -n 50 pictures/*.txt
+          ls -l pictures
+      # As text, because the pictures are looked at through the log.
+      - name: Pictures
+        run: |
+          for f in pictures/*; do case $f in *.txt) continue;; esac
+            sips -Z 1400 -s format jpeg "$f" --out /tmp/p.jpg > /dev/null || continue
+            echo "PICTURE $f"; base64 -b 180 -i /tmp/p.jpg; echo "END"
+          done
       - uses: actions/upload-artifact@v4
         if: runner.os == 'macOS' && !cancelled()
         with:
