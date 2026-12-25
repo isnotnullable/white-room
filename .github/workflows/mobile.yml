@@ -45,27 +45,32 @@ jobs:
         if: ${{ !cancelled() }}
         with: { name: pictures-android, path: pictures }
 
-  ios:
+  ios-simulator:
     runs-on: macos-15-intel              # the ones with Apple silicon are often all taken
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Build for the simulator
+      - name: Build
         run: |
           cmake -S . -B sim -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 -DIE_BUILD_TESTS=OFF
-          cmake --build sim --config Release --target whiteroom -- -quiet CODE_SIGNING_ALLOWED=NO
-      - name: Build for a phone
+          cmake --build sim --config Debug --target whiteroom -- -quiet CODE_SIGNING_ALLOWED=NO
+      - name: Try it on a simulated phone
+        run: tests/phone/ios.sh sim/Debug-iphonesimulator/WhiteRoom.app pictures
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: pictures-ios, path: pictures }
+
+  ios:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
         run: |
-          cmake -S . -B phone -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DIE_BUILD_TESTS=OFF
+          cmake -S . -B phone -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DIE_BUILD_TESTS=OFF
           cmake --build phone --config Release --target whiteroom -- -quiet CODE_SIGNING_ALLOWED=NO
           mkdir Payload && cp -R phone/Release-iphoneos/WhiteRoom.app Payload/
           zip -qr whiteroom-unsigned.ipa Payload
       - uses: actions/upload-artifact@v4
         with: { name: whiteroom-ios-unsigned, path: whiteroom-unsigned.ipa, if-no-files-found: error }
-      - name: Try it on a simulated phone
-        run: tests/phone/ios.sh sim/Release-iphonesimulator/WhiteRoom.app pictures
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with: { name: pictures-ios, path: pictures }

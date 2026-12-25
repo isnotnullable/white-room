@@ -27,6 +27,9 @@ bool mobile_export(SDL_Window *win, const char *path, const char *mime);
 /* Leave the app without ending it, like the home button. */
 void mobile_leave(SDL_Window *win);
 
+/* Unsaved work is safe: the system may end the app now. */
+void mobile_kept(void);
+
 /* Small secrets, encrypted by the system. iPhone uses the keychain through
  * secrets.c instead. */
 bool mobile_secret_save(const char *name, const char *value);      /* value NULL deletes */

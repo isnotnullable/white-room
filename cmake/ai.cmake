@@ -57,7 +57,7 @@ if(IOS)
   endif()
   target_link_libraries(ie_infer PUBLIC ${CMAKE_BINARY_DIR}/ort/onnxruntime.xcframework
     "-weak_framework CoreML" "-framework CoreFoundation" "-framework Foundation" "-framework Network"
-    "-framework Security" "-framework SystemConfiguration" "-framework UIKit" c++)
+    "-framework Security" "-framework SystemConfiguration" "-framework UIKit" c++ sqlite3 z)
 endif()
 configure_file(data/ai_models.json ${CMAKE_BINARY_DIR}/ai_models.json COPYONLY)
 

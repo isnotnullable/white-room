@@ -191,6 +191,7 @@ const char *mobile_data_dir(void) {
     return dir;
 }
 
+void mobile_kept(void) {}
 void mobile_leave(SDL_Window *win) { (void)win; }       /* there is no back button */
 
 /* secrets.c uses the keychain here. */

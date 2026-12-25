@@ -7,7 +7,7 @@
 #include "ie/ie_http.h"
 
 static jclass   g_class, g_http;         /* global references; app threads cannot look classes up */
-static jmethodID g_pick, g_export, g_leave, g_save, g_load, g_open, g_status, g_read, g_close, g_stop, g_error;
+static jmethodID g_pick, g_export, g_leave, g_kept, g_save, g_load, g_open, g_status, g_read, g_close, g_stop, g_error;
 static Uint32   g_event;
 static char     g_dir[1024];
 
@@ -105,6 +105,7 @@ void mobile_init(void) {
     g_class = (jclass)(*e)->NewGlobalRef(e, c);
     g_pick = (*e)->GetStaticMethodID(e, c, "pick", "()V");
     g_export = (*e)->GetStaticMethodID(e, c, "export", "([B[B)Z");
+    g_kept = (*e)->GetStaticMethodID(e, c, "kept", "()V");
     g_leave = (*e)->GetStaticMethodID(e, c, "leave", "()V");
     g_save = (*e)->GetStaticMethodID(e, c, "secretSave", "([B[B)Z");
     g_load = (*e)->GetStaticMethodID(e, c, "secretLoad", "([B)[B");
@@ -173,6 +174,7 @@ bool mobile_export(SDL_Window *win, const char *path, const char *mime) {
     return !threw(e) && ok;
 }
 
+void mobile_kept(void) { JNIEnv *e = env(); (*e)->CallStaticVoidMethod(e, g_class, g_kept); threw(e); }
 void mobile_leave(SDL_Window *win) { (void)win; JNIEnv *e = env(); (*e)->CallStaticVoidMethod(e, g_class, g_leave); threw(e); }
 
 bool mobile_secret_save(const char *name, const char *value) {

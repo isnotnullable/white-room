@@ -10,6 +10,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Process;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -29,6 +30,7 @@ import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLSurface;
 
 /** The window, and what src/mobile/mobile_android.c asks of the system. */
 public final class WhiteRoomActivity extends SDLActivity {
@@ -37,6 +39,7 @@ public final class WhiteRoomActivity extends SDLActivity {
     private static WhiteRoomActivity self;
     private static File exporting;
     private static boolean used, ready, picking;
+    private static volatile boolean keeping;    // unsaved work is being written
     private static String waiting;          // came in before the native side was up
 
     static native void picked(byte[] path, boolean failed);
@@ -61,12 +64,29 @@ public final class WhiteRoomActivity extends SDLActivity {
         if (state == null) take(sent);
     }
 
+    @Override protected SDLSurface createSDLSurface(Context c) {
+        SDLSurface s = super.createSDLSurface(c);
+        s.setDefaultFocusHighlightEnabled(false);       // a tint over everything once a key was pressed
+        return s;
+    }
+
     @Override protected void onNewIntent(Intent sent) {
         super.onNewIntent(sent);
         take(sent);
     }
 
+    @Override protected void onPause() {
+        keeping = ready;
+        super.onPause();
+    }
+
+    /** The native side has put unsaved work away. */
+    static void kept() { keeping = false; }
+
     @Override protected void onDestroy() {
+        // SDL waits a second for the native side, which is too short for a large
+        // picture. The system allows ten.
+        for (long end = SystemClock.uptimeMillis() + 8000; keeping && SystemClock.uptimeMillis() < end; ) SystemClock.sleep(20);
         if (self == this) self = null;
         boolean over = isFinishing();
         super.onDestroy();

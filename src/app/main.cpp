@@ -1607,6 +1607,7 @@ static bool SDLCALL app_moved(void *user, SDL_Event *e) {
     if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND || e->type == SDL_EVENT_TERMINATING) {
         touch_reset(&a->fingers);
         if (!a->drawing) keep(a);
+        mobile_kept();
         a->asleep = true;
     } else if (e->type == SDL_EVENT_DID_ENTER_FOREGROUND) a->asleep = false;
     return true;
