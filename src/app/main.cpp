@@ -1478,7 +1478,7 @@ int main(int argc, char **argv) {
         }
         if (a->save_path) { write_now(a); frames = 3; }
         if (!time_to && autosave_due() && !ie_doc_in_stroke(a->doc)) {
-            if (!autosave_busy()) matws_flush(a->material, a->doc);
+            if (!autosave_busy() && !ed_pending(a->ed)) matws_flush(a->material, a->doc);
             /* While the user is asked whether to save, the file is not touched. */
             const char *text = autosave_tick(a->doc, a->path, file_keeps_all(a) && a->next == NEXT_NONE, a->simplified);
             if (text) { set_status(a, "%s", text); frames = SDL_max(frames, 1); }

@@ -255,8 +255,7 @@ const char *autosave_tick(ie_doc *d, const char *path, bool whole, bool simplifi
         g.hurry = false;
         g.last = SDL_GetTicks();
         const ie_doc_state state = ie_doc_state_now(d);
-        const bool settled = ie_doc_state_is(d, &state);
-        const bool to_file = set->autosave_file && path && whole && g.file_ok && settled && !ie_doc_lifted(d);
+        const bool to_file = set->autosave_file && path && whole && g.file_ok && !ie_doc_lifted(d);
         if (!ie_doc_modified(d)) {         /* undone back to what the file holds */
             if (set->autosave) autosave_forget();
         } else if (to_file || (set->autosave && !(g.copied && ie_doc_state_is(d, &g.state)))) {

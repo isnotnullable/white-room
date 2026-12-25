@@ -1033,7 +1033,7 @@ ie_doc_state ie_doc_state_now(const ie_doc *d) {
 }
 
 bool ie_doc_state_is(const ie_doc *d, const ie_doc_state *s) {
-    return !d->stroke && !d->preview_open && ie_undo_state_id(d->undo) == s->id && d->local_only == s->local_only && d->dpi == s->dpi;
+    return ie_undo_state_id(d->undo) == s->id && d->local_only == s->local_only && d->dpi == s->dpi;
 }
 
 void ie_doc_mark_saved_as(ie_doc *d, const ie_doc_state *s) {
@@ -1076,8 +1076,9 @@ ie_doc *ie_doc_snapshot(const ie_doc *d) {
     c->local_only = d->local_only;
     c->cam = d->cam;
     bool ok = !d->space || space_clone(c->space, d->space);
-    for (int i = 0; ok && i < d->list.count; i++) ok = item_copy(&c->list, &d->list.items[i]);
-    c->list.active = d->list.active;
+    const layer_list *from = d->preview_open ? &d->preview_before : &d->list;
+    for (int i = 0; ok && i < from->count; i++) ok = item_copy(&c->list, &from->items[i]);
+    c->list.active = from->active;
     for (int i = 0; ok && i < d->extra.count; i++)
         ok = ie_doc_load_attachment(c, d->extra.items[i].name, d->extra.items[i].blob->data, d->extra.items[i].blob->len);
     if (!ok) { ie_doc_free(c); return NULL; }

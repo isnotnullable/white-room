@@ -428,6 +428,13 @@ static void test_snapshot(void) {
     CHECK(!ie_doc_state_is(d, &state) && !same(d, want) && same(s, want));
     ie_doc_mark_saved_as(d, &state);
     CHECK(ie_doc_modified(d) && ie_doc_undo(d) && !ie_doc_modified(d));
+    /* What is only a preview is left out, and stays open. */
+    ie_layer_props p = *ie_doc_layer(d, 2);
+    p.visible = false;
+    CHECK(ie_doc_preview_props(d, 2, &p) && ie_doc_state_is(d, &state) && !same(d, want));
+    ie_doc *q = ie_doc_snapshot(d);
+    CHECK(q && same(q, want) && ie_doc_modified(d));
+    ie_doc_free(q);
     ie_doc_free(d);                                      /* the snapshot outlives it */
 
     ie_buf copy = { 0 }, whole = { 0 };
