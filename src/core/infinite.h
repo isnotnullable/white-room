@@ -55,12 +55,19 @@ bool space_pick(ie_doc *d, int x, int y, uint8_t rgba[4]);
  * lives at the view's level; resolve carries it to the finer tiles underneath
  * and averages the result into the coarser ones. The selection limits it. */
 typedef struct space_paint space_paint;
-space_paint *space_paint_new(ie_doc *d, layer_px *px, bool clone);
+/* keep: hold on to the pixels from before the stroke, for a clone, smudge or heal. */
+space_paint *space_paint_new(ie_doc *d, layer_px *px, bool keep);
 void         space_paint_free(space_paint *p);
 void         space_paint_shade(space_paint *p, doc_shade_fn shade, void *user);
 /* A16 coverage of the tile at (tx, ty) from the anchor. Marks [x0,x1) x [y0,y1) dirty. */
 uint16_t    *space_paint_cover(space_paint *p, int64_t tx, int64_t ty, int x0, int y0, int x1, int y1);
 void         space_paint_resolve(space_paint *p, const ie_brush *b);
+/* For retouch.c, see there. After space_paint_works the colours to paint with are
+ * the work tiles, and everything covered so far is painted again. */
+void         space_paint_works(space_paint *p);
+uint8_t     *space_paint_work(space_paint *p, int64_t tx, int64_t ty);
+const uint8_t *space_paint_before(space_paint *p, int64_t tx, int64_t ty, uint8_t *buf);
+void         space_paint_covered(space_paint *p, int64_t tx, int64_t ty, uint8_t *in);
 
 /* In paint.c: paint out[x0,x1) x [y0,y1) over `base`, whole tiles. Pixel (x, y)
  * uses coverage pixel (cx + (x >> k), cy + (y >> k)). */
@@ -72,6 +79,8 @@ typedef struct paint_in {
     const uint8_t  *colour;      /* RGBA8 instead of the brush's colour, or NULL */
     bool            own_colour;  /* laid out like out[], not like cov[] */
     const uint8_t  *sel;         /* A8 like out[], or NULL for everything */
+    ie_format       fmt;         /* brushes with a mode: of the layer and of colour[] */
+    ie_channel      ch;
 } paint_in;
 void paint_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0, int y0, int x1, int y1);
 

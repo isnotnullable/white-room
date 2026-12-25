@@ -50,8 +50,12 @@ static const struct { const char *name, *key, *help; } TOOLS[TOOL_COUNT] = {
     { "Transform", "T", "Scale, turn and move the layer or the selected pixels" },
     { "Crop",      "C", "Cut the image down to a rectangle" },
     { "Gradient",  "D", "Drag out a blend between two colours" },
-    { "Clone",     "S", "Paint with pixels from another place. Alt+click sets the place" },
     { "Text",      "X", "Write text, or click a text to change it" },
+    { "Clone",     "S", "Paint with pixels from another place. Alt+click sets the place" },
+    { "Heal",      "J", "Paint over spots and scratches to replace them with fitting texture" },
+    { "Smudge",    "M", "Drag the picture along, like a finger through wet paint" },
+    { "Dodge",     "Y", "Make parts of the picture lighter" },
+    { "Burn",      "N", "Make parts of the picture darker" },
     { "AI mask", "K", "Mark the area that the AI tools should replace" },
 };
 static const char *const BLENDS[IE_BLEND_COUNT] = { "Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten" };
@@ -459,7 +463,7 @@ static void canvas_press(App *a, const SDL_MouseButtonEvent *b, float pressure) 
         return;
     }
     if (b->button != SDL_BUTTON_LEFT || a->panning) return;
-    if (a->tool == TOOL_PICKER || (edit_tool(a->tool) != ED_CLONE && (SDL_GetModState() & SDL_KMOD_ALT))) {
+    if (a->tool == TOOL_PICKER || (edit_tool(a->tool) != ED_CLONE && edit_tool(a->tool) != ED_HEAL && (SDL_GetModState() & SDL_KMOD_ALT))) {
         a->picking = true;
         pick_at(a, b->x, b->y);
         return;
@@ -488,6 +492,10 @@ static void canvas_press(App *a, const SDL_MouseButtonEvent *b, float pressure) 
     if (endless(a)) b2.size = (float)(b2.size / canvas_zoom(a->view, a->doc));   /* a size on screen */
     matws_before_stroke(a->material, a->doc);
     ie_doc_stroke_begin(a->doc, &b2, x, y, pressure);
+}
+
+static void end_stroke(App *a) {
+    if (!ie_doc_stroke_end(a->doc)) show_error(a, "Healing failed: out of memory. Try a shorter stroke.");
 }
 
 static void resize_brush(App *a, float dir) {
@@ -576,6 +584,7 @@ static void key_down(App *a, const SDL_KeyboardEvent *e) {
     case SDLK_H: pick_tool(a, TOOL_PAN); break;
     case SDLK_K: pick_tool(a, TOOL_MASK); break;
     case SDLK_R: case SDLK_O: case SDLK_L: case SDLK_W: case SDLK_V: case SDLK_T: case SDLK_C: case SDLK_D: case SDLK_S: case SDLK_X:
+    case SDLK_J: case SDLK_M: case SDLK_Y: case SDLK_N:
         for (int i = TOOL_EDIT; i < TOOL_COUNT; i++) if (TOOLS[i].key[0] - 'A' + 'a' == (int)e->key) pick_tool(a, (Tool)i);
         break;
     case SDLK_LEFTBRACKET: resize_brush(a, -1.0f); break;
@@ -615,7 +624,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         /* The button release may never arrive. Keep what was painted. */
-        ie_doc_stroke_end(a->doc);
+        end_stroke(a);
         if (ed_dragging(a->ed)) ed_release(a->ed);
         a->panning = a->picking = a->masking = a->space = false;
         break;
@@ -659,7 +668,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     }
     case SDL_EVENT_MOUSE_BUTTON_UP:
-        if (e->button.button == SDL_BUTTON_LEFT) { ie_doc_stroke_end(a->doc); if (ed_dragging(a->ed)) ed_release(a->ed);
+        if (e->button.button == SDL_BUTTON_LEFT) { end_stroke(a); if (ed_dragging(a->ed)) ed_release(a->ed);
             if (a->picking && a->sampling) pick_tool(a, a->sample_back);
             a->picking = a->masking = false; }
         if (e->button.button == SDL_BUTTON_LEFT || e->button.button == SDL_BUTTON_MIDDLE) a->panning = false;
@@ -770,8 +779,8 @@ static void tool_panel(App *a) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(st.ItemSpacing.x, SDL_floorf(st.ItemSpacing.y * 0.4f)));
     for (int i = 0; i < TOOL_COUNT; i++) {
         const bool on = a->tool == i;
-        /* Painting, looking, selecting, changing, adding, AI. */
-        if (i == TOOL_PICKER || i == TOOL_EDIT || edit_tool((Tool)i) == ED_MOVE || edit_tool((Tool)i) == ED_GRADIENT || i == TOOL_MASK)
+        /* Painting, looking, selecting, changing, adding, retouching, AI. */
+        if (i == TOOL_PICKER || i == TOOL_EDIT || edit_tool((Tool)i) == ED_MOVE || edit_tool((Tool)i) == ED_GRADIENT || edit_tool((Tool)i) == ED_CLONE || i == TOOL_MASK)
             ImGui::Dummy(ImVec2(0, st.ItemSpacing.y));
         theme_push_choice(on);
         const char *off = tool_problem(a, (Tool)i);
@@ -796,7 +805,7 @@ static void colour_and_brush(App *a) {
     ImGui::SeparatorText("Colour");
     const Tool shown = a->sampling ? a->sample_back : a->tool;
     const EditTool et = edit_tool(shown);
-    const bool opacity_used = shown == TOOL_BRUSH || shown == TOOL_ERASER || shown == TOOL_FILL || et == ED_GRADIENT || et == ED_CLONE;
+    const bool opacity_used = shown == TOOL_BRUSH || shown == TOOL_ERASER || shown == TOOL_FILL || et == ED_GRADIENT || et == ED_CLONE || et == ED_HEAL;
     if (colour_panel(&a->colours, a->colour, &a->brush.opacity, opacity_used, a->tool == TOOL_PICKER)) {
         if (a->tool == TOOL_PICKER) { if (a->sampling) pick_tool(a, a->sample_back); }
         else {
@@ -1069,7 +1078,7 @@ static void popups(App *a) {
         static const char *const KEYS[][2] = {
             { "B  E  G  I  H", "Brush, eraser, fill, picker, pan" },
             { "R  O  L  W", "Select: rectangle, ellipse, lasso, wand" }, { "V  T  C", "Move, transform, crop" },
-            { "D  S  X  K", "Gradient, clone, text, AI mask" }, { "Shift, " KEY_CTRL, "Add to, subtract from the selection" },
+            { "D  X  K", "Gradient, text, AI mask" }, { "S  J  M  Y  N", "Clone, heal, smudge, dodge, burn" }, { "Shift, " KEY_CTRL, "Add to, subtract from the selection" },
             { KEY_CTRL "+A, D, Shift+I", "Select all, none, invert" }, { KEY_CTRL "+C, X, V", "Copy, cut, paste as layer" },
             { KEY_CTRL "+J, " KEY_CTRL "+G", "Copy to new layer, group" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
@@ -1180,7 +1189,7 @@ static bool frame(App *a, bool show = true) {
     ed_update(a->ed, !a->popup_open && a->dialog == DIALOG_NONE && !a->save_path && !matws_waiting(a->material));
     ed_overlay(a->ed, a->mx, a->my, over);
     if ((over || ie_doc_in_stroke(a->doc)) && !a->panning &&
-        (a->tool == TOOL_BRUSH || a->tool == TOOL_ERASER || a->tool == TOOL_MASK || edit_tool(a->tool) == ED_CLONE)) {
+        (a->tool == TOOL_BRUSH || a->tool == TOOL_ERASER || a->tool == TOOL_MASK || ed_strokes(edit_tool(a->tool)))) {
         /* Outline of the brush, dark and light so it shows on any colour. */
         const float r = (float)(a->brush.size * 0.5 * (endless(a) ? 1.0 : canvas_zoom(a->view, a->doc))) / k;
         ImDrawList *dl = ImGui::GetBackgroundDrawList();

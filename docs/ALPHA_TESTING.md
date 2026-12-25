@@ -45,8 +45,7 @@ list show when the graphics card took over.
 8. Resize and turn a layer or a selection with Transform (T). Enter applies,
    Esc goes back.
 9. Crop (C), and try Image size, Canvas size and the turns in the Image menu.
-10. Draw a gradient (D), clone from another spot (S, Alt+click sets the spot),
-   and write text (X). Click a text again to change it. The font list shows each
+10. Draw a gradient (D) and write text (X). Click a text again to change it. The font list shows each
    name in its own font. Point at one to see all its characters, and turn the
    mouse wheel with Shift held for the next page.
 11. Add an adjustment layer (curves, levels, hue and others) with Adjust. With a
@@ -71,6 +70,13 @@ list show when the graphics card took over.
    menus to move the window or snap it to a side, double-click it to maximize,
    right-click it for the window menu, and pull the edges to resize. On Windows
    11, pointing at the maximize button should offer the snap layouts.
+
+19. Retouch a photo. Heal (J): paint over a spot, a wire or a scratch, a little
+   wider than it is. The red marks turn into texture from nearby when you let go.
+   If it picks the wrong place, undo and Alt+click a better one; Source goes back
+   to automatic. Smudge (M) drags the picture along. Dodge (Y) lightens and burn
+   (N) darkens; choose shadows, midtones or highlights. Clone (S) copies from
+   the place you Alt+click, without fitting it in.
 
 ## Materials and shaders
 
@@ -132,7 +138,11 @@ File > New offers three, and the Image menu changes an open image.
   it uses another one.
 - Turning, stretching or painting on a text needs pixels: the editor turns it
   into pixels or asks you to.
-- Clone reads the active layer only.
+- Clone and heal read the active layer only.
+- Heal copies from one place for each piece of a stroke. Where lines or patterns
+  must meet, choose the place yourself. Very large strokes take some seconds.
+- On an infinite canvas heal and smudge work on the picture as you see it: finer
+  detail under the brush becomes as coarse as the view.
 - Copy and paste work inside the editor, not with other programs.
 - While you transform a layer, it is shown on top of the layers above it. The
   applied result is in the right order.

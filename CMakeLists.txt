@@ -36,6 +36,7 @@ add_library(ie_core STATIC
   src/core/coords.c
   src/core/doc.c
   src/core/paint.c
+  src/core/retouch.c
   src/core/infinite.c
   src/core/infinite_edit.c
   src/core/infinite_io.c
@@ -125,6 +126,10 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_edit_tests PRIVATE ie_core)
   target_compile_options(ie_edit_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME editing_tools COMMAND ie_edit_tests)
+  add_executable(ie_retouch_tests tests/test_retouch.c)
+  target_link_libraries(ie_retouch_tests PRIVATE ie_core)
+  target_compile_options(ie_retouch_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME retouching COMMAND ie_retouch_tests)
   add_executable(ie_format_tests tests/test_formats.c)
   target_link_libraries(ie_format_tests PRIVATE ie_core)
   target_compile_options(ie_format_tests PRIVATE ${IE_WARNINGS})
@@ -138,7 +143,7 @@ if(IE_BUILD_TESTS)
   target_compile_options(ie_wheel_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME colour_wheel COMMAND ie_wheel_tests)
   if(MINGW)                                # the SVG reader is C++
-    foreach(t ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_format_tests ie_print_tests ie_wheel_tests ie_ai_tests)
+    foreach(t ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_retouch_tests ie_format_tests ie_print_tests ie_wheel_tests ie_ai_tests)
       target_link_options(${t} PRIVATE -static)
     endforeach()
   endif()

@@ -141,6 +141,8 @@ bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel
 layer_px *doc_compose_px(ie_doc *d, int lo, int hi, bool clip, ie_channel ch);
 
 /* paint.c */
+/* Turn the T * T bytes of a mask at px into opaque grey RGBA8, in place. */
+void doc_grey_out(uint8_t *px);
 void doc_stroke_free(ie_doc *d);
 /* Mark in hit[] (w*h, zeroed) the pixels of img connected to (x, y), across
  * the edges too if `wrap`. */

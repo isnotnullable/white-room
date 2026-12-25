@@ -3,13 +3,13 @@
 A clean-room, MIT-licensed raster image editor for Windows, Linux and macOS.
 
 **Status: 0.16.1-alpha.** You can open an image, paint, select, move and
-transform, crop and resize, write text, work with layers, groups, masks and
-adjustment layers, undo, and save. Canvases can have a fixed size, repeat
-without seams, or be infinite. AI models fill, extend and upscale pictures,
-remove backgrounds and make textures and texture maps. A workspace for game
-materials shows them on a 3D model, with shaders you write yourself. See
-[docs/ALPHA_TESTING.md](docs/ALPHA_TESTING.md) for what to try and the known
-limits.
+transform, crop and resize, heal, smudge, dodge and burn, write text, work with
+layers, groups, masks and adjustment layers, undo, and save. Canvases can have
+a fixed size, repeat without seams, or be infinite. AI models fill, extend and
+upscale pictures, remove backgrounds and make textures and texture maps. A
+workspace for game materials shows them on a 3D model, with shaders you write
+yourself. See [docs/ALPHA_TESTING.md](docs/ALPHA_TESTING.md) for what to try
+and the known limits.
 
 - AI models run in a separate process: open models on this computer, open
   models on a server you choose, or a vendor's service with your own key. See

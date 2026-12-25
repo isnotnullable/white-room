@@ -30,6 +30,16 @@ typedef struct ie_layer_props {
     ie_adjust adjust;                  /* adjustment layers */
 } ie_layer_props;
 
+typedef enum ie_brush_mode {
+    IE_BRUSH_PAINT = 0,
+    IE_BRUSH_DODGE,            /* lighter */
+    IE_BRUSH_BURN,             /* darker */
+    IE_BRUSH_SMUDGE,           /* drag the picture along; opacity is how far it goes */
+    IE_BRUSH_HEAL              /* replace with fitting texture, when the stroke ends */
+} ie_brush_mode;
+
+typedef enum ie_tones { IE_TONES_MID = 0, IE_TONES_SHADOWS, IE_TONES_HIGHLIGHTS } ie_tones;
+
 typedef struct ie_brush {
     float   size;              /* diameter in document pixels, >= 1 */
     float   hardness;          /* 0 = soft, 1 = hard edge */
@@ -40,6 +50,12 @@ typedef struct ie_brush {
     uint8_t rgb[3];            /* sRGB */
     bool    clone;             /* copy pixels from (clone_dx, clone_dy) away instead of using rgb */
     int     clone_dx, clone_dy;
+    /* Retouching. Heal takes its texture from (clone_dx, clone_dy) away if clone
+     * is set, or else looks for a good place, and shows rgb while it waits for
+     * the end of the stroke. It works on pixels only, the others also on masks. */
+    ie_brush_mode mode;
+    ie_tones      tones;       /* dodge and burn: what they change most */
+    bool          keep_colour; /* dodge and burn: change the brightness, not the hue */
 } ie_brush;
 
 bool        ie_doc_size_ok(int64_t w, int64_t h);
@@ -119,7 +135,8 @@ void        ie_doc_set_dpi(ie_doc *d, double dpi);         /* out of range count
 /* ---- painting on the active layer ---- */
 bool        ie_doc_stroke_begin(ie_doc *d, const ie_brush *b, double x, double y, float pressure);
 void        ie_doc_stroke_to(ie_doc *d, double x, double y, float pressure);
-void        ie_doc_stroke_end(ie_doc *d);
+/* False when memory ran out while healing; the layer is then as it was before. */
+bool        ie_doc_stroke_end(ie_doc *d);
 void        ie_doc_stroke_cancel(ie_doc *d);
 bool        ie_doc_in_stroke(const ie_doc *d);
 
