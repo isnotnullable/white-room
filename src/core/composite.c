@@ -7,6 +7,7 @@
 #include "ie/ie_composite.h"
 
 #include <math.h>
+#include <string.h>
 
 float ie_srgb_to_linear(float v) {
     return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f);
@@ -62,6 +63,50 @@ void ie_f32_to_rgba8(uint8_t *dst, const float *src, size_t npix) {
             dst[i * 4 + (size_t)c] = enc[(int)(v * 65535.0f + 0.5f)];
         }
         dst[i * 4 + 3] = (uint8_t)lrintf(a * 255.0f);
+    }
+}
+
+const float *ie_srgb16_to_linear_table(void) {
+    static float lut[65536];
+    static bool ready = false;
+    if (!ready) {
+        for (int i = 0; i < 65536; i++) lut[i] = ie_srgb_to_linear((float)i / 65535.0f);
+        ready = true;
+    }
+    return lut;
+}
+
+/* Straight lines between points spaced like floats are: 256 to each doubling,
+ * from 2^-9 up. That is within 0.05 of a step of the exact curve; what is
+ * darker lies on the curve's own straight part. */
+#define ENC_SEGS (9 * 256)
+uint16_t ie_linear_to_srgb16(float v) {
+    static float lut[ENC_SEGS + 1];
+    static bool ready = false;
+    if (!ready) {
+        for (int i = 0; i <= ENC_SEGS; i++)
+            lut[i] = ie_linear_to_srgb(ldexpf(1.0f + (float)(i & 255) / 256.0f, (i >> 8) - 9)) * 65535.0f + 0.5f;
+        ready = true;
+    }
+    if (!(v > 0.0031308f)) return v > 0.0f ? (uint16_t)(v * (12.92f * 65535.0f) + 0.5f) : 0;
+    if (v >= 1.0f) return 65535;
+    uint32_t bits;
+    memcpy(&bits, &v, 4);
+    const uint32_t at = bits - (118u << 23);                 /* 118 is the exponent of 2^-9 */
+    const uint32_t i = at >> 15;
+    return (uint16_t)(lut[i] + (lut[i + 1] - lut[i]) * ((float)(at & 0x7FFF) / 32768.0f));
+}
+
+void ie_rgba_convert(ie_format to, void *dst, ie_format from, const void *src, size_t npix) {
+    if (to == from) { memcpy(dst, src, npix * ie_format_bpp(to)); return; }
+    if (to == IE_FMT_RGBA16) {
+        const uint8_t *s = (const uint8_t *)src;
+        uint16_t *o = (uint16_t *)dst;
+        for (size_t i = 0; i < npix * 4; i++) o[i] = ie_to16(s[i]);
+    } else {
+        const uint16_t *s = (const uint16_t *)src;
+        uint8_t *o = (uint8_t *)dst;
+        for (size_t i = 0; i < npix * 4; i++) o[i] = ie_to8(s[i]);
     }
 }
 

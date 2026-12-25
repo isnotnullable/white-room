@@ -48,6 +48,11 @@ void        ie_doc_free(ie_doc *d);
 int         ie_doc_width(const ie_doc *d);
 int         ie_doc_height(const ie_doc *d);
 
+/* How finely colours are stored: IE_FMT_RGBA8 or IE_FMT_RGBA16, the same for
+ * all layers. Masks and selections always have 8 bits. Functions here that take
+ * or give RGBA8 convert as needed; the ones ending in _px take a format. */
+ie_format   ie_doc_format(const ie_doc *d);
+
 /* ---- layers ---- */
 int                   ie_doc_layer_count(const ie_doc *d);
 const ie_layer_props *ie_doc_layer(const ie_doc *d, int i);
