@@ -5,6 +5,7 @@
  * holds references to layers, so a snapshot costs a few hundred bytes and one
  * command type covers add, delete, reorder, merge and property changes. */
 #include "infinite.h"
+#include "infinite_io.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -1023,9 +1024,71 @@ void ie_doc_mark_saved(ie_doc *d) {
     d->saved_dpi = d->dpi;
 }
 
+ie_doc_state ie_doc_state_now(const ie_doc *d) {
+    ie_doc_state s;
+    s.id = ie_undo_state_id(d->undo);
+    s.dpi = d->dpi;
+    s.local_only = d->local_only;
+    return s;
+}
+
+bool ie_doc_state_is(const ie_doc *d, const ie_doc_state *s) {
+    return !d->stroke && !d->preview_open && ie_undo_state_id(d->undo) == s->id && d->local_only == s->local_only && d->dpi == s->dpi;
+}
+
+void ie_doc_mark_saved_as(ie_doc *d, const ie_doc_state *s) {
+    d->saved_id = s->id;
+    d->saved_local_only = s->local_only;
+    d->saved_dpi = s->dpi;
+}
+
 void ie_doc_mark_unsaved(ie_doc *d) { d->saved_id = UINT64_MAX; }
 
 void ie_doc_set_undo_budget(ie_doc *d, size_t bytes) { ie_undo_set_budget(d->undo, bytes); }
+
+/* ---- snapshots ----
+ * Only the count of references to a tile can be changed from two threads. The
+ * counts of layers, texts and attachments cannot, so those are copied. */
+
+static bool item_copy(layer_list *l, const layer_item *from) {
+    layer_item it = *from;
+    it.text = NULL;
+    it.mask = NULL;
+    it.px = px_copy(from->px);
+    bool ok = it.px != NULL;
+    if (ok && from->mask) ok = (it.mask = px_copy(from->mask)) != NULL;
+    if (ok && from->text && (ok = (it.text = (layer_text *)malloc(sizeof *it.text)) != NULL)) {
+        *it.text = *from->text;
+        it.text->refs = 1;
+    }
+    if (ok && doc_list_insert(l, l->count, &it)) return true;
+    doc_item_unref(&it);
+    return false;
+}
+
+ie_doc *ie_doc_snapshot(const ie_doc *d) {
+    if (d->stroke) return NULL;
+    ie_doc *c = d->space ? ie_doc_new_infinite(d->paper) : ie_doc_new(d->w, d->h);
+    if (!c) return NULL;
+    c->wrap = d->wrap;
+    c->channel = d->channel;
+    c->dpi = d->dpi;
+    c->local_only = d->local_only;
+    c->cam = d->cam;
+    bool ok = !d->space || space_clone(c->space, d->space);
+    for (int i = 0; ok && i < d->list.count; i++) ok = item_copy(&c->list, &d->list.items[i]);
+    c->list.active = d->list.active;
+    for (int i = 0; ok && i < d->extra.count; i++)
+        ok = ie_doc_load_attachment(c, d->extra.items[i].name, d->extra.items[i].blob->data, d->extra.items[i].blob->len);
+    if (!ok) { ie_doc_free(c); return NULL; }
+    doc_invalidate_all(c);
+    ie_doc_mark_saved(c);
+    /* Fill the tables that encoding shares with other threads now, on this one. */
+    for (int i = 0; i < c->list.count; i++)
+        if (c->list.items[i].kind == IE_LAYER_ADJUST) ie_adjust_free(ie_adjust_prepare(&c->list.items[i].props.adjust));
+    (void)ie_io_crc32(c->paper, 0);
+    return c;
+}
 
 /* ---- reading the result ---- */
 

@@ -25,6 +25,21 @@ On Windows the first pictures are drawn without the graphics card, because its
 driver takes longer to load than the rest of the program. The last lines of the
 list show when the graphics card took over.
 
+## Autosave and recovery
+
+While you have unsaved changes, White Room keeps a recovery copy of them, by
+default every 2 minutes. It is made in the background, and your own files are not
+touched. After a crash or a power cut, the next start offers what was left. You
+can open or delete each copy, or leave it for later under File > Recover unsaved
+work. A recovered picture has its layers, but not its undo history. Copies are
+deleted when you save or choose "Don't save", and unopened ones after 30 days.
+
+Edit > Settings (Ctrl+,) changes how often copies are made, where they are kept
+and for how long, or turns them off. It can also save to the file itself at the
+same times, for pictures whose file type keeps everything. That replaces your
+file without asking, so it is off at first. If another program changes the file
+in the meantime, White Room leaves it alone and keeps a recovery copy instead.
+
 ## What to try
 
 1. Open a photo (PNG, JPEG, WebP, TIFF, PSD, GIF, BMP, TGA, SVG or a raw photo),
@@ -163,7 +178,6 @@ File > New offers three, and the Image menu changes an open image.
 - 8 bits per channel. Colour profiles and photo metadata are dropped on save.
 - Saving a large image blocks the window for some seconds.
 - Layer names outside Latin scripts show as question marks, but save correctly.
-- There is no autosave.
 - Colours mix in linear light, so half-transparent paint looks lighter than in
   editors that mix in sRGB.
 - Other programs open the `.ora` files, but ignore masks, adjustment layers and
