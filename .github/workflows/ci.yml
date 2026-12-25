@@ -33,6 +33,16 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+      # What the 3D view hands to Metal, through Apple's own compiler.
+      - name: Shaders
+        if: runner.os == 'macOS'
+        run: |
+          mkdir msl
+          build/ie_metal_tests msl
+          for f in msl/*.metal; do
+            xcrun -sdk macosx metal -mmacosx-version-min=11.0 -Werror -Wno-unused-variable -c "$f" -o /tmp/x.air && echo "ok $f" || touch msl/failed
+          done
+          test ! -e msl/failed
       - name: Package
         shell: bash
         # A tar file, because artifact uploads drop the executable permission.
@@ -40,13 +50,13 @@ jobs:
           cmake --install build --config Release --prefix whiteroom
           tar czf whiteroom-${{ matrix.os }}.tar.gz whiteroom
       # Everything a person would look at first, as pictures to download.
-      # The Intel machines have no graphics device.
+      # The Intel machines can draw the window with Metal, but not the 3D view.
       - name: Try Metal and the app
-        if: matrix.os == 'macos-15'
+        if: runner.os == 'macOS'
         run: |
           mkdir pictures
           build/ie_render3d_tests pictures | tee pictures/render3d.txt
-          grep -q "driver metal" pictures/render3d.txt
+          ${{ matrix.os == 'macos-15-intel' }} || grep -q "driver metal" pictures/render3d.txt
           codesign --verify --deep --strict "whiteroom/White Room.app"
           app="whiteroom/White Room.app/Contents/MacOS/White Room"
           lipo -info "$app"
