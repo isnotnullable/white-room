@@ -22,7 +22,7 @@ typedef struct glyph { int id; double x, y; } glyph;
 layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font, size_t len, int index) {
     if (!(t->size >= 1 && t->size <= 4096) || !(t->line > 0 && t->line <= 10) || !(fabs(t->x) < 1e6 && fabs(t->y) < 1e6)) return NULL;
     tt_font *f = tt_open(font, len, index);
-    layer_px *px = f ? doc_px_new(IE_FMT_RGBA8) : NULL;
+    layer_px *px = f ? doc_px_new(d->fmt) : NULL;
     glyph *g = px ? (glyph *)malloc(IE_TEXT_MAX * sizeof *g) : NULL;
     uint8_t *cov = NULL, *one = NULL, *rgba = NULL;
     bool ok = g != NULL;
@@ -91,7 +91,7 @@ layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font
                 }
             }
             for (size_t i = 0; ok && i < (size_t)w * (size_t)h; i++) { memcpy(rgba + i * 4, t->rgb, 3); rgba[i * 4 + 3] = cov[i]; }
-            ok = ok && doc_px_fill(d, px, x0, y0, (int)w, (int)h, rgba);
+            ok = ok && doc_px_fill(d, px, x0, y0, (int)w, (int)h, IE_FMT_RGBA8, rgba);
         }
     }
     free(cov); free(one); free(rgba); free(g);

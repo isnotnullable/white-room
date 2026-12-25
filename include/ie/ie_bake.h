@@ -2,6 +2,7 @@
 #ifndef IE_BAKE_H
 #define IE_BAKE_H
 
+#include "ie_core.h"
 #include "ie_mesh.h"
 
 #ifdef __cplusplus
@@ -12,6 +13,8 @@ extern "C" {
  * of an image. `strength` is the height of white over black in pixels. With
  * `wrap` the image is treated as a repeating tile. */
 void ie_bake_normal_from_height(const uint8_t *rgba, int w, int h, float strength, bool wrap, uint8_t *out);
+/* The same with both images in `fmt`: IE_FMT_RGBA8 or IE_FMT_RGBA16. */
+void ie_bake_normal_from_height_px(ie_format fmt, const void *px, int w, int h, float strength, bool wrap, void *out);
 
 typedef enum ie_bake_kind {
     IE_BAKE_NORMAL = 0,       /* needs a detailed model */

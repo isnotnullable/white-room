@@ -11,7 +11,8 @@ extern "C" {
 #endif
 
 typedef struct fmt_image {
-    uint8_t *px;            /* malloc'd RGBA8, straight alpha */
+    uint8_t *px;            /* malloc'd, straight alpha */
+    ie_format fmt;          /* of px: RGBA8, which is 0, or RGBA16 */
     int      w, h;
     double   dpi;           /* 0 = not known */
     bool     simplified;    /* as in ie_io_decode */
@@ -36,7 +37,7 @@ int  fmt_orientation(const uint8_t *tiff, size_t len);
 /* Pixels per inch from a TIFF block, 0 when it does not say. */
 double fmt_resolution(const uint8_t *tiff, size_t len);
 
-void fmt_lab_to_rgb(float L, float a, float b, uint8_t *rgb);     /* CIE L*a*b*, D50 */
+void fmt_lab_to_rgb(float L, float a, float b, float rgb[3]);     /* CIE L*a*b*, D50, to 0..1 */
 static inline bool fmt_finite(double v) { return v - v == 0; }
 
 /* ---- webp.c ---- */
@@ -98,7 +99,7 @@ float    tiff_sample_f(const uint8_t *row, size_t s, unsigned bps, bool le);
 
 bool tiff_is(const uint8_t *data, size_t len);
 bool tiff_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e);
-bool tiff_encode(const uint8_t *px, int w, int h, double dpi, ie_buf *out);
+bool tiff_encode(const uint8_t *px, ie_format fmt, int w, int h, double dpi, ie_buf *out);
 
 /* ---- ljpeg.c: lossless JPEG, for raw photos ---- */
 /* Fills out[] with `want` samples in reading order. */
@@ -112,14 +113,15 @@ bool raw_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e);
 bool    psd_is(const uint8_t *data, size_t len);
 ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool *simplified,
                    char *note, size_t notelen, fmt_err e);
-/* flat[] is the composite of d. *whole: another reader sees all there is. */
+/* flat[] is the composite of d, in its format. *whole: another reader sees all there is. */
 bool    psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole);
 
 /* ---- io.c ---- */
-/* The used part of a layer (RGBA8), or of a mask as grey, 255 showing. */
+/* The used part of a layer in the document's format, or of a mask as grey
+ * RGBA8, 255 showing. */
 uint8_t *io_store_pixels(const ie_doc *d, const ie_tile_store *s, int *x, int *y, int *w, int *h);
 /* Turns an image upright. Takes over src; NULL when memory runs out. */
-uint8_t *io_orient(uint8_t *src, int *w, int *h, int orientation);
+uint8_t *io_orient(uint8_t *src, ie_format fmt, int *w, int *h, int orientation);
 int      io_jpeg_orientation(const uint8_t *data, size_t len);   /* 0 when there is none */
 
 #ifdef __cplusplus

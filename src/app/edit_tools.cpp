@@ -377,8 +377,10 @@ static void text_begin(Editor *e, Vec at) {
             const ie_tile *tile = ie_tile_store_get(s, ie_key(0, qx, qy));
             if (!tile) continue;
             const uint8_t *p = (const uint8_t *)ie_tile_data(tile);
+            const uint16_t *deep = ie_tile_format(tile) == IE_FMT_RGBA16 ? (const uint16_t *)ie_tile_data(tile) : NULL;
             for (int y = 0; y < IE_TILE_SIZE; y++) for (int x = 0; x < IE_TILE_SIZE; x++) {
-                if (!p[(y * IE_TILE_SIZE + x) * 4 + 3]) continue;
+                const int i3 = (y * IE_TILE_SIZE + x) * 4 + 3;
+                if (!(deep ? deep[i3] : p[i3])) continue;
                 const double px = qx * IE_TILE_SIZE + x + 0.5, py = qy * IE_TILE_SIZE + y + 0.5;
                 if (SDL_fabs(px - at.x) > pad || SDL_fabs(py - at.y) > pad) continue;
                 x0 = SDL_min(x0, px); x1 = SDL_max(x1, px); y0 = SDL_min(y0, py); y1 = SDL_max(y1, py);
@@ -470,9 +472,10 @@ static void copy(Editor *e, bool whole, bool cut) {
     ed_settle(e);
     if (cut && ie_doc_target(e->h.doc) != IE_TARGET_PIXELS) { say(e, "Cut works on pixel layers. Copy works on text layers too."); return; }
     int x, y, w, h;
-    uint8_t *p = ie_doc_copy_selected(e->h.doc, whole, &x, &y, &w, &h);
+    const ie_format fmt = ie_doc_format(e->h.doc);
+    void *p = ie_doc_copy_selected_px(e->h.doc, whole, fmt, &x, &y, &w, &h);
     if (!p) { say(e, endless(e) ? "There is nothing to copy here, or it is too large at this zoom." : "There is nothing to copy here."); return; }
-    const bool shared = clipboard_put(p, x, y, w, h, ie_doc_local_only(e->h.doc));
+    const bool shared = clipboard_put(p, fmt, x, y, w, h, ie_doc_local_only(e->h.doc));
     if (cut) ie_doc_clear_selected(e->h.doc);
     say(e, !shared ? "Copied, but only for White Room: the system's clipboard did not take it." : cut ? "Cut" : "Copied");
 }
@@ -498,7 +501,7 @@ static void paste(Editor *e) {
         const int W = ie_doc_width(e->h.doc), H = ie_doc_height(e->h.doc);
         if (x >= W || y >= H) { x = (W - c->w) / 2; y = (H - c->h) / 2; }       /* from a larger image */
     }
-    if (!ie_doc_add_image_layer(e->h.doc, "Pasted", x, y, c->w, c->h, c->rgba)) say(e, "The layer could not be added");
+    if (!ie_doc_add_image_layer_px(e->h.doc, "Pasted", x, y, c->w, c->h, c->fmt, c->px)) say(e, "The layer could not be added");
 }
 
 static void clear(Editor *e) {

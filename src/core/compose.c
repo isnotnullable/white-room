@@ -15,7 +15,7 @@
 
 typedef struct comp {
     const ie_doc         *d;
-    const uint8_t        *px[IE_DOC_MAX_LAYERS];     /* RGBA8 tile, or NULL */
+    const uint8_t        *px[IE_DOC_MAX_LAYERS];     /* tile in the document's format, or NULL */
     const uint8_t        *hide[IE_DOC_MAX_LAYERS];   /* mask tile, or NULL */
     const ie_adjust_prog *adj[IE_DOC_MAX_LAYERS];
     const uint8_t        *sel;                       /* for lifted pixels */
@@ -52,12 +52,10 @@ static const ie_adjust_prog *prog_for(ie_doc *d, const ie_adjust *a) {
 }
 
 void doc_to_f32(const ie_doc *d, ie_channel ch, ie_format fmt, float *dst, const void *src, size_t n) {
-    (void)fmt;                             /* layers are RGBA8 */
-    ie_channel_to_f32(doc_mix_channel(d, ch), dst, (const uint8_t *)src, n);
+    ie_channel_load(doc_mix_channel(d, ch), fmt, dst, src, n);
 }
 void doc_from_f32(const ie_doc *d, ie_channel ch, ie_format fmt, void *dst, const float *src, size_t n) {
-    (void)fmt;
-    ie_channel_from_f32(doc_mix_channel(d, ch), (uint8_t *)dst, src, n);
+    ie_channel_store(doc_mix_channel(d, ch), fmt, dst, src, n);
 }
 
 /* Blend what the adjustment makes of the colours onto them. The adjustment
@@ -105,7 +103,7 @@ static bool entry_row(const comp *c, int first, int i, int depth, const float *w
         compose_range(c, first, i, depth + 1, buf, y);
     } else {
         if (!c->px[i]) return false;
-        doc_to_f32(c->d, c->channel, IE_FMT_RGBA8, buf, c->px[i] + row * 4, n);
+        doc_to_f32(c->d, c->channel, c->d->fmt, buf, c->px[i] + row * ie_format_bpp(c->d->fmt), n);
         if (c->sel && c->d->lift_on && i == c->d->lift_hi)
             for (size_t x = 0; x < n; x++) {
                 const float k = (float)(255 - c->sel[row + x]) / 255.0f;
@@ -188,7 +186,7 @@ static const uint8_t *layer_tile(const ie_doc *d, const layer_px *p, ie_tile_key
     return t;
 }
 
-bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel ch, bool based, uint8_t *out) {
+bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel ch, bool based, ie_format fmt, void *out) {
     comp c;
     made *extra = NULL;
     if (d->space) clip = false;
@@ -230,17 +228,35 @@ bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel
         ie_channel_default(ch, def);
         doc_to_f32(d, ch, IE_FMT_RGBA8, base, def, 1);
     }
+    const size_t bpp = ie_format_bpp(fmt);
     for (int y = 0; y < IE_TILE_SIZE; y++) {
-        uint8_t *o = out + (size_t)y * IE_TILE_SIZE * 4;
-        if (y >= h) { memset(o, 0, IE_TILE_SIZE * 4); continue; }
+        uint8_t *o = (uint8_t *)out + (size_t)y * IE_TILE_SIZE * bpp;
+        if (y >= h) { memset(o, 0, IE_TILE_SIZE * bpp); continue; }
         for (int x = 0; x < IE_TILE_SIZE; x++) memcpy(acc + x * 4, base, sizeof base);
         compose_range(&c, lo, hi, depth, acc, y);
-        doc_from_f32(d, ch, IE_FMT_RGBA8, o, acc, (size_t)c.w);
-        memset(o + c.w * 4, 0, (size_t)(IE_TILE_SIZE - c.w) * 4);
+        if (fmt == IE_FMT_RGBA8 && d->fmt == IE_FMT_RGBA16) {
+            uint16_t fine[IE_TILE_SIZE * 4];
+            doc_from_f32(d, ch, IE_FMT_RGBA16, fine, acc, (size_t)c.w);
+            ie_rgba16_dither(o, fine, (size_t)c.w, 0, y);
+        } else doc_from_f32(d, ch, fmt, o, acc, (size_t)c.w);
+        memset(o + (size_t)c.w * bpp, 0, (size_t)(IE_TILE_SIZE - c.w) * bpp);
     }
     DROP_EXTRA();
 #undef DROP_EXTRA
     return true;
+}
+
+void px_over(ie_format fmt, uint8_t *o, const uint8_t *s, size_t n) {
+    const size_t bpp = ie_format_bpp(fmt);
+    for (size_t i = 0; i < n; i++, o += bpp, s += bpp) {
+        if (!px_filled(s, bpp)) continue;
+        if (px_opaque(s, bpp) || !px_filled(o, bpp)) { memcpy(o, s, bpp); continue; }
+        float x[4], y[4];
+        ie_channel_load(IE_CH_COLOUR, fmt, x, o, 1);
+        ie_channel_load(IE_CH_COLOUR, fmt, y, s, 1);
+        ie_composite_span(x, y, 1, IE_BLEND_NORMAL, 1.0f);
+        ie_channel_store(IE_CH_COLOUR, fmt, o, x, 1);
+    }
 }
 
 typedef struct px_ctx { ie_doc *d; ie_tile_store *out; int lo, hi; bool clip, ok; ie_channel channel; } px_ctx;
@@ -249,15 +265,15 @@ static void px_visit(ie_tile_key k, const ie_tile *t, void *user) {
     px_ctx *c = (px_ctx *)user;
     (void)t;
     if (!c->ok || ie_tile_store_get(c->out, k)) return;
-    ie_tile *n = ie_tile_new(IE_FMT_RGBA8);
+    ie_tile *n = ie_tile_new(c->d->fmt);
     if (!n) { c->ok = false; return; }
-    if (!doc_compose(c->d, c->lo, c->hi, k, c->clip, c->channel, false, (uint8_t *)(uintptr_t)ie_tile_data(n))) { ie_tile_unref(n); return; }
+    if (!doc_compose(c->d, c->lo, c->hi, k, c->clip, c->channel, false, c->d->fmt, (void *)(uintptr_t)ie_tile_data(n))) { ie_tile_unref(n); return; }
     ie_tile_unref(ie_tile_store_swap(c->out, k, n));
     if (!ie_tile_store_get(c->out, k)) c->ok = false;
 }
 
 layer_px *doc_compose_px(ie_doc *d, int lo, int hi, bool clip, ie_channel ch) {
-    layer_px *px = doc_px_new(IE_FMT_RGBA8);
+    layer_px *px = doc_px_new(d->fmt);
     if (!px) return NULL;
     px_ctx c = { d, px->store, lo, hi, clip, true, ch };
     for (int i = lo; i < hi; i++) {

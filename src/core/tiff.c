@@ -367,12 +367,11 @@ typedef struct painter {
     double map_scale;
     int colours, alpha;           /* sample number of the alpha, or -1 */
     bool premul;
+    ie_format fmt;                /* to write */
     float yuv[3], ref[6];
 } painter;
 
-static uint8_t byte_of(float v) { return v <= 0 ? 0 : v >= 1 ? 255 : (uint8_t)(v * 255.0f + 0.5f); }
-
-void fmt_lab_to_rgb(float L, float a, float b, uint8_t *o) {
+void fmt_lab_to_rgb(float L, float a, float b, float o[3]) {
     /* CIE 1976 L*a*b* with a D50 white, to linear sRGB (Bradford-adapted). */
     const float fy = (L + 16) / 116, f[3] = { fy + a / 500, fy, fy - b / 200 }, white[3] = { 0.9642f, 1.0f, 0.8251f };
     float x[3];
@@ -380,7 +379,7 @@ void fmt_lab_to_rgb(float L, float a, float b, uint8_t *o) {
     static const float M[9] = { 3.1338561f, -1.6168667f, -0.4906146f, -0.9787684f, 1.9161415f, 0.0334540f, 0.0719453f, -0.2289914f, 1.4052427f };
     for (int i = 0; i < 3; i++) {
         const float v = M[i * 3] * x[0] + M[i * 3 + 1] * x[1] + M[i * 3 + 2] * x[2];
-        o[i] = byte_of(v <= 0 ? 0 : ie_linear_to_srgb(v < 1 ? v : 1));
+        o[i] = v <= 0 ? 0 : ie_linear_to_srgb(v < 1 ? v : 1);
     }
 }
 
@@ -390,8 +389,9 @@ static void paint_row(const painter *p, const uint8_t *const *plane, size_t stri
     const bool le = p->t->le, fl = l->sample == 3;
     const float top = l->bps >= 32 ? 4294967295.0f : (float)((1u << l->bps) - 1);
     const int need = p->alpha >= p->colours ? p->alpha + 1 : p->colours;
-    float v[66];
-    for (size_t i = 0; i < n; i++, o += 4) {
+    float v[66], out[4];
+    const float full = p->fmt == IE_FMT_RGBA16 ? 65535.0f : 255.0f;
+    for (size_t i = 0; i < n; i++) {
         for (int c = 0; c < need; c++) {
             if (c >= p->colours && c != p->alpha) continue;
             const uint8_t *r = plane[l->planar ? c : 0];
@@ -409,35 +409,39 @@ static void paint_row(const painter *p, const uint8_t *const *plane, size_t stri
         a = a < 0 ? 0 : a > 1 ? 1 : a;
         if (p->premul && a > 0) for (int c = 0; c < p->colours; c++) v[c] /= a;
         switch (l->photo) {
-        case 0: o[0] = o[1] = o[2] = byte_of(1 - v[0]); break;
+        case 0: out[0] = out[1] = out[2] = 1 - v[0]; break;
         case 3: {
             const uint64_t k = tiff_sample(plane[0], l->planar ? from + i : (from + i) * stride, l->bps, le), m = p->map->count / 3;
-            for (uint64_t c = 0; c < 3; c++) o[c] = byte_of((float)(tiff_num(p->t, p->map, c * m + (k < m ? k : 0), 0) * p->map_scale));
+            for (uint64_t c = 0; c < 3; c++) out[c] = (float)(tiff_num(p->t, p->map, c * m + (k < m ? k : 0), 0) * p->map_scale);
             break;
         }
-        case 5: for (int c = 0; c < 3; c++) o[c] = byte_of((1 - v[c]) * (1 - v[3])); break;
+        case 5: for (int c = 0; c < 3; c++) out[c] = (1 - v[c]) * (1 - v[3]); break;
         case 6: {
             const float y = (v[0] * 255 - p->ref[0]) / (p->ref[1] - p->ref[0]);
             const float cb = (v[1] * 255 - p->ref[2]) / (p->ref[3] - p->ref[2]) * 0.5f, cr = (v[2] * 255 - p->ref[4]) / (p->ref[5] - p->ref[4]) * 0.5f;
             const float r = y + cr * (2 - 2 * p->yuv[0]), b = y + cb * (2 - 2 * p->yuv[2]);
-            o[0] = byte_of(r); o[2] = byte_of(b);
-            o[1] = byte_of((y - p->yuv[0] * r - p->yuv[2] * b) / p->yuv[1]);
+            out[0] = r; out[2] = b;
+            out[1] = (y - p->yuv[0] * r - p->yuv[2] * b) / p->yuv[1];
             break;
         }
         case 8: {
             const float a8 = v[1] * 255, b8 = v[2] * 255;       /* two's complement */
-            if (l->bps == 8) fmt_lab_to_rgb(v[0] * 100, a8 > 127.5f ? a8 - 256 : a8, b8 > 127.5f ? b8 - 256 : b8, o);
+            if (l->bps == 8) fmt_lab_to_rgb(v[0] * 100, a8 > 127.5f ? a8 - 256 : a8, b8 > 127.5f ? b8 - 256 : b8, out);
             else { const float a16 = v[1] * 65535, b16 = v[2] * 65535;
-                   fmt_lab_to_rgb(v[0] * 100, (a16 > 32767.5f ? a16 - 65536 : a16) / 256, (b16 > 32767.5f ? b16 - 65536 : b16) / 256, o); }
+                   fmt_lab_to_rgb(v[0] * 100, (a16 > 32767.5f ? a16 - 65536 : a16) / 256, (b16 > 32767.5f ? b16 - 65536 : b16) / 256, out); }
             break;
         }
         default:
-            o[0] = byte_of(v[0]);
-            o[1] = p->colours > 1 ? byte_of(v[1]) : o[0];
-            o[2] = p->colours > 1 ? byte_of(v[2]) : o[0];
+            out[0] = v[0];
+            out[1] = p->colours > 1 ? v[1] : out[0];
+            out[2] = p->colours > 1 ? v[2] : out[0];
             break;
         }
-        o[3] = byte_of(a);
+        out[3] = a;
+        for (int c = 0; c < 4; c++) {
+            const float q = out[c] <= 0 ? 0 : out[c] >= 1 ? full : out[c] * full + 0.5f;
+            if (p->fmt == IE_FMT_RGBA16) ((uint16_t *)(void *)o)[i * 4 + (size_t)c] = (uint16_t)q; else o[i * 4 + (size_t)c] = (uint8_t)q;
+        }
     }
 }
 
@@ -513,13 +517,15 @@ static bool decode_ifd(const tiff_file *t, const tiff_ifd *ifd, fmt_image *im, f
         if (kind == 1 || kind == 2) { p.alpha = p.colours + i; p.premul = kind == 1; }
     }
     const tiff_tag *icc = tiff_find(ifd, 34675);
-    im->simplified = l.bps > 8 || l.sample != 1 || l.photo == 5 || l.photo == 8 || extra > 1 || (extra == 1 && p.alpha < 0) || p.premul ||
+    im->simplified = l.bps > 16 || l.sample != 1 || l.photo == 5 || l.photo == 8 || extra > 1 || (extra == 1 && p.alpha < 0) || p.premul ||
                      (icc && fmt_foreign_profile(t->d + icc->at, (size_t)icc->count));
     if (tiff_find(ifd, 37724)) { im->simplified = true; fmt_note(im, "Its layers are in a private format, so it was opened as one flat image."); }
 
+    im->fmt = p.fmt = l.bps > 8 ? IE_FMT_RGBA16 : IE_FMT_RGBA8;
+    const size_t bpp = ie_format_bpp(im->fmt);
     im->w = (int)l.w; im->h = (int)l.h;
     if (l.w * l.h / 40000 > t->n) return fmt_fail(e, "The TIFF image is damaged: most of it is missing.");
-    if (!(im->px = (uint8_t *)malloc((size_t)l.w * (size_t)l.h * 4))) return fmt_fail(e, "Out of memory.");
+    if (!(im->px = (uint8_t *)malloc((size_t)l.w * (size_t)l.h * bpp))) return fmt_fail(e, "Out of memory.");
     const unsigned planes = l.planar ? (p.alpha >= p.colours ? (unsigned)p.alpha + 1 : (unsigned)p.colours) : 1;
     const size_t row = tiff_row_bytes(&l);
     bool ok = true;
@@ -538,7 +544,7 @@ static bool decode_ifd(const tiff_file *t, const tiff_ifd *ifd, fmt_image *im, f
         for (uint64_t y = 0; ok && y < rows && y0 + y < l.h; y++) {
             const uint8_t *r[65];
             for (unsigned k = 0; k < planes; k++) r[k] = data[k] + (size_t)y * row;
-            paint_row(&p, r, l.chunk_spp, 0, n, im->px + ((size_t)(y0 + y) * (size_t)l.w + (size_t)x0) * 4);
+            paint_row(&p, r, l.chunk_spp, 0, n, im->px + ((size_t)(y0 + y) * (size_t)l.w + (size_t)x0) * bpp);
         }
         for (unsigned k = 0; k < planes; k++) free(data[k]);
     }
@@ -570,7 +576,7 @@ bool tiff_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e) {
     im->dpi = tiff_dpi(&t, ifd);
     if (ok && pages > 1) { im->simplified = true; fmt_note(im, "Only the first of its pages was opened."); }
     if (ok) {
-        im->px = io_orient(im->px, &im->w, &im->h, (int)tiff_int(&t, ifd, 274, 0, 1));
+        im->px = io_orient(im->px, im->fmt, &im->w, &im->h, (int)tiff_int(&t, ifd, 274, 0, 1));
         ok = im->px || fmt_fail(e, "Out of memory.");
     }
     if (!ok) { free(im->px); im->px = NULL; }
@@ -584,26 +590,35 @@ static void w16(ie_buf *b, unsigned v) { const uint8_t p[2] = { (uint8_t)v, (uin
 static void w32(ie_buf *b, uint32_t v) { w16(b, v & 0xFFFF); w16(b, v >> 16); }
 static void entry(ie_buf *b, unsigned id, unsigned type, uint32_t count, uint32_t v) { w16(b, id); w16(b, type); w32(b, count); w32(b, v); }
 
-bool tiff_encode(const uint8_t *px, int w, int h, double dpi, ie_buf *out) {
+/* The change from the pixel to the left. */
+static uint8_t *delta_row(const uint8_t *px, ie_format fmt, int w, int spp, uint8_t *o) {
+    const uint16_t *r16 = (const uint16_t *)(const void *)px;
+    for (int x = 0; x < w * 4; x += 4)
+        for (int c = 0; c < spp; c++) {
+            if (fmt != IE_FMT_RGBA16) { *o++ = (uint8_t)(px[x + c] - (x ? px[x + c - 4] : 0)); continue; }
+            const unsigned v = (unsigned)r16[x + c] - (x ? r16[x + c - 4] : 0u);
+            *o++ = (uint8_t)v; *o++ = (uint8_t)(v >> 8);
+        }
+    return o;
+}
+
+bool tiff_encode(const uint8_t *px, ie_format fmt, int w, int h, double dpi, ie_buf *out) {
     bool alpha = false;
-    for (size_t i = 0, n = (size_t)w * (size_t)h; !alpha && i < n; i++) alpha = px[i * 4 + 3] != 255;
-    const int spp = alpha ? 4 : 3;
-    int per = (1 << 20) / (w * spp);       /* strips of about a megabyte */
+    for (size_t i = 0, n = (size_t)w * (size_t)h; !alpha && i < n; i++)
+        alpha = fmt == IE_FMT_RGBA16 ? ((const uint16_t *)(const void *)px)[i * 4 + 3] != 65535 : px[i * 4 + 3] != 255;
+    const int spp = alpha ? 4 : 3, bytes = fmt == IE_FMT_RGBA16 ? 2 : 1;
+    int per = (1 << 20) / (w * spp * bytes);       /* strips of about a megabyte */
     if (per < 1) per = 1;
     if (per > h) per = h;
     const uint32_t strips = (uint32_t)((h + per - 1) / per);
     uint32_t *at = (uint32_t *)malloc(strips * 2 * sizeof *at);
-    uint8_t *buf = (uint8_t *)malloc((size_t)w * (size_t)spp * (size_t)per);
+    uint8_t *buf = (uint8_t *)malloc((size_t)w * (size_t)(spp * bytes) * (size_t)per);
     bool ok = at && buf;
     ie_buf_append(out, "II*\0\0\0\0\0", 8);
     for (uint32_t s = 0; ok && s < strips; s++) {
         const int y0 = (int)s * per, rows = h - y0 < per ? h - y0 : per;
         uint8_t *o = buf;
-        for (int y = 0; y < rows; y++) {
-            const uint8_t *r = px + (size_t)(y0 + y) * (size_t)w * 4;
-            for (int x = 0; x < w; x++, r += 4)
-                for (int c = 0; c < spp; c++) *o++ = (uint8_t)(r[c] - (x ? r[c - 4] : 0));
-        }
+        for (int y = 0; y < rows; y++) o = delta_row(px + (size_t)(y0 + y) * (size_t)w * ie_format_bpp(fmt), fmt, w, spp, o);
         int zn = 0;
         uint8_t *z = ie_zlib_compress(buf, (int)(o - buf), &zn, 8);
         ok = z && out->len < 0xF0000000u - (unsigned)zn;
@@ -616,7 +631,7 @@ bool tiff_encode(const uint8_t *px, int w, int h, double dpi, ie_buf *out) {
     }
     if (ok) {
         const uint32_t bits = (uint32_t)out->len;
-        for (int c = 0; c < spp; c++) w16(out, 8);
+        for (int c = 0; c < spp; c++) w16(out, 8 * (unsigned)bytes);
         const uint32_t res = (uint32_t)out->len;
         w32(out, dpi > 0 ? (uint32_t)(dpi * 1000 + 0.5) : 1); w32(out, dpi > 0 ? 1000 : 1);
         const uint32_t lists = (uint32_t)out->len;

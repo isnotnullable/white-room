@@ -81,6 +81,8 @@ bool           ie_material_take_dirty(ie_material *m, ie_channel ch, ie_mat_rect
 
 /* One channel at full size over its default value, for export: W*H*4 bytes. */
 bool           ie_material_flatten(ie_doc *d, ie_channel ch, uint8_t *rgba);
+/* The same as RGBA8 or RGBA16. */
+bool           ie_material_flatten_px(ie_doc *d, ie_channel ch, ie_format fmt, void *px);
 bool           ie_material_has_channel(const ie_doc *d, ie_channel ch);
 
 #ifdef __cplusplus

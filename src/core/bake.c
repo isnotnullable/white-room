@@ -10,24 +10,43 @@
 #define MAX_REPEAT 4             /* textures across one triangle */
 #define PADDING 8
 
-static uint8_t unit_byte(float v) { v = v * 0.5f + 0.5f; return (uint8_t)((v > 0 ? (v < 1 ? v : 1) : 0) * 255.0f + 0.5f); }
+static float   unit(float v, float top) { v = v * 0.5f + 0.5f; return (v > 0 ? (v < 1 ? v : 1) : 0) * top + 0.5f; }
+static uint8_t unit_byte(float v) { return (uint8_t)unit(v, 255.0f); }
 
-static float height_at(const uint8_t *px, int w, int h, int x, int y, bool wrap) {
+static float height_at(ie_format fmt, const void *px, int w, int h, int x, int y, bool wrap) {
     if (wrap) { x = (x + w) % w; y = (y + h) % h; }
     else { x = x < 0 ? 0 : x >= w ? w - 1 : x; y = y < 0 ? 0 : y >= h ? h - 1 : y; }
-    const uint8_t *p = px + ((size_t)y * (size_t)w + (size_t)x) * 4;
+    const size_t at = ((size_t)y * (size_t)w + (size_t)x) * 4;
+    if (fmt == IE_FMT_RGBA16) {
+        const uint16_t *p = (const uint16_t *)px + at;
+        return (0.2126f * (float)p[0] + 0.7152f * (float)p[1] + 0.0722f * (float)p[2]) / 65535.0f;
+    }
+    const uint8_t *p = (const uint8_t *)px + at;
     return (0.2126f * (float)p[0] + 0.7152f * (float)p[1] + 0.0722f * (float)p[2]) / 255.0f;     /* Rec. 709 */
 }
 
 void ie_bake_normal_from_height(const uint8_t *px, int w, int h, float strength, bool wrap, uint8_t *out) {
+    ie_bake_normal_from_height_px(IE_FMT_RGBA8, px, w, h, strength, wrap, out);
+}
+
+void ie_bake_normal_from_height_px(ie_format fmt, const void *px, int w, int h, float strength, bool wrap, void *out) {
+    uint8_t *o8 = (uint8_t *)out;
+    uint16_t *o16 = (uint16_t *)out;
     for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++, out += 4) {
+        for (int x = 0; x < w; x++, o8 += 4, o16 += 4) {
             float q[9];
-            for (int k = 0; k < 9; k++) q[k] = height_at(px, w, h, x + k % 3 - 1, y + k / 3 - 1, wrap);
+            for (int k = 0; k < 9; k++) q[k] = height_at(fmt, px, w, h, x + k % 3 - 1, y + k / 3 - 1, wrap);
             const float dx = (q[2] + 2 * q[5] + q[8] - q[0] - 2 * q[3] - q[6]) / 8.0f * strength;
             const float dy = (q[6] + 2 * q[7] + q[8] - q[0] - 2 * q[1] - q[2]) / 8.0f * strength;
             const vec3 n = v3norm(v3(-dx, dy, 1), v3(0, 0, 1));    /* y counts down in images */
-            out[0] = unit_byte(n.x); out[1] = unit_byte(n.y); out[2] = unit_byte(n.z); out[3] = 255;
+            const float v[3] = { n.x, n.y, n.z };
+            if (fmt == IE_FMT_RGBA16) {
+                for (int c = 0; c < 3; c++) o16[c] = (uint16_t)unit(v[c], 65535.0f);
+                o16[3] = 65535;
+            } else {
+                for (int c = 0; c < 3; c++) o8[c] = unit_byte(v[c]);
+                o8[3] = 255;
+            }
         }
     }
 }
