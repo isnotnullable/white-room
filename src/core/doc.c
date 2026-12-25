@@ -460,6 +460,7 @@ void ie_doc_free(ie_doc *d) {
 
 int ie_doc_width(const ie_doc *d)  { return d->w; }
 int ie_doc_height(const ie_doc *d) { return d->h; }
+ie_format ie_doc_format(const ie_doc *d) { return d->fmt; }
 int ie_doc_layer_count(const ie_doc *d) { return d->list.count; }
 bool ie_doc_is_flat(const ie_doc *d) {
     if (d->space || d->list.count != 1 || d->extra.count > 0) return false;

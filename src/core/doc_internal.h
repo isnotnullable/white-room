@@ -21,7 +21,7 @@ typedef struct layer_text {     /* never changed once made */
 } layer_text;
 
 typedef struct layer_item {
-    layer_px      *px;          /* RGBA8; an empty store for groups and adjustments */
+    layer_px      *px;          /* in the document's format; an empty store for groups and adjustments */
     layer_px      *mask;        /* A8, how much is hidden; may be NULL */
     layer_text    *text;        /* text layers only */
     ie_layer_kind  kind;
@@ -61,6 +61,7 @@ typedef struct adjust_slot { ie_adjust key; ie_adjust_prog *prog; uint64_t used;
 struct ie_doc {
     int            w, h;        /* pixels */
     int            nx, ny;      /* level-0 tiles */
+    ie_format      fmt;         /* of every layer's pixels: RGBA8 or RGBA16 */
     layer_list     list;
     ie_undo       *undo;
     uint64_t       saved_id;
