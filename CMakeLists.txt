@@ -65,7 +65,8 @@ add_library(ie_core STATIC
   src/core/bake.c
   src/core/shader_src.c
   src/core/export.c
-  src/platform/dynlib.c)
+  src/platform/dynlib.c
+  src/platform/lock.c)
 target_include_directories(ie_core PUBLIC include PRIVATE src/core)
 target_compile_options(ie_core PRIVATE ${IE_WARNINGS})
 
@@ -216,11 +217,22 @@ if(IE_BUILD_APP)
       src/app/colour_panel.cpp src/app/theme.cpp src/app/titlebar.cpp
       src/app/edit_tools.cpp src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
-      src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c)
+      src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c
+      src/app/settings.c src/app/settings_ui.cpp src/app/autosave.c)
     target_compile_options(whiteroom PRIVATE ${IE_WARNINGS})
     target_compile_definitions(whiteroom PRIVATE IE_VERSION="${PROJECT_VERSION}-alpha")
     target_link_libraries(whiteroom PRIVATE ie_core ie_infer ie_yyjson ie_render3d ie_imgui SDL3::SDL3)
     add_dependencies(whiteroom ${IE_PROVIDER_TARGETS})
+    if(IE_BUILD_TESTS)
+      add_executable(ie_autosave_tests tests/test_autosave.c src/app/autosave.c src/app/settings.c src/app/files.c)
+      target_include_directories(ie_autosave_tests PRIVATE src/app)
+      target_link_libraries(ie_autosave_tests PRIVATE ie_core ie_yyjson SDL3::SDL3)
+      target_compile_options(ie_autosave_tests PRIVATE ${IE_WARNINGS})
+      if(MINGW)
+        target_link_options(ie_autosave_tests PRIVATE -static)
+      endif()
+      add_test(NAME autosave COMMAND $<TARGET_FILE:ie_autosave_tests>)
+    endif()
     if(WIN32)
       set_target_properties(whiteroom PROPERTIES OUTPUT_NAME WhiteRoom)
       target_sources(whiteroom PRIVATE src/app/whiteroom.rc)

@@ -56,6 +56,11 @@ bool         ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, cons
 bool         ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete,
                           char *err, size_t errlen);
 
+/* The document as a project file, .iem when infinite and .ora otherwise, but
+ * without the pictures of the whole that an .ora has for other programs. For
+ * recovery copies: faster, and the document's view is not needed. */
+bool         ie_io_encode_copy(ie_doc *d, ie_buf *out, char *err, size_t errlen);
+
 #ifdef __cplusplus
 }
 #endif

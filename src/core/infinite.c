@@ -51,6 +51,18 @@ void space_free(ie_space *sp) {
     free(sp);
 }
 
+bool space_clone(ie_space *to, const ie_space *from) {
+    ie_node *v = (ie_node *)malloc((size_t)from->n * sizeof *v);
+    if (!v) return false;
+    memcpy(v, from->v, (size_t)from->n * sizeof *v);
+    free(to->v);
+    to->v = v;
+    to->n = to->cap = from->n;
+    to->root = from->root;
+    to->home = from->home;
+    return true;
+}
+
 int32_t space_parent(ie_space *sp, int32_t n) {
     if (sp->v[n].parent >= 0) return sp->v[n].parent;
     if (sp->v[n].level == INT32_MIN) return -1;

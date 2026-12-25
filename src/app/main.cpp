@@ -9,7 +9,9 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 
+#include "ai_settings.h"
 #include "ai_ui.h"
+#include "autosave.h"
 #include "canvas.h"
 #include "colour_panel.h"
 #include "edit_tools.h"
@@ -18,6 +20,8 @@
 #include "gfx.h"
 #include "gpu_warm.h"
 #include "material_ws.h"
+#include "settings.h"
+#include "settings_ui.h"
 #include "startup.h"
 #include "theme.h"
 #include "titlebar.h"
@@ -57,9 +61,9 @@ static const struct { const char *name, *key, *help; } TOOLS[TOOL_COUNT] = {
 static const char *const BLENDS[IE_BLEND_COUNT] = { "Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten" };
 
 /* What to do once unsaved changes have been dealt with. */
-enum Next { NEXT_NONE, NEXT_NEW, NEXT_OPEN, NEXT_OPEN_PATH, NEXT_INFINITE, NEXT_AI_RESULT, NEXT_QUIT };
+enum Next { NEXT_NONE, NEXT_NEW, NEXT_OPEN, NEXT_OPEN_PATH, NEXT_INFINITE, NEXT_AI_RESULT, NEXT_RECOVER, NEXT_QUIT };
 enum Dialog { DIALOG_NONE, DIALOG_OPEN, DIALOG_SAVE, DIALOG_IMPORT };
-enum Popup { POPUP_NONE, POPUP_NEW, POPUP_UNSAVED, POPUP_ERROR, POPUP_PATH, POPUP_OVERWRITE, POPUP_ABOUT };
+enum Popup { POPUP_NONE, POPUP_NEW, POPUP_UNSAVED, POPUP_ERROR, POPUP_PATH, POPUP_OVERWRITE, POPUP_ABOUT, POPUP_RECOVER };
 
 struct App {
     SDL_Window   *win;
@@ -91,6 +95,8 @@ struct App {
 
     Next     next;
     char    *next_path;
+    int      next_copy;            /* for NEXT_RECOVER, see autosave_found_at */
+    int      deleting;             /* the copy that Delete was pressed for once, or -1 */
     Dialog   dialog;               /* a system file dialog is showing */
     Popup    want_popup;
     char     message[512];
@@ -182,6 +188,8 @@ static void use_doc(App *a, ie_doc *d, const char *path) {
     matws_document_changed(a->material, d);
     if (tool_problem(a, a->tool)) pick_tool(a, TOOL_BRUSH);
     a->fit_wanted = !endless(a);           /* infinite documents open where they were left */
+    autosave_forget();
+    autosave_file_is(path);
 }
 
 static ie_doc *make_endless(bool transparent) {
@@ -208,6 +216,20 @@ static void open_path(App *a, const char *path) {
     if (err[0]) set_status(a, "Opened %s. %s", app_basename(path), err);         /* a remark, not an error */
     else if (simplified) set_status(a, "Opened %s, simplified: some of its features are not supported.", app_basename(path));
     else set_status(a, "Opened %s", app_basename(path));
+}
+
+/* Go on with work from before a crash. */
+static void open_copy(App *a, int i) {
+    char err[400] = "";
+    if (i >= autosave_found_count()) return;
+    const autosave_found f = *autosave_found_at(i);
+    ie_doc *d = autosave_load(i, err, sizeof err);
+    if (!d) { show_error(a, err); return; }
+    use_doc(a, d, f.path[0] ? f.path : NULL);
+    a->simplified = f.simplified;
+    ie_doc_mark_unsaved(d);
+    autosave_adopt(i, d);
+    set_status(a, "Recovered \"%s\". It is not saved yet.", f.name);
 }
 
 static const SDL_DialogFileFilter OPEN_FILTERS[] = {
@@ -296,11 +318,14 @@ static void write_file(App *a, const char *path) {
         shot = ie_doc_view_snapshot(a->doc);
         if (!shot) { a->next = NEXT_NONE; a->status[0] = 0; show_error(a, "Out of memory."); return; }
     }
+    autosave_cancel();                     /* it may be writing an earlier state to the same file */
     const bool saved = app_save(shot ? shot : a->doc, path, kind, &complete, err, sizeof err);
     if (shot) { ie_doc_free(shot); complete = false; }
     if (!saved) { a->next = NEXT_NONE; a->status[0] = 0; show_error(a, err); return; }
     if (complete) {
         ie_doc_mark_saved(a->doc);
+        autosave_forget();
+        autosave_file_is(path);
         a->simplified = false;
         set_path(&a->path, path);
         set_status(a, "Saved %s", app_basename(path));
@@ -329,14 +354,19 @@ static void save_chosen(App *a, const char *chosen, int filter) {
     SDL_free(full);
 }
 
-static void save(App *a, bool as) {
-    if (ie_doc_in_stroke(a->doc)) return;
-    ed_settle(a->ed);
+/* Would saving to the document's own file lose nothing? */
+static bool file_keeps_all(const App *a) {
     const ie_file_kind kind = a->path ? ie_io_kind_from_path(a->path) : IE_FILE_UNKNOWN;
     /* Ctrl+S writes straight to the file only when nothing would be lost. */
     const bool keeps_flat = kind == IE_FILE_PNG || kind == IE_FILE_TIFF || kind == IE_FILE_WEBP;
     const bool keeps = endless(a) ? kind == IE_FILE_IEM : kind == IE_FILE_ORA || kind == IE_FILE_PSD || (keeps_flat && doc_is_flat(a));
-    if (!as && !a->simplified && keeps) save_to(a, a->path);
+    return !a->simplified && keeps;
+}
+
+static void save(App *a, bool as) {
+    if (ie_doc_in_stroke(a->doc)) return;
+    ed_settle(a->ed);
+    if (!as && file_keeps_all(a)) save_to(a, a->path);
     else start_dialog(a, DIALOG_SAVE);
 }
 
@@ -357,7 +387,8 @@ static void do_next(App *a) {
     case NEXT_OPEN_PATH: if (a->next_path) open_path(a, a->next_path); set_path(&a->next_path, NULL); break;
     case NEXT_AI_RESULT: if (ie_doc *d = ai_ui_take_doc()) { use_doc(a, d, NULL); set_status(a, "Opened the result. It is not saved yet."); } break;
     case NEXT_INFINITE: make_infinite(a); break;
-    case NEXT_QUIT: a->running = false; break;
+    case NEXT_RECOVER: open_copy(a, a->next_copy); break;
+    case NEXT_QUIT: autosave_forget(); a->running = false; break;
     case NEXT_NONE: break;
     }
 }
@@ -558,6 +589,7 @@ static void key_down(App *a, const SDL_KeyboardEvent *e) {
         case SDLK_S: save(a, shift); break;
         case SDLK_P: start_print(a); break;
         case SDLK_Q: request(a, NEXT_QUIT, NULL); break;
+        case SDLK_COMMA: ed_settle(a->ed); settings_ui_open(); break;
         case SDLK_Z: if (shift) redo(a); else undo(a); break;
         case SDLK_Y: redo(a); break;
         case SDLK_0: a->fit_wanted = true; break;
@@ -701,6 +733,7 @@ static void menu_bar(App *a) {
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("New...", KEY_CTRL "+N", false, idle)) request(a, NEXT_NEW, NULL);
         if (ImGui::MenuItem("Open...", KEY_CTRL "+O", false, idle)) request(a, NEXT_OPEN, NULL);
+        if (ImGui::MenuItem("Recover unsaved work...", NULL, false, idle && autosave_found_count() > 0)) a->want_popup = POPUP_RECOVER;
         if (ImGui::MenuItem("Import as layer...", NULL, false, idle)) start_dialog(a, DIALOG_IMPORT);
         ImGui::Separator();
         if (ImGui::MenuItem("Save", KEY_CTRL "+S", false, idle)) save(a, false);
@@ -720,6 +753,8 @@ static void menu_bar(App *a) {
         ImGui::BeginDisabled(!idle);
         ed_edit_menu(a->ed);
         ImGui::EndDisabled();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Settings...", KEY_CTRL "+,", false, idle)) { ed_settle(a->ed); settings_ui_open(); }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Image", idle)) {
@@ -945,9 +980,56 @@ static void status_bar(App *a) {
 static bool dialog_main(const char *label) { return theme_primary(label, ImVec2(ImGui::GetFontSize() * 7.0f, 0)); }
 static bool dialog_button(const char *label) { return ImGui::Button(label, ImVec2(ImGui::GetFontSize() * 7.0f, 0)); }
 
+static void recover_popup(App *a, bool esc) {
+    const float em = ImGui::GetFontSize();
+    const int n = autosave_found_count();
+    int open = -1, drop = -1;
+    if (ImGui::IsWindowAppearing()) a->deleting = -1;
+    ImGui::TextUnformatted("White Room ended before this work was saved:");
+    ImGui::Spacing();
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(em * 0.6f, em * 0.15f));
+    if (ImGui::BeginTable("copies", 4, ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit,
+                          ImVec2(em * 48, (ImGui::GetFrameHeight() + em * 0.3f) * (float)SDL_min(n, 8) + 1))) {
+        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch);
+        for (int i = 0; i < n; i++) {
+            const autosave_found *f = autosave_found_at(i);
+            ImGui::PushID(i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(f->name);
+            if (f->path[0]) ImGui::SetItemTooltip("%s", f->path);
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(f->when);
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(f->size);
+            ImGui::TableNextColumn();
+            if (ImGui::Button("Open")) open = i;
+            ImGui::SameLine();
+            if (ImGui::Button(a->deleting == i ? "Really delete?###delete" : "Delete###delete", ImVec2(em * 8, 0))) { if (a->deleting == i) drop = i; else a->deleting = i; }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleVar();
+    ImGui::Spacing();
+    ImGui::TextDisabled("Your own files were not changed. What stays here is offered again next time,\nand under File > Recover unsaved work.");
+    ImGui::Spacing();
+    if (drop >= 0) {
+        a->deleting = -1;
+        if (!autosave_delete(drop)) set_status(a, "The copy could not be deleted: %s", SDL_GetError());
+    }
+    if (dialog_main("Later") || esc || autosave_found_count() == 0) ImGui::CloseCurrentPopup();
+    if (open >= 0) {
+        ImGui::CloseCurrentPopup();
+        a->next_copy = open;
+        request(a, NEXT_RECOVER, NULL);
+    }
+}
+
 static void popups(App *a) {
     static const char *const NAMES[] = { NULL, "New image", "Unsaved changes", "Something went wrong", "File path",
-                                         "Replace file?", "About " APP_NAME };
+                                         "Replace file?", "About " APP_NAME, "Recover unsaved work" };
     if (a->want_popup != POPUP_NONE) { ImGui::OpenPopup(NAMES[a->want_popup]); a->want_popup = POPUP_NONE; }
     const ImGuiWindowFlags fl = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
     const ImVec2 mid = ImGui::GetMainViewport()->GetCenter();
@@ -1060,6 +1142,11 @@ static void popups(App *a) {
         ImGui::EndPopup();
     }
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal(NAMES[POPUP_RECOVER], NULL, fl)) {
+        recover_popup(a, esc);
+        ImGui::EndPopup();
+    }
+    ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_ABOUT], NULL, fl)) {
         ImGui::Text("%s %s   (graphics: %s)", APP_NAME, IE_VERSION, gfx_name(SDL_GetRendererName(a->ren)));
         ImGui::Text("Started in %.2f seconds", startup_total() / 1000.0);
@@ -1074,7 +1161,7 @@ static void popups(App *a) {
             { KEY_CTRL "+J, " KEY_CTRL "+G", "Copy to new layer, group" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
             { "Space+drag", "Move the view (also middle-mouse drag)" }, { KEY_CTRL "+0, " KEY_CTRL "+1", "Fit, actual size" },
-            { KEY_CTRL "+Z, " KEY_CTRL "+Y", "Undo, redo" }, { KEY_CTRL "+P", "Print" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
+            { KEY_CTRL "+Z, " KEY_CTRL "+Y", "Undo, redo" }, { KEY_CTRL "+P", "Print" }, { KEY_CTRL "+,", "Settings" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
         for (int i = 0; i < (int)SDL_arraysize(KEYS); i++) {
             ImGui::TextUnformatted(KEYS[i][0]);
             ImGui::SameLine(em * 11.0f);
@@ -1153,6 +1240,7 @@ static bool frame(App *a, bool show = true) {
     a->area = SDL_FRect{ o.x + lw + gap * 2, o.y + gap, across, tall };
     const bool moving = matws_frame(a->material, &mat, a->area);
     popups(a);
+    if (const char *text = settings_ui_frame(a->win)) set_status(a, "%s", text);
     ed_popups(a->ed);
     print_ui_frame(a->doc);
     if (print_ui_waiting()) set_status(a, "Printing...");
@@ -1272,6 +1360,9 @@ int main(int argc, char **argv) {
     bool waiting = !driver && gfx_is_automatic() && gpu_warm_start();       /* for the graphics driver */
     if (!SDL_Init(SDL_INIT_VIDEO)) return fatal("Could not start the graphics system.");
     startup_step("SDL");
+    char folder[1024];
+    ai_settings_folder(folder, sizeof folder);
+    settings_open(folder);
 
     static App app;
     App *a = &app;
@@ -1352,6 +1443,9 @@ int main(int argc, char **argv) {
     }
     if (gfx_note()) set_status(a, "%s Now using %s. See View > Graphics.", gfx_note(), gfx_name(SDL_GetRendererName(a->ren)));
 
+    if (!time_to) autosave_start(folder);
+    bool offer = autosave_found_count() > 0;
+
     int frames = 5;                        /* frames to draw before sleeping */
     while (a->running) {
         SDL_Event e;
@@ -1383,6 +1477,13 @@ int main(int argc, char **argv) {
             break;
         }
         if (a->save_path) { write_now(a); frames = 3; }
+        if (!time_to && autosave_due() && !ie_doc_in_stroke(a->doc)) {
+            if (!autosave_busy()) matws_flush(a->material, a->doc);
+            /* While the user is asked whether to save, the file is not touched. */
+            const char *text = autosave_tick(a->doc, a->path, file_keeps_all(a) && a->next == NEXT_NONE, a->simplified);
+            if (text) { set_status(a, "%s", text); frames = SDL_max(frames, 1); }
+        }
+        if (offer && a->want_popup == POPUP_NONE && !a->popup_open) { offer = false; a->want_popup = POPUP_RECOVER; frames = 3; }
         if (print_ui_ready()) {
             char said[400];
             if (print_ui_run(a->win, a->doc, said, sizeof said)) set_status(a, "%s", said);
@@ -1403,6 +1504,8 @@ int main(int argc, char **argv) {
     }
 
     SDL_RemoveEventWatch(while_resizing, a);
+    SDL_HideWindow(a->win);                /* a copy that is being made may take a moment to end */
+    autosave_end();
     matws_free(a->material);
     ai_ui_shutdown();
     print_ui_shutdown();

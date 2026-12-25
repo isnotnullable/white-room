@@ -25,6 +25,7 @@ struct ie_space {
 
 ie_space *space_new(int32_t root_level);
 void      space_free(ie_space *sp);
+bool      space_clone(ie_space *to, const ie_space *from);   /* false = no memory */
 int32_t   space_parent(ie_space *sp, int32_t n);          /* these create nodes; -1 = no memory */
 int32_t   space_child(ie_space *sp, int32_t n, int q);
 int32_t   space_step(ie_space *sp, int32_t n, int64_t dx, int64_t dy);
