@@ -900,7 +900,8 @@ static void own_attributes(ie_buf *b, const ie_doc *d, int i) {
     }
 }
 
-/* Takes over `flat` and frees it before the layers, to keep the peak low. */
+/* Takes over `flat` and frees it before the layers, to keep the peak low. NULL:
+ * leave the pictures of the whole out. */
 static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     zip_out z;
@@ -913,8 +914,8 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     bool ok = true;
     /* The specification wants this entry first and stored. */
     zip_add(&z, "mimetype", (const uint8_t *)"image/openraster", 16);
-    if ((ok = encode_png(flat, w, h, &png))) zip_add(&z, "mergedimage.png", png.data, png.len);
-    if (ok) {
+    if (flat && (ok = encode_png(flat, w, h, &png))) zip_add(&z, "mergedimage.png", png.data, png.len);
+    if (flat && ok) {
         int tw, th;
         uint8_t *t = thumbnail(flat, w, h, &tw, &th);
         png.len = 0;
@@ -983,6 +984,13 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     ie_buf_free(&xml);
     ie_buf_free(&png);
     return ok;
+}
+
+bool ie_io_encode_copy(ie_doc *d, ie_buf *out, char *err, size_t errlen) {
+    if (ie_doc_mode(d) == IE_CANVAS_INFINITE) return ie_io_encode(d, IE_FILE_IEM, out, NULL, err, errlen);
+    if (encode_ora(d, NULL, out)) return true;
+    set_err(err, errlen, "Out of memory, or the image is too large for a project file.");
+    return false;
 }
 
 bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, char *err, size_t errlen) {

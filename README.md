@@ -21,6 +21,8 @@ limits.
   and raw photos. See [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md).
 - New images in paper sizes (A0 to A7, B3 to B5, Letter, Legal, Tabloid, photo
   sizes) at 72 to 1200 DPI, and printing with a page preview.
+- Recovery copies of unsaved work, offered after a crash, and optional autosave
+  to the file itself (Edit > Settings).
 - Three canvas types: fixed size, seamless (wrap-around) textures, and an
   infinite canvas with unlimited zoom (`include/ie/ie_canvas.h`).
 - Material and shader workspace (F6): layers belong to texture channels such as
