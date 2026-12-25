@@ -45,11 +45,17 @@ foreach(p ${IE_PROVIDERS})
 endforeach()
 if(IOS)
   # Apps there cannot load a library that a person adds, so it is linked in.
+  # Microsoft's package for .NET has the library for every system in it.
   include(FetchContent)
   FetchContent_Declare(onnxruntime
-    URL https://download.onnxruntime.ai/pod-archive-onnxruntime-c-1.30.0.zip)
+    URL https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg
+    URL_HASH SHA256=a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db
+    DOWNLOAD_NAME onnxruntime.zip)
   FetchContent_MakeAvailable(onnxruntime)
-  target_link_libraries(ie_infer PUBLIC ${onnxruntime_SOURCE_DIR}/onnxruntime.xcframework
+  if(NOT EXISTS ${CMAKE_BINARY_DIR}/ort/onnxruntime.xcframework)
+    file(ARCHIVE_EXTRACT INPUT ${onnxruntime_SOURCE_DIR}/runtimes/ios/native/onnxruntime.xcframework.zip DESTINATION ${CMAKE_BINARY_DIR}/ort)
+  endif()
+  target_link_libraries(ie_infer PUBLIC ${CMAKE_BINARY_DIR}/ort/onnxruntime.xcframework
     "-weak_framework CoreML" "-framework CoreFoundation" "-framework Foundation" "-framework Network"
     "-framework Security" "-framework SystemConfiguration" "-framework UIKit" c++)
 endif()

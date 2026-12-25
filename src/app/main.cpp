@@ -1332,21 +1332,29 @@ static bool sheet_button(App *a, const char *label, Sheet which, float width) {
 static void phone_bar(App *a) {
     const bool idle = a->dialog == DIALOG_NONE && !ie_doc_in_stroke(a->doc);
     const float em = ImGui::GetFontSize();
+    const ImGuiStyle &st = ImGui::GetStyle();
+    const auto button = [&](const char *text) { return ImGui::CalcTextSize(text).x + st.FramePadding.x * 2; };
+    const float layers = button("Layers"), swatch = em * 2.6f;
+    /* Narrow screens leave out what two and three fingers do as well. */
+    const float room = ImGui::GetContentRegionAvail().x - button("Menu") - layers - swatch - st.ItemSpacing.x * 3;
+    const bool undo_fits = room >= button("Undo"), redo_fits = room >= button("Undo") + button("Redo") + st.ItemSpacing.x;
     theme_push_choice(a->menus_open);
     if (ImGui::Button("Menu")) { a->menus_open = !a->menus_open; a->menu_used = false; }
     theme_pop_choice();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!idle || !ie_doc_can_undo(a->doc));
-    if (ImGui::Button("Undo")) undo(a);
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!idle || !ie_doc_can_redo(a->doc));
-    if (ImGui::Button("Redo")) redo(a);
-    ImGui::EndDisabled();
+    if (undo_fits) {
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!idle || !ie_doc_can_undo(a->doc));
+        if (ImGui::Button("Undo")) undo(a);
+        ImGui::EndDisabled();
+    }
+    if (redo_fits) {
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!idle || !ie_doc_can_redo(a->doc));
+        if (ImGui::Button("Redo")) redo(a);
+        ImGui::EndDisabled();
+    }
     /* The colour in use and the layers, at the right. */
-    const ImGuiStyle &st = ImGui::GetStyle();
-    const float layers = ImGui::CalcTextSize("Layers").x + st.FramePadding.x * 2, swatch = em * 2.6f;
-    ImGui::SameLine(SDL_max(ImGui::GetCursorPosX() + em, ImGui::GetWindowWidth() - st.WindowPadding.x - layers - swatch - st.ItemSpacing.x));
+    ImGui::SameLine(ImGui::GetWindowWidth() - st.WindowPadding.x - layers - swatch - st.ItemSpacing.x);
     if (ImGui::ColorButton("Colour", ImVec4(a->colour[0], a->colour[1], a->colour[2], 1), ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop,
                            ImVec2(swatch, ImGui::GetFrameHeight()))) a->sheet = a->sheet == SHEET_COLOUR ? SHEET_NONE : SHEET_COLOUR;
     ImGui::SameLine();

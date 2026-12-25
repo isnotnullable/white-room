@@ -16,7 +16,7 @@
 | FreeType rasterizer and stroker | inside PlutoVG | FreeType License | `third_party/lunasvg/plutovg/source/plutovg-ft-*` |
 | glslang | 16.7.0 (vulkan-sdk-1.4.370.0) | BSD 3-clause and 2-clause, MIT, Apache 2.0, NVIDIA (preprocessor) | `third_party/glslang`, without its GLSL parser |
 | SPIRV-Cross | vulkan-sdk-1.4.370.0 | MIT (also offered under Apache 2.0) | `third_party/spirv_cross`, the Metal part; used on Apple systems |
-| ONNX Runtime | 1.32.0 | MIT | headers in `third_party/onnxruntime`; the library is loaded at run time when present. The Android app contains it, and the iPhone app version 1.30.0 |
+| ONNX Runtime | 1.32.0 | MIT | headers in `third_party/onnxruntime`; the library is loaded at run time when present. The phone apps contain it |
 
 ## SDL
 ```

@@ -19,9 +19,7 @@ from the system. Export hands a copy to the system: another folder or app, or
 Photos on an iPhone. Unsaved work is kept when the system ends the app.
 
 Local AI models run inside the app. They need a lot of memory, so the large ones
-suit few phones. On an iPhone they are the only part that differs: ONNX Runtime
-is linked into the program, and is version 1.30.0, the newest Microsoft offers
-there.
+suit few phones.
 
 There is no printing.
 

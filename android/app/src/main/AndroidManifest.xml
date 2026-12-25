@@ -18,13 +18,15 @@
         android:usesCleartextTraffic="true"
         android:enableOnBackInvokedCallback="false"
         android:hardwareAccelerated="true">
+        <!-- A new display size ("density") is left out: SDL does not notice it, so
+             the app starts again, with the work it had. -->
         <activity
             android:name=".WhiteRoomActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:alwaysRetainTaskState="true"
             android:windowSoftInputMode="adjustPan"
-            android:configChanges="mcc|mnc|touchscreen|colorMode|assetsPaths|layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation">
+            android:configChanges="mcc|mnc|touchscreen|colorMode|assetsPaths|layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
