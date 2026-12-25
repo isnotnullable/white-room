@@ -66,7 +66,7 @@ bool space_view_rect(const ie_doc *d, int *x, int *y, int *w, int *h) {
 }
 
 bool ie_doc_read_selection(ie_doc *d, int64_t x, int64_t y, int w, int h, uint8_t *out) {
-    return d->space && d->sel && space_read(d, d->sel, d->cam.node, x, y, w, h, out);
+    return d->space && d->sel && space_read(d, d->sel, d->cam.node, x, y, w, h, IE_FMT_A8, out);
 }
 
 /* ---- which nodes a store uses ---- */
@@ -135,9 +135,9 @@ static void quarter_bounds(const uint8_t *px, int bpp, uint8_t outside, int q, c
     int x0 = T, y0 = T, x1 = -1, y1 = -1;
     const int ox = (q & 1) * T / 2, oy = (q >> 1) * T / 2;
     for (int y = oy; y < oy + T / 2; y++) {
-        const uint8_t *row = px + (size_t)y * T * (size_t)bpp + (bpp - 1);
+        const uint8_t *row = px + (size_t)y * T * (size_t)bpp;
         for (int x = ox; x < ox + T / 2; x++) {
-            if (row[x * bpp] == outside) continue;
+            if (bpp == 1 ? row[x] == outside : !px_filled(row + x * bpp, (size_t)bpp)) continue;
             if (x < x0) x0 = x;
             if (x > x1) x1 = x;
             if (y < y0) y0 = y;
@@ -154,7 +154,7 @@ static bool bounds_with(ie_doc *d, const layer_px *p, const marks *m, space_rect
     *r = (space_rect){ DBL_MAX, DBL_MAX, -DBL_MAX, -DBL_MAX };
     if (m->top < 0 || !ie_view_from(d, m->top, &at.s, &at.x, &at.y)) return false;
     spots st = { NULL, 0, 0 };
-    uint8_t *buf = (uint8_t *)malloc(IE_TILE_PIXELS * 4);
+    uint8_t *buf = (uint8_t *)malloc(IE_TILE_PIXELS * 8);
     bool ok = buf && spot_push(&st, at);
     while (ok && st.n) {
         const spot s = st.v[--st.n];
@@ -180,8 +180,9 @@ bool space_bounds(ie_doc *d, const layer_px *p, space_rect *r) {
 
 /* ---- combining stores ---- */
 
-/* Works on whole tiles; a and b are what the inputs show, never NULL. */
-typedef void (*zip_fn)(const uint8_t *a, const uint8_t *b, uint8_t *out);
+/* Works on whole tiles; a and b are what the inputs show, never NULL.
+ * bpp is the size of a's pixels. */
+typedef void (*zip_fn)(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *out);
 
 typedef struct node_list { const ie_space *sp; uint8_t *seen; int32_t *v; size_t n; } node_list;
 static void list_visit(ie_tile_key k, const ie_tile *t, void *user) {
@@ -217,12 +218,7 @@ static void halve_into(const uint8_t *c, int bpp, int q, uint8_t *out) {
     for (int y = 0; y < T / 2; y++) for (int x = 0; x < T / 2; x++) {
         const uint8_t *r = c + ((size_t)y * 2 * T + (size_t)x * 2) * (size_t)bpp;
         uint8_t *o = out + ((size_t)(oy + y) * T + (size_t)(ox + x)) * (size_t)bpp;
-        if (bpp == 1) { o[0] = (uint8_t)((r[0] + r[1] + r[T] + r[T + 1] + 2) / 4); continue; }
-        const uint8_t *p[4] = { r, r + 4, r + T * 4, r + T * 4 + 4 };
-        unsigned a = 0, s[3] = { 0, 0, 0 };
-        for (int i = 0; i < 4; i++) { a += p[i][3]; for (int k = 0; k < 3; k++) s[k] += (unsigned)p[i][k] * p[i][3]; }
-        o[3] = (uint8_t)((a + 2) / 4);
-        for (int k = 0; k < 3; k++) o[k] = (uint8_t)(o[3] ? (s[k] + a / 2) / a : 0);
+        px_mean((size_t)bpp, o, r, T * (size_t)bpp);
     }
 }
 
@@ -260,7 +256,7 @@ static layer_px *zip(ie_doc *d, const layer_px *a, const layer_px *b, bool only_
         ie_tile *t = ie_tile_new(fmt);
         if (!t) { ok = false; break; }
         uint8_t *o = (uint8_t *)(uintptr_t)ie_tile_data(t);
-        fn(pa ? pa : na, pb ? pb : nb, o);
+        fn(pa ? pa : na, pb ? pb : nb, (size_t)ba, o);
         /* Coarser tiles are the average of the finer ones. */
         for (int q = 0; q < 4; q++) {
             const int32_t c = d->space->v[n].child[q];
@@ -294,40 +290,31 @@ static layer_px *zip(ie_doc *d, const layer_px *a, const layer_px *b, bool only_
     return NULL;
 }
 
-static void fn_inverse(const uint8_t *a, const uint8_t *b, uint8_t *o) { (void)b; for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = (uint8_t)(255 - a[i]); }
-static void fn_alpha(const uint8_t *a, const uint8_t *b, uint8_t *o) { (void)b; for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = a[i * 4 + 3]; }
-static void weigh(const uint8_t *a, const uint8_t *b, uint8_t flip, uint8_t *o) {
-    for (int i = 0; i < IE_TILE_PIXELS; i++) {
-        const unsigned v = (a[i * 4 + 3] * (unsigned)(b[i] ^ flip) + 127) / 255;
-        if (!v) { memset(o + i * 4, 0, 4); continue; }
-        memcpy(o + i * 4, a + i * 4, 3);
-        o[i * 4 + 3] = (uint8_t)v;
-    }
+static void fn_inverse(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) { (void)b; (void)bpp; for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = (uint8_t)(255 - a[i]); }
+static void fn_alpha(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) {
+    (void)b;
+    if (bpp == 8) for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = ie_to8(((const uint16_t *)(const void *)a)[i * 4 + 3]);
+    else          for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = a[i * 4 + 3];
 }
-static void fn_in(const uint8_t *a, const uint8_t *b, uint8_t *o) { weigh(a, b, 0, o); }
-static void fn_rest(const uint8_t *a, const uint8_t *b, uint8_t *o) { weigh(a, b, 255, o); }
-static void fn_over(const uint8_t *a, const uint8_t *b, uint8_t *o) {
-    memcpy(o, a, IE_TILE_PIXELS * 4);
-    for (int i = 0; i < IE_TILE_PIXELS; i++, o += 4, b += 4) {
-        if (!b[3]) continue;
-        if (b[3] == 255 || !o[3]) { memcpy(o, b, 4); continue; }
-        float x[4], y[4];
-        ie_rgba8_to_f32(x, o, 1);
-        ie_rgba8_to_f32(y, b, 1);
-        ie_composite_span(x, y, 1, IE_BLEND_NORMAL, 1.0f);
-        ie_f32_to_rgba8(o, x, 1);
-    }
+static void weigh(const uint8_t *a, const uint8_t *b, uint8_t flip, size_t bpp, uint8_t *o) {
+    for (size_t i = 0; i < IE_TILE_PIXELS; i++) (void)px_scaled(bpp, o + i * bpp, a + i * bpp, (unsigned)(b[i] ^ flip));
 }
-static void fn_max(const uint8_t *a, const uint8_t *b, uint8_t *o) { for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = a[i] > b[i] ? a[i] : b[i]; }
-static void fn_min(const uint8_t *a, const uint8_t *b, uint8_t *o) { for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = a[i] < b[i] ? a[i] : b[i]; }
-static void fn_minus(const uint8_t *a, const uint8_t *b, uint8_t *o) { for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = (uint8_t)((a[i] * (255 - b[i]) + 127) / 255); }
+static void fn_in(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) { weigh(a, b, 0, bpp, o); }
+static void fn_rest(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) { weigh(a, b, 255, bpp, o); }
+static void fn_over(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) {
+    memcpy(o, a, IE_TILE_PIXELS * bpp);
+    px_over(bpp == 8 ? IE_FMT_RGBA16 : IE_FMT_RGBA8, o, b, IE_TILE_PIXELS);
+}
+static void fn_max(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) { (void)bpp; for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = a[i] > b[i] ? a[i] : b[i]; }
+static void fn_min(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) { (void)bpp; for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = a[i] < b[i] ? a[i] : b[i]; }
+static void fn_minus(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) { (void)bpp; for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = (uint8_t)((a[i] * (255 - b[i]) + 127) / 255); }
 
 layer_px *space_inverse(ie_doc *d, const layer_px *a) { return zip(d, a, NULL, false, IE_FMT_A8, (uint8_t)(255 - a->outside), fn_inverse); }
 layer_px *space_alpha(ie_doc *d, const layer_px *px) { return zip(d, px, NULL, false, IE_FMT_A8, 0, fn_alpha); }
 layer_px *space_selected(ie_doc *d, const layer_px *px, const layer_px *sel, bool rest) {
-    return zip(d, px, sel, true, IE_FMT_RGBA8, 0, rest ? fn_rest : fn_in);
+    return zip(d, px, sel, true, ie_tile_store_format(px->store), 0, rest ? fn_rest : fn_in);
 }
-layer_px *space_over(ie_doc *d, const layer_px *below, const layer_px *above) { return zip(d, below, above, false, IE_FMT_RGBA8, 0, fn_over); }
+layer_px *space_over(ie_doc *d, const layer_px *below, const layer_px *above) { return zip(d, below, above, false, ie_tile_store_format(below->store), 0, fn_over); }
 layer_px *space_join(ie_doc *d, const layer_px *a, const layer_px *b, ie_sel_op op) {
     const uint8_t x = a->outside, y = b->outside;
     if (op == IE_SEL_ADD) return zip(d, a, b, false, IE_FMT_A8, x > y ? x : y, fn_max);
@@ -349,7 +336,7 @@ int ie_doc_text_at(ie_doc *d, double x, double y, double pad) {
     for (int i = d->list.count - 1; px && hit < 0 && i >= 0; i--) {
         const layer_item *it = &d->list.items[i];
         if (!it->text || !it->props.visible) continue;
-        if (!space_read(d, it->px, doc_frame(d), (int64_t)floor(x) - r, (int64_t)floor(y) - r, w, w, px)) break;
+        if (!space_read(d, it->px, doc_frame(d), (int64_t)floor(x) - r, (int64_t)floor(y) - r, w, w, IE_FMT_RGBA8, px)) break;
         for (size_t k = 0; k < (size_t)w * (size_t)w; k++) if (px[k * 4 + 3]) { hit = i; break; }
     }
     free(px);
@@ -472,7 +459,8 @@ static float cubic(float x) {                        /* Catmull-Rom */
 /* One tile of the result. *empty when there is nothing in it. */
 static ie_tile *warp_tile(warp *w, const spot *at, int32_t j, int32_t finest_here, const space_rect *area, bool *empty) {
     *empty = true;
-    ie_tile *tile = ie_tile_new(ie_tile_store_format(w->src->store));
+    const ie_format fmt = ie_tile_store_format(w->src->store);
+    ie_tile *tile = ie_tile_new(fmt);
     if (!tile) return NULL;
     uint8_t *out = (uint8_t *)(uintptr_t)ie_tile_data(tile);
     const bool exact = lands_whole(w, j), point = exact || w->filter == IE_FILTER_NEAREST;
@@ -484,15 +472,16 @@ static ie_tile *warp_tile(warp *w, const spot *at, int32_t j, int32_t finest_her
     const double fx0 = floor((area->x0 - margin - o.x) / px), fy0 = floor((area->y0 - margin - o.y) / px);
     const double fw = ceil((area->x1 + margin - o.x) / px) - fx0, fh = ceil((area->y1 + margin - o.y) / px) - fy0;
     if (!(fw * fh <= 64.0 * 1024 * 1024)) { ie_tile_unref(tile); return NULL; }
-    const int W = (int)fw, H = (int)fh, b = w->bpp;
+    const int W = (int)fw, H = (int)fh, b = w->bpp == 1 ? 1 : 4;     /* values per pixel */
+    const size_t bytes = (size_t)w->bpp;
     const size_t n = (size_t)W * (size_t)H;
-    uint8_t *in = (uint8_t *)malloc(n * (size_t)b);
+    uint8_t *in = (uint8_t *)malloc(n * bytes);
     float *f = point ? NULL : (float *)malloc(n * (size_t)b * sizeof *f);
-    if (!in || (!point && !f) || !space_read(w->d, w->src, o.n, (int64_t)fx0, (int64_t)fy0, W, H, in)) {
+    if (!in || (!point && !f) || !space_read(w->d, w->src, o.n, (int64_t)fx0, (int64_t)fy0, W, H, fmt, in)) {
         free(in); free(f); ie_tile_unref(tile);
         return NULL;
     }
-    if (f && b == 4) ie_rgba8_to_f32(f, in, n);
+    if (f && b == 4) ie_channel_load(IE_CH_COLOUR, fmt, f, in, n);
     if (f && b == 1) for (size_t i = 0; i < n; i++) f[i] = in[i];
     /* Source position, in pixels of in[], of a target pixel's corner, and the step per pixel. */
     double u0, v0;
@@ -514,9 +503,9 @@ static ie_tile *warp_tile(warp *w, const spot *at, int32_t j, int32_t finest_her
                 const double u = u0 + ux * dx + uy * dy, v = v0 + vx * dx + vy * dy;
                 if (point) {
                     const int iu = (int)floor(u), iv = (int)floor(v);
-                    uint8_t *q = out + ((size_t)y * T + (size_t)x) * (size_t)b;
-                    if (iu >= 0 && iv >= 0 && iu < W && iv < H) memcpy(q, in + ((size_t)iv * (size_t)W + (size_t)iu) * (size_t)b, (size_t)b);
-                    else memset(q, w->src->outside, (size_t)b);
+                    uint8_t *q = out + ((size_t)y * T + (size_t)x) * bytes;
+                    if (iu >= 0 && iv >= 0 && iu < W && iv < H) memcpy(q, in + ((size_t)iv * (size_t)W + (size_t)iu) * bytes, bytes);
+                    else memset(q, w->src->outside, bytes);
                     continue;
                 }
                 const int iu = (int)floor(u - 0.5) - 1, iv = (int)floor(v - 0.5) - 1;
@@ -535,7 +524,7 @@ static ie_tile *warp_tile(warp *w, const spot *at, int32_t j, int32_t finest_her
         }
         if (point) continue;
         const float scale = 1.0f / (float)(sx * sy);
-        uint8_t *q = out + (size_t)y * T * (size_t)b;
+        uint8_t *q = out + (size_t)y * T * bytes;
         if (b == 1) { for (int x = 0; x < T; x++) q[x] = (uint8_t)lrintf(fminf(fmaxf(acc[x] * scale, 0), 255)); continue; }
         for (int x = 0; x < T; x++) {
             float *p = acc + x * 4;
@@ -543,11 +532,11 @@ static ie_tile *warp_tile(warp *w, const spot *at, int32_t j, int32_t finest_her
             for (int c = 0; c < 3; c++) p[c] = fminf(fmaxf(p[c] * scale, 0), a);
             p[3] = a;
         }
-        ie_f32_to_rgba8(q, acc, T);
+        ie_channel_store(IE_CH_COLOUR, fmt, q, acc, T);
     }
     free(in);
     free(f);
-    for (size_t i = 0; *empty && i < IE_TILE_PIXELS; i++) *empty = out[i * (size_t)b + (size_t)(b - 1)] == w->src->outside;
+    for (size_t i = 0; *empty && i < IE_TILE_PIXELS; i++) *empty = b == 1 ? out[i] == w->src->outside : !px_filled(out + i * bytes, bytes);
     return tile;
 }
 

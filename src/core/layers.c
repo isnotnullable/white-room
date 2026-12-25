@@ -39,7 +39,7 @@ static bool too_deep(const ie_doc *d, int lo, int hi) {
 
 bool ie_doc_add_group(ie_doc *d, const char *name) {
     if (doc_busy(d)) return false;
-    layer_px *px = doc_px_new(IE_FMT_RGBA8);
+    layer_px *px = doc_px_new(d->fmt);
     if (!px) return false;
     layer_item it = doc_item_new(px, IE_LAYER_GROUP, name);
     it.props.pass_through = true;
@@ -51,7 +51,7 @@ bool ie_doc_add_group(ie_doc *d, const char *name) {
 bool ie_doc_group_layer(ie_doc *d, int i, const char *name) {
     const int lo = ie_doc_layer_first(d, i);
     if (!item(d, i) || doc_busy(d) || too_deep(d, lo, i)) return false;
-    layer_px *px = doc_px_new(IE_FMT_RGBA8);
+    layer_px *px = doc_px_new(d->fmt);
     if (!px) return false;
     layer_item it = doc_item_new(px, IE_LAYER_GROUP, name);
     it.props.pass_through = true;
@@ -194,7 +194,7 @@ bool ie_doc_rasterize(ie_doc *d, int i) {
 
 bool ie_doc_add_adjustment(ie_doc *d, const char *name, const ie_adjust *a) {
     if (doc_busy(d)) return false;
-    layer_px *px = doc_px_new(IE_FMT_RGBA8);
+    layer_px *px = doc_px_new(d->fmt);
     if (!px) return false;
     layer_item it = doc_item_new(px, IE_LAYER_ADJUST, name);
     it.props.adjust = ie_adjust_clean(a);
@@ -275,13 +275,18 @@ fail:
 
 bool ie_doc_load_entry(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p,
                        int x, int y, int w, int h, const uint8_t *rgba) {
+    return ie_doc_load_entry_px(d, kind, depth, p, x, y, w, h, IE_FMT_RGBA8, rgba);
+}
+
+bool ie_doc_load_entry_px(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p,
+                          int x, int y, int w, int h, ie_format fmt, const void *data) {
     if (depth < 0 || depth > IE_DOC_MAX_DEPTH) return false;
-    layer_px *px = doc_px_new(IE_FMT_RGBA8);
+    layer_px *px = doc_px_new(d->fmt);
     if (!px) return false;
     layer_item it = doc_item_new(px, kind == IE_LAYER_TEXT ? IE_LAYER_RASTER : kind, "");
     it.props = doc_clean_props(p);
     it.depth = depth;
-    if ((!rgba || doc_px_fill(d, px, x, y, w, h, rgba)) && doc_list_insert(&d->list, d->list.count, &it)) {
+    if ((!data || doc_px_fill(d, px, x, y, w, h, fmt, data)) && doc_list_insert(&d->list, d->list.count, &it)) {
         d->list.active = d->list.count - 1;
         doc_invalidate_all(d);
         return true;
@@ -302,7 +307,7 @@ bool ie_doc_load_text(ie_doc *d, const ie_text *t) {
 bool ie_doc_load_mask(ie_doc *d, int x, int y, int w, int h, const uint8_t *hide) {
     layer_item *it = item(d, d->list.count - 1);
     layer_px *m = it && !it->mask ? doc_px_new(IE_FMT_A8) : NULL;
-    if (!m || !doc_px_fill(d, m, x, y, w, h, hide)) { doc_px_unref(m); return false; }
+    if (!m || !doc_px_fill(d, m, x, y, w, h, IE_FMT_A8, hide)) { doc_px_unref(m); return false; }
     it->mask = m;
     doc_invalidate_all(d);
     return true;
@@ -372,12 +377,8 @@ static void bake_visit(ie_tile_key k, const ie_tile *t, void *user) {
     if (!ie_tile_store_get(b->out, k)) { b->ok = false; return; }
     if (!m) return;
     const uint8_t *s = (const uint8_t *)ie_tile_data(t), *h = (const uint8_t *)ie_tile_data(m);
-    for (int p = 0; p < IE_TILE_PIXELS; p++) {
-        const unsigned a = (s[p * 4 + 3] * (255u - h[p]) + 127) / 255;
-        if (a == 0) continue;                         /* the new tile starts out clear */
-        memcpy(o + p * 4, s + p * 4, 3);
-        o[p * 4 + 3] = (uint8_t)a;
-    }
+    const size_t bpp = ie_format_bpp(ie_tile_format(t));
+    for (size_t p = 0; p < IE_TILE_PIXELS; p++) (void)px_scaled(bpp, o + p * bpp, s + p * bpp, 255u - h[p]);
 }
 
 bool ie_doc_remove_mask(ie_doc *d, int i, bool apply) {
@@ -386,7 +387,7 @@ bool ie_doc_remove_mask(ie_doc *d, int i, bool apply) {
     if (i == d->list.active) d->edit_mask = false;
     if (!apply) return set_mask(d, i, NULL, "Delete layer mask");
     if (it->kind == IE_LAYER_GROUP || it->kind == IE_LAYER_ADJUST) return false;
-    layer_px *px = d->space ? space_selected(d, it->px, it->mask, true) : doc_px_new(IE_FMT_RGBA8);
+    layer_px *px = d->space ? space_selected(d, it->px, it->mask, true) : doc_px_new(d->fmt);
     if (!px) return false;
     px->wide = it->px->wide;
     bake b = { it->mask, px->store, true };

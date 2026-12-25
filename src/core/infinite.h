@@ -33,7 +33,7 @@ void      space_mark(ie_space *sp, int32_t n);            /* some store has a ti
 ie_tile_key space_key(const ie_space *sp, int32_t n);
 
 /* ---- pixels in the tree (infinite.c) ----
- * Layers are RGBA8; masks and selections are A8, and where they have no tile
+ * Layers have the document's format; masks and selections are A8, and where they have no tile
  * at or above a node they hold layer_px.outside. */
 
 /* What a store shows at a node: its tile, or a coarser one enlarged into buf
@@ -43,10 +43,13 @@ const uint8_t *space_tile(const ie_doc *d, const layer_px *p, int32_t node, uint
  * be sorted finest first and not lie inside one another. */
 bool space_build_up(ie_doc *d, layer_px *s, const int32_t *nodes, size_t n);
 /* w x h pixels at (x, y), counted from the corner of `node` at its level;
- * p = NULL reads all layers. Fills the whole rectangle. */
-bool space_read(ie_doc *d, const layer_px *p, int32_t node, int64_t x, int64_t y, int w, int h, uint8_t *out);
+ * p = NULL reads all layers. Fills the whole rectangle. `to` is A8 for an A8
+ * store, and otherwise RGBA8 or RGBA16. */
+bool space_read(ie_doc *d, const layer_px *p, int32_t node, int64_t x, int64_t y, int w, int h, ie_format to, void *out);
+/* ie_node_render as RGBA8 or RGBA16. */
+bool space_render(const ie_doc *d, int32_t node, ie_format fmt, void *px);
 /* The opposite, relative to the frame, into a new store. */
-bool space_fill_store(ie_doc *d, layer_px *s, int x, int y, int w, int h, const uint8_t *px);
+bool space_fill_store(ie_doc *d, layer_px *s, int x, int y, int w, int h, ie_format from, const void *px);
 bool space_merge(ie_doc *d, const layer_item *lower, const layer_item *upper, ie_tile_store *out);
 bool space_pick(ie_doc *d, int x, int y, uint8_t rgba[4]);
 
@@ -69,9 +72,10 @@ typedef struct paint_in {
     bool            mask;        /* A8, how much is hidden */
     const uint16_t *cov;
     int             k, cx, cy;
-    const uint8_t  *colour;      /* RGBA8 instead of the brush's colour, or NULL */
+    const uint8_t  *colour;      /* instead of the brush's colour: RGBA8 for a mask, or else fmt; or NULL */
     bool            own_colour;  /* laid out like out[], not like cov[] */
     const uint8_t  *sel;         /* A8 like out[], or NULL for everything */
+    ie_format       fmt;         /* of out[] and base[] */
 } paint_in;
 void paint_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0, int y0, int x1, int y1);
 

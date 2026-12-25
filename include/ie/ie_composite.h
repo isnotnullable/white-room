@@ -43,6 +43,17 @@ static inline uint16_t ie_to16(uint8_t v) { return (uint16_t)(v * 257u); }
 /* Between RGBA8 and RGBA16, either way or none. dst and src must not overlap. */
 void  ie_rgba_convert(ie_format to, void *dst, ie_format from, const void *src, size_t npix);
 
+/* RGBA16 to RGBA8 for pixels (x, y) and on. Less than one step of noise that
+ * depends on the place hides the bands that rounding would show. Colours that
+ * have an exact byte keep it. */
+void  ie_rgba16_dither(uint8_t *dst, const uint16_t *src, size_t npix, int x, int y);
+/* That noise: 0 up to 1. */
+static inline float ie_noise(int x, int y) {
+    uint32_t r = (uint32_t)x * 0x9E3779B1u ^ (uint32_t)y * 0x85EBCA77u;
+    r ^= r >> 15; r *= 0x2C1B3C6Du; r ^= r >> 12;
+    return (float)(r >> 8) / 16777216.0f;
+}
+
 /* Put straight-alpha pixels on white, in linear light. Says whether any changed. */
 bool  ie_rgba8_on_white(uint8_t *px, size_t npix);
 

@@ -110,6 +110,13 @@ void ie_rgba_convert(ie_format to, void *dst, ie_format from, const void *src, s
     }
 }
 
+void ie_rgba16_dither(uint8_t *dst, const uint16_t *src, size_t npix, int x, int y) {
+    for (size_t i = 0; i < npix; i++, dst += 4, src += 4) {
+        const uint32_t r = (uint32_t)(ie_noise(x + (int)i, y) * 257.0f);      /* 0 to 256 */
+        for (int c = 0; c < 4; c++) dst[c] = (uint8_t)((src[c] + r) / 257u);
+    }
+}
+
 static float blend_channel(ie_blend mode, float cb, float cs) {
     switch (mode) {
     case IE_BLEND_MULTIPLY: return cb * cs;
