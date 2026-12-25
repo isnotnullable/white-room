@@ -9,6 +9,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 
+#include "ai_settings.h"
 #include "ai_ui.h"
 #include "canvas.h"
 #include "colour_panel.h"
@@ -18,6 +19,8 @@
 #include "gfx.h"
 #include "gpu_warm.h"
 #include "material_ws.h"
+#include "settings.h"
+#include "settings_ui.h"
 #include "startup.h"
 #include "theme.h"
 #include "titlebar.h"
@@ -558,6 +561,7 @@ static void key_down(App *a, const SDL_KeyboardEvent *e) {
         case SDLK_S: save(a, shift); break;
         case SDLK_P: start_print(a); break;
         case SDLK_Q: request(a, NEXT_QUIT, NULL); break;
+        case SDLK_COMMA: ed_settle(a->ed); settings_ui_open(); break;
         case SDLK_Z: if (shift) redo(a); else undo(a); break;
         case SDLK_Y: redo(a); break;
         case SDLK_0: a->fit_wanted = true; break;
@@ -720,6 +724,8 @@ static void menu_bar(App *a) {
         ImGui::BeginDisabled(!idle);
         ed_edit_menu(a->ed);
         ImGui::EndDisabled();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Settings...", KEY_CTRL "+,", false, idle)) { ed_settle(a->ed); settings_ui_open(); }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Image", idle)) {
@@ -1074,7 +1080,7 @@ static void popups(App *a) {
             { KEY_CTRL "+J, " KEY_CTRL "+G", "Copy to new layer, group" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
             { "Space+drag", "Move the view (also middle-mouse drag)" }, { KEY_CTRL "+0, " KEY_CTRL "+1", "Fit, actual size" },
-            { KEY_CTRL "+Z, " KEY_CTRL "+Y", "Undo, redo" }, { KEY_CTRL "+P", "Print" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
+            { KEY_CTRL "+Z, " KEY_CTRL "+Y", "Undo, redo" }, { KEY_CTRL "+P", "Print" }, { KEY_CTRL "+,", "Settings" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
         for (int i = 0; i < (int)SDL_arraysize(KEYS); i++) {
             ImGui::TextUnformatted(KEYS[i][0]);
             ImGui::SameLine(em * 11.0f);
@@ -1153,6 +1159,7 @@ static bool frame(App *a, bool show = true) {
     a->area = SDL_FRect{ o.x + lw + gap * 2, o.y + gap, across, tall };
     const bool moving = matws_frame(a->material, &mat, a->area);
     popups(a);
+    if (const char *text = settings_ui_frame(a->win)) set_status(a, "%s", text);
     ed_popups(a->ed);
     print_ui_frame(a->doc);
     if (print_ui_waiting()) set_status(a, "Printing...");
@@ -1272,6 +1279,9 @@ int main(int argc, char **argv) {
     bool waiting = !driver && gfx_is_automatic() && gpu_warm_start();       /* for the graphics driver */
     if (!SDL_Init(SDL_INIT_VIDEO)) return fatal("Could not start the graphics system.");
     startup_step("SDL");
+    char folder[1024];
+    ai_settings_folder(folder, sizeof folder);
+    settings_open(folder);
 
     static App app;
     App *a = &app;
