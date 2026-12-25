@@ -65,6 +65,16 @@ const uint8_t *ie_linear_to_srgb8_table(void);
 void  ie_rgba8_to_f32(float *dst, const uint8_t *src, size_t npix);
 void  ie_f32_to_rgba8(uint8_t *dst, const float *src, size_t npix);
 
+/* ---- 16 bits per channel ----
+ * IE_FMT_RGBA16 is RGBA8 with finer steps: sRGB-encoded, straight alpha, 0 to
+ * 65535. Every byte v has an exact counterpart, v * 257. */
+const float *ie_srgb16_to_linear_table(void);           /* [65536] */
+uint16_t     ie_linear_to_srgb16(float v);              /* gives back every value of the table */
+static inline uint8_t  ie_to8(uint16_t v) { return (uint8_t)((v * 255u + 32895u) >> 16); }     /* nearest */
+static inline uint16_t ie_to16(uint8_t v) { return (uint16_t)(v * 257u); }
+/* Between RGBA8 and RGBA16, either way or none. dst and src must not overlap. */
+void  ie_rgba_convert(ie_format to, void *dst, ie_format from, const void *src, size_t npix);
+
 /* Put straight-alpha pixels on white, in linear light. Says whether any changed. */
 bool  ie_rgba8_on_white(uint8_t *px, size_t npix);
 

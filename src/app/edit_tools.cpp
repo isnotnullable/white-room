@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "edit_tools.h"
+#include "effects_ui.h"
 #include "theme.h"
 #include "print_ui.h"
 
@@ -10,7 +11,7 @@
 #include "fonts.h"
 #include "imgui.h"
 
-enum Drag { DRAG_NONE, DRAG_SHAPE, DRAG_LASSO, DRAG_MOVE, DRAG_HANDLE, DRAG_ROTATE, DRAG_LINE, DRAG_CROP };
+enum Drag { DRAG_NONE, DRAG_SHAPE, DRAG_LASSO, DRAG_MOVE, DRAG_HANDLE, DRAG_ROTATE, DRAG_LINE, DRAG_CROP, DRAG_CENTRE };
 enum Ask { ASK_NONE, ASK_IMAGE_SIZE, ASK_CANVAS_SIZE, ASK_GROW, ASK_SHRINK, ASK_FEATHER };
 
 struct Vec { double x, y; };
@@ -195,6 +196,7 @@ static void drop_texture(Editor *e) {
 
 void ed_free(Editor *e) {
     if (!e) return;
+    fx_ui_abort();
     drop_texture(e);
     SDL_free(e->path);
     clipboard_quit();
@@ -210,6 +212,7 @@ void ed_reset(Editor *e, ie_doc *doc) {
     drop_texture(e);
     e->s.on = false;
     e->drag = DRAG_NONE;
+    fx_ui_abort();
     e->crop_on = e->text_on = false;
     e->text_layer = -1;
     e->clone_have = e->clone_set = false;
@@ -397,15 +400,18 @@ static void text_begin(Editor *e, Vec at) {
 
 void ed_settle(Editor *e) {
     if (e->drag == DRAG_MOVE && e->h.tool == ED_MOVE) e->drag = DRAG_NONE;
+    if (e->drag == DRAG_CENTRE) e->drag = DRAG_NONE;
+    fx_ui_settle(&e->h);
     if (e->s.on) { e->drag = DRAG_NONE; session_end(e, true); }
     text_end(e);
     let_go(e);
 }
 
 bool ed_has_texture(const Editor *e) { return e->s.tex != NULL; }
-bool ed_pending(const Editor *e) { return e->drag != DRAG_NONE || e->text_on || (e->s.on && session_changed(&e->s)); }
+bool ed_pending(const Editor *e) { return e->drag != DRAG_NONE || e->text_on || fx_ui_is_open() || (e->s.on && session_changed(&e->s)); }
 
 bool ed_abort(Editor *e) {
+    if (fx_ui_abort()) { e->drag = DRAG_NONE; let_go(e); return true; }
     const bool busy = e->drag != DRAG_NONE || e->crop_on || e->text_on || (e->s.on && session_changed(&e->s));
     e->drag = DRAG_NONE;
     session_end(e, false);
@@ -424,6 +430,39 @@ void ed_set_tool(Editor *e, EditTool t) {
     e->repeat = Vec{ 0, 0 };
     e->h.tool = t;
 }
+
+/* ---- filters ---- */
+
+/* The middle of what is in view. */
+static Vec view_middle(const Editor *e) {
+    const Vec v = to_doc(e, e->h.area.x + e->h.area.w / 2, e->h.area.y + e->h.area.h / 2);
+    return finite_vec(v) ? v : Vec{ 0, 0 };
+}
+
+static void open_filter(Editor *e, int type, bool again) {
+    ed_settle(e);
+    e->repeat = Vec{ 0, 0 };
+    const Vec at = view_middle(e);
+    fx_ui_open(&e->h, type, again, at.x, at.y);
+}
+
+static void move_centre(Editor *e) {
+    Vec v = e->to;
+    if (ie_doc_mode(e->h.doc) == IE_CANVAS_WRAP) {   /* any repeat will do */
+        const double w = ie_doc_width(e->h.doc), h = ie_doc_height(e->h.doc);
+        v.x -= SDL_floor(v.x / w) * w; v.y -= SDL_floor(v.y / h) * h;
+    }
+    fx_ui_set_centre(v.x, v.y);
+}
+
+void ed_filter_menu(Editor *e) {
+    int type;
+    bool again;
+    if (fx_ui_menu(&type, &again)) open_filter(e, type, again);
+}
+
+bool ed_covers(float x, float y) { return fx_ui_covers(x, y); }
+bool ed_wants_clicks(void) { return fx_ui_is_open(); }
 
 /* ---- clipboard and commands ---- */
 
@@ -567,6 +606,7 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
     e->from_x = x; e->from_y = y;
     e->mod = mod;
     e->far = false;
+    if (fx_ui_is_open()) { e->drag = DRAG_CENTRE; move_centre(e); return; }
     ie_doc *d = e->h.doc;
     const int px = (int)SDL_floor(e->from.x), py = (int)SDL_floor(e->from.y);
     const bool inside = px >= 0 && py >= 0 && px < ie_doc_width(d) && py < ie_doc_height(d);
@@ -669,6 +709,7 @@ void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
     const double dx = e->to.x - e->from.x, dy = e->to.y - e->from.y;
     if (e->s.on) e->s.unit = SDL_min(e->s.unit, move_unit(e));
     switch (e->drag) {
+    case DRAG_CENTRE: move_centre(e); break;
     case DRAG_LASSO: path_add(e, e->to); break;
     case DRAG_MOVE:
         if (!e->far) break;
@@ -784,6 +825,7 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
         case SDLK_D: ed_settle(e); ie_doc_select_none(d); return true;
         case SDLK_I: if (!shift) return false; ed_settle(e); ie_doc_select_invert(d); return true;
         case SDLK_C: copy(e, shift, false); return true;
+        case SDLK_F: if (fx_ui_last() < 0) say(e, "No filter was used yet."); else open_filter(e, fx_ui_last(), true); return true;
         case SDLK_X: copy(e, false, true); return true;
         case SDLK_V: paste(e); return true;
         case SDLK_J: ed_settle(e); if (!ie_doc_layer_from_selected(d, shift)) say(e, "There is nothing to copy here."); return true;
@@ -794,6 +836,7 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
     switch (k->key) {
     case SDLK_DELETE: case SDLK_BACKSPACE: if (!k->repeat) clear(e); return true;
     case SDLK_RETURN: case SDLK_KP_ENTER:
+        if (fx_ui_is_open()) { fx_ui_accept(); return true; }
         if (e->crop_on) { crop_apply(e); return true; }
         if (e->s.on) { session_end(e, true); return true; }
         return false;
@@ -948,6 +991,8 @@ void ed_image_menu(Editor *e) {
 static bool button(const char *label) { return ImGui::Button(label, ImVec2(ImGui::GetFontSize() * 7.0f, 0)); }
 
 void ed_popups(Editor *e) {
+    const Vec at = view_middle(e);
+    fx_ui_frame(&e->h, at.x, at.y);
     static const char *const NAMES[] = { NULL, "Image size", "Canvas size", "Grow selection", "Shrink selection", "Feather selection" };
     ie_doc *d = e->h.doc;
     if (e->ask != ASK_NONE && !ImGui::IsPopupOpen(NAMES[e->ask])) ImGui::OpenPopup(NAMES[e->ask]);
@@ -1291,6 +1336,7 @@ void ed_row_end(Editor *e, int i) {
 /* ---- per frame ---- */
 
 void ed_update(Editor *e, bool idle) {
+    idle = idle && !fx_ui_is_open();
     /* The transform tool always has the active layer in hand. */
     if (idle && e->h.tool == ED_TRANSFORM && !e->s.on && !ie_doc_in_stroke(e->h.doc) && !ImGui::IsAnyMouseDown() && !ImGui::IsAnyItemActive())
         session_begin(e, true);
@@ -1320,6 +1366,14 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
     const SDL_FRect &a = e->h.area;
     dl->PushClipRect(ImVec2(a.x, a.y), ImVec2(a.x + a.w, a.y + a.h));
     ImVec2 c, ax, ay;
+    Vec mid;
+    if (fx_ui_centre(&mid.x, &mid.y)) {
+        const ImVec2 p = to_win(e, mid.x, mid.y);
+        const float r = handle_size() * 2;
+        const ImVec2 h[2] = { ImVec2(p.x - r, p.y), ImVec2(p.x + r, p.y) }, v[2] = { ImVec2(p.x, p.y - r), ImVec2(p.x, p.y + r) };
+        two_lines(dl, h, 2, false);
+        two_lines(dl, v, 2, false);
+    }
     if (e->s.on) {
         session_frame(e, &c, &ax, &ay);
         const ImVec2 q[4] = { ImVec2(c.x - ax.x - ay.x, c.y - ax.y - ay.y), ImVec2(c.x + ax.x - ay.x, c.y + ax.y - ay.y),
