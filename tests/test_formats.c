@@ -290,7 +290,7 @@ static void test_tiff_kinds(void) {
         1, 18, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 1, 22, 0, 3, 0, 0, 0, 1, 0, 2, 0, 0, 1, 23, 0, 4, 0, 0, 0, 1, 0, 0, 0, 8, 0, 0, 0, 0 };
     bool simplified = false;
     ie_doc *d = ie_io_decode(T, sizeof T, NULL, &simplified, NULL, 0);
-    CHECK(d && simplified);
+    CHECK(d && !simplified && ie_doc_format(d) == IE_FMT_RGBA16);
     static const uint8_t WANT[4] = { 85, 255, 0, 170 };
     uint8_t c[4];
     for (int i = 0; d && i < 4; i++) CHECK(ie_doc_pick(d, i & 1, i >> 1, c) && c[0] == WANT[i]);

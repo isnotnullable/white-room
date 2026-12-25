@@ -506,8 +506,8 @@ bool space_fill_store(ie_doc *d, layer_px *s, int x0, int y0, int w, int h, ie_f
             if (!out || !dirty_add(&l, r)) { ok = false; break; }
             space_touch(d->space, n);
             for (int64_t y = ay; y < by; y++)
-                ie_rgba_convert(fmt, out + ((size_t)(y - oy) * T + (size_t)(ax - ox)) * b,
-                                from, src + ((size_t)(y - y0) * (size_t)w + (size_t)(ax - x0)) * sb, (size_t)(bx - ax));
+                px_to(fmt, out + ((size_t)(y - oy) * T + (size_t)(ax - ox)) * b,
+                      from, src + ((size_t)(y - y0) * (size_t)w + (size_t)(ax - x0)) * sb, (size_t)(bx - ax), (int)(ax - ox), (int)(y - oy));
         }
     }
     ok = ok && propagate(d, NULL, s, &l);

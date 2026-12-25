@@ -695,8 +695,8 @@ bool doc_px_fill(const ie_doc *d, layer_px *px, int x0, int y0, int w, int h, ie
             uint8_t *dst = (uint8_t *)ie_tile_store_write(px->store, ie_key(0, tx, ty));
             if (!dst) return false;
             for (int64_t y = ay; y < by; y++)
-                ie_rgba_convert(fmt, dst + ((size_t)(y - oy) * IE_TILE_SIZE + (size_t)(ax - ox)) * bpp,
-                                from, src + ((size_t)(y - y0) * (size_t)w + (size_t)(ax - x0)) * sb, (size_t)(bx - ax));
+                px_to(fmt, dst + ((size_t)(y - oy) * IE_TILE_SIZE + (size_t)(ax - ox)) * bpp,
+                      from, src + ((size_t)(y - y0) * (size_t)w + (size_t)(ax - x0)) * sb, (size_t)(bx - ax), (int)(ax - ox), (int)(y - oy));
             wide |= ax < 0 || ay < 0 || bx > d->w || by > d->h;
         }
     }

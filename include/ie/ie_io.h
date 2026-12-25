@@ -36,21 +36,23 @@ void         ie_buf_free(ie_buf *b);
 /* By file name extension, ignoring case. */
 ie_file_kind ie_io_kind_from_path(const char *path);
 
-/* Decode a file (type detected from content) into a new document. Besides the
- * kinds above it reads SVG drawings, DNG raw photos, the picture inside other
- * raw photos, and PSB. On success err holds a remark for the user, or nothing.
- * *simplified
- * (may be NULL) tells whether the file holds things the document cannot, such
- * as layer groups, 16-bit colour or a colour profile: writing the document
- * back over that file would lose them. */
+/* Decode a file (type detected from content) into a new document, with 16 bits
+ * per channel when the file has more than 8. Besides the kinds above it reads
+ * SVG drawings, DNG raw photos, the picture inside other raw photos, and PSB.
+ * On success err holds a remark for the user, or nothing. *simplified (may be
+ * NULL) tells whether the file holds things the document cannot, such as
+ * 32-bit colour or a colour profile: writing the document back over that file
+ * would lose them. */
 ie_doc      *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name,
                           bool *simplified, char *err, size_t errlen);
 /* Decode an image and add it as a layer, centred on the canvas or, when that
  * is infinite, on the view. One undo step. */
 bool         ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name,
                                 char *err, size_t errlen);
-/* *complete (may be NULL) tells whether the file holds the whole document: no
- * layers were flattened and no transparency was dropped. */
+/* A document with 16 bits per channel keeps them in ORA, IEM, PNG, TIFF and
+ * PSD files; the others get 8. *complete (may be NULL) tells whether the file
+ * holds the whole document: no layers were flattened, and no transparency or
+ * depth was dropped. */
 bool         ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete,
                           char *err, size_t errlen);
 

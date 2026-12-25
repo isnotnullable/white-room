@@ -67,12 +67,27 @@ int ie_export_list(const ie_doc *d, ie_export_preset p, ie_export_file *out, int
     return n;
 }
 
-bool ie_export_pixels(ie_doc *d, ie_export_preset p, const char *suffix, uint8_t *out) {
+/* Part k of the packed picture from part s of a channel. */
+static void take_part(ie_format fmt, void *out, int k, char from, const void *px, size_t n) {
+    const size_t s = from == 'g' ? 1 : from == 'b' ? 2 : from == 'a' ? 3 : 0;
+    const unsigned top = fmt == IE_FMT_RGBA16 ? 65535 : 255;
+    for (size_t i = 0; i < n; i++) {
+        const size_t o = i * 4 + (size_t)k, q = i * 4 + s;
+        unsigned v = top;
+        if (from != '1') v = fmt == IE_FMT_RGBA16 ? ((const uint16_t *)px)[q] : ((const uint8_t *)px)[q];
+        if (from == 'i') v = top - v;
+        if (fmt == IE_FMT_RGBA16) ((uint16_t *)out)[o] = (uint16_t)v; else ((uint8_t *)out)[o] = (uint8_t)v;
+    }
+}
+
+bool ie_export_pixels(ie_doc *d, ie_export_preset p, const char *suffix, uint8_t *rgba) { return ie_export_pixels_px(d, p, suffix, IE_FMT_RGBA8, rgba); }
+
+bool ie_export_pixels_px(ie_doc *d, ie_export_preset p, const char *suffix, ie_format fmt, void *out) {
     const recipe *r = NULL;
     for (int i = 0; valid(p) && i < PRESETS[p].n; i++) if (!strcmp(PRESETS[p].r[i].suffix, suffix)) r = &PRESETS[p].r[i];
-    if (!r) return false;
+    if (!r || (fmt != IE_FMT_RGBA8 && fmt != IE_FMT_RGBA16)) return false;
     const size_t n = (size_t)ie_doc_width(d) * (size_t)ie_doc_height(d);
-    uint8_t *px = (uint8_t *)malloc(n * 4);
+    void *px = malloc(n * ie_format_bpp(fmt));
     if (!px) return false;
     bool ok = true;
     for (int c = 0; ok && c < 4; c++) {
@@ -80,18 +95,17 @@ bool ie_export_pixels(ie_doc *d, ie_export_preset p, const char *suffix, uint8_t
         bool seen = false;
         for (int k = 0; k < c; k++) seen = seen || r->p[k].ch == r->p[c].ch;
         if (seen) continue;
-        ok = ie_material_flatten(d, r->p[c].ch, px);
-        for (int k = c; ok && k < 4; k++) {
-            if (r->p[k].ch != r->p[c].ch) continue;
-            const char f = r->p[k].from;
-            const size_t s = f == 'g' ? 1 : f == 'b' ? 2 : f == 'a' ? 3 : 0;
-            if (f == '1') for (size_t i = 0; i < n; i++) out[i * 4 + (size_t)k] = 255;
-            else if (f == 'i') for (size_t i = 0; i < n; i++) out[i * 4 + (size_t)k] = (uint8_t)(255 - px[i * 4]);
-            else for (size_t i = 0; i < n; i++) out[i * 4 + (size_t)k] = px[i * 4 + s];
-        }
+        ok = ie_material_flatten_px(d, r->p[c].ch, fmt, px);
+        for (int k = c; ok && k < 4; k++) if (r->p[k].ch == r->p[c].ch) take_part(fmt, out, k, r->p[k].from, px, n);
     }
     /* 128 is flat, so that it stays 128 when turned over. */
-    if (r->flip_green) for (size_t i = 0; i < n; i++) out[i * 4 + 1] = (uint8_t)(out[i * 4 + 1] ? 256 - out[i * 4 + 1] : 255);
+    if (r->flip_green && fmt == IE_FMT_RGBA16) {
+        uint16_t *g = (uint16_t *)out + 1;
+        for (size_t i = 0; i < n; i++, g += 4) *g = (uint16_t)(*g > 257 ? 65792 - *g : 65535);
+    } else if (r->flip_green) {
+        uint8_t *g = (uint8_t *)out + 1;
+        for (size_t i = 0; i < n; i++, g += 4) *g = (uint8_t)(*g ? 256 - *g : 255);
+    }
     free(px);
     return ok;
 }
