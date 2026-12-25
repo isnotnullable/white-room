@@ -36,8 +36,8 @@ adb shell input swipe $((w/4)) $((h/2)) $((w*3/4)) $((h/3)) 600; sleep 1
 adb shell wm density 500; shot 7-bigger-display 10; running "a new display size"
 adb shell wm density reset; shot 8-normal-display 10; running "a new display size"
 # The 3D view: Menu > View > Material and shader workspace.
-tap() { adb shell input tap $((w*$1/540)) $((h*$2/1170)); sleep 2; }
-tap 60 182; tap 471 251; tap 233 692; shot 9-model 10; running "opening the 3D view"
+tap() { adb shell input tap $((w*$1/540)) $((w*$2/540)); sleep 2; }
+tap 60 114; tap 471 183; tap 233 624; shot 9-model 10; running "opening the 3D view"
 adb logcat -d > "$out/log.txt"
 grep -E " SDL  |SDL/APP" "$out/log.txt" | tail -60
 ! grep -E "FATAL EXCEPTION|Fatal signal" "$out/log.txt"
