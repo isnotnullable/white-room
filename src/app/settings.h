@@ -18,6 +18,7 @@ typedef struct app_settings {
     bool autosave_file;            /* save to the document's own file as well */
     int  autosave_keep_days;       /* 0 = until the user deletes them */
     char autosave_folder[1024];    /* "" = the usual one */
+    int  new_bits;                 /* bits per channel of new images: 8 or 16 */
 } app_settings;
 
 /* Read settings.json in this folder, which ends with a separator. What is

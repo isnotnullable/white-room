@@ -21,6 +21,7 @@ limits.
   and raw photos. See [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md).
 - New images in paper sizes (A0 to A7, B3 to B5, Letter, Legal, Tabloid, photo
   sizes) at 72 to 1200 DPI, and printing with a page preview.
+- 8 or 16 bits per channel, chosen for each image.
 - Recovery copies of unsaved work, offered after a crash, and optional autosave
   to the file itself (Edit > Settings).
 - Three canvas types: fixed size, seamless (wrap-around) textures, and an

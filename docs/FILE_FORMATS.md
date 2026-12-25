@@ -14,13 +14,31 @@
 | SVG, SVGZ | yes | no | Becomes pixels |
 | Raw photos | yes | no | See below |
 
-The editor works with 8 bits per channel in sRGB. Images with 16 or 32 bits,
-CMYK or Lab are converted, and embedded colour profiles are not applied yet, so
-colours of such files can look a little different. After opening a file that had
+The editor works in sRGB, with 8 or 16 bits per channel. Each image has its own
+depth: see "Colour depth" below. Images with 32 bits, CMYK or Lab are converted,
+and embedded colour profiles are not applied yet, so colours of such files can
+look a little different. After opening a file that had
 to be simplified, Ctrl+S asks for a name instead of writing over it.
 
 The print resolution (DPI) is kept in `.ora`, PNG, JPEG, PSD, TIFF and BMP files.
 WebP, GIF, TGA and `.iem` files do not hold it.
+
+## Colour depth
+
+You choose the depth of a new image in File > New, and change that of an open one
+under Image > Colour depth, which can be undone. A file with more than 8 bits per
+channel opens as a 16-bit image. So do DNG photos that are developed from the
+sensor data.
+
+A 16-bit image keeps all its bits in `.ora`, `.iem`, PNG, PSD and TIFF files.
+JPEG, WebP, GIF, BMP and TGA hold 8 bits, so saving there counts as exporting a
+copy. Layer masks and selections always have 8 bits.
+
+Going from 16 to 8 bits adds a very fine pattern (dithering), so that smooth
+gradients do not turn into bands.
+
+`.iem` files with 16 bits need this version of the editor or a newer one. Other
+programs that read `.ora` get the 16-bit layers as 16-bit PNG files.
 
 ## PSD
 

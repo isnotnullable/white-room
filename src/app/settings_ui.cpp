@@ -80,6 +80,17 @@ static bool autosave_section(app_settings *s, SDL_Window *win) {
     return changed;
 }
 
+static bool image_section(app_settings *s) {
+    static const char *const DEPTHS[] = { "8 bits", "16 bits" };
+    int deep = s->new_bits == 16;
+    ImGui::PushItemWidth(ImGui::GetFontSize() * 11);
+    const bool changed = theme_segments("Colour depth, per channel", DEPTHS, 2, &deep, ImGui::CalcItemWidth());
+    ImGui::PopItemWidth();
+    if (changed) s->new_bits = deep ? 16 : 8;
+    ImGui::TextDisabled("16 bits keep gradients smooth through many edits, and take twice the memory.\nImage > Colour depth changes the image that is open.");
+    return changed;
+}
+
 /* ---- the dialog ---- */
 
 void settings_ui_open(void) { g.wanted = true; }
@@ -93,6 +104,9 @@ const char *settings_ui_frame(SDL_Window *win) {
     app_settings *s = settings();
     ImGui::SeparatorText("Autosave");
     changed |= autosave_section(s, win);
+    ImGui::Spacing();
+    ImGui::SeparatorText("New images");
+    changed |= image_section(s);
     ImGui::Spacing();
     ImGui::Separator();
     if (theme_primary("Close", ImVec2(em * 7, 0)) || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive())) ImGui::CloseCurrentPopup();

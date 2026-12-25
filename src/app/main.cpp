@@ -104,7 +104,7 @@ struct App {
     char    *overwrite_path;
     char    *save_path;            /* write this file after the next frame */
     char     status[256];
-    int      new_w, new_h, new_bg, new_kind, new_dpi;
+    int      new_w, new_h, new_bg, new_kind, new_dpi, new_deep;
     int      new_paper;            /* see ie_paper_at; -1 = a size in pixels */
     bool     new_landscape;
     int      rename;               /* layer being renamed, or -1 */
@@ -192,17 +192,20 @@ static void use_doc(App *a, ie_doc *d, const char *path) {
     autosave_file_is(path);
 }
 
+static bool deep(const App *a) { return ie_doc_format(a->doc) == IE_FMT_RGBA16; }
+static ie_format format_for_new(void) { return settings()->new_bits == 16 ? IE_FMT_RGBA16 : IE_FMT_RGBA8; }
+
 static ie_doc *make_endless(bool transparent) {
     const uint8_t white[4] = { 255, 255, 255, 255 }, clear[4] = { 0, 0, 0, 0 };
     ie_doc *d = ie_doc_new_infinite(transparent ? clear : white);
-    if (d && !ie_doc_load_solid_layer(d, "Layer 1", clear)) { ie_doc_free(d); d = NULL; }
+    if (d && !(ie_doc_load_format(d, format_for_new()) && ie_doc_load_solid_layer(d, "Layer 1", clear))) { ie_doc_free(d); d = NULL; }
     return d;
 }
 
 static ie_doc *make_doc(int w, int h, bool transparent, bool wrap) {
     const uint8_t white[4] = { 255, 255, 255, 255 }, clear[4] = { 0, 0, 0, 0 };
     ie_doc *d = ie_doc_new(w, h);
-    if (d && !(ie_doc_set_wrap(d, wrap) && ie_doc_load_solid_layer(d, "Background", transparent ? clear : white))) { ie_doc_free(d); d = NULL; }
+    if (d && !(ie_doc_load_format(d, format_for_new()) && ie_doc_set_wrap(d, wrap) && ie_doc_load_solid_layer(d, "Background", transparent ? clear : white))) { ie_doc_free(d); d = NULL; }
     return d;
 }
 
@@ -333,7 +336,9 @@ static void write_file(App *a, const char *path) {
     } else {
         /* The layers or the transparency exist only in memory still, so this
          * does not count as saving the document. */
-        set_status(a, endless(a) ? "Exported the view to %s. Save as %s to keep everything." :
+        const bool holds16 = kind == IE_FILE_PNG || kind == IE_FILE_TIFF || kind == IE_FILE_PSD || kind == IE_FILE_ORA || kind == IE_FILE_IEM;
+        set_status(a, deep(a) && !holds16 ? "Exported %s with 8 bits per channel, all that it can hold. Save as %s to keep everything." :
+                      endless(a) ? "Exported the view to %s. Save as %s to keep everything." :
                       kind == IE_FILE_PSD ? "Exported a copy to %s, without what a PSD cannot hold. Save as %s to keep everything." : "Exported a flat copy to %s. Save as %s to keep everything.",
                    app_basename(path), kind == IE_FILE_PSD && !endless(a) ? ".ora" : full_ext(a));
         if (a->next != NEXT_NONE) a->want_popup = POPUP_UNSAVED;
@@ -358,7 +363,7 @@ static void save_chosen(App *a, const char *chosen, int filter) {
 static bool file_keeps_all(const App *a) {
     const ie_file_kind kind = a->path ? ie_io_kind_from_path(a->path) : IE_FILE_UNKNOWN;
     /* Ctrl+S writes straight to the file only when nothing would be lost. */
-    const bool keeps_flat = kind == IE_FILE_PNG || kind == IE_FILE_TIFF || kind == IE_FILE_WEBP;
+    const bool keeps_flat = kind == IE_FILE_PNG || kind == IE_FILE_TIFF || (kind == IE_FILE_WEBP && !deep(a));
     const bool keeps = endless(a) ? kind == IE_FILE_IEM : kind == IE_FILE_ORA || kind == IE_FILE_PSD || (keeps_flat && doc_is_flat(a));
     return !a->simplified && keeps;
 }
@@ -547,6 +552,14 @@ static void make_infinite(App *a) {
     use_doc(a, d, NULL);
     a->fit_wanted = true;
     set_status(a, "Infinite canvas: scroll to zoom without limit");
+}
+
+static void set_depth(App *a, ie_format fmt) {
+    if (fmt == ie_doc_format(a->doc)) return;
+    a->rename = -1;
+    ed_settle(a->ed);
+    if (!ie_doc_set_format(a->doc, fmt)) { show_error(a, "There is not enough memory to change the colour depth of this image."); return; }
+    set_status(a, "Changed to %d bits per channel. Undo goes back.", fmt == IE_FMT_RGBA16 ? 16 : 8);
 }
 
 static void undo(App *a) { a->rename = -1; ed_abort(a->ed); if (!ie_doc_undo(a->doc)) set_status(a, "Nothing to undo"); }
@@ -761,6 +774,13 @@ static void menu_bar(App *a) {
         if (ImGui::MenuItem("Seamless texture", NULL, ie_doc_mode(a->doc) == IE_CANVAS_WRAP, !endless(a))) toggle_wrap(a);
         ImGui::SetItemTooltip("Join the edges, so that painting and filling carry on across them");
         if (ImGui::MenuItem("Turn into infinite canvas", NULL, false, !endless(a))) request(a, NEXT_INFINITE, NULL);
+        if (ImGui::BeginMenu("Colour depth")) {
+            if (ImGui::MenuItem("8 bits per channel", NULL, !deep(a))) set_depth(a, IE_FMT_RGBA8);
+            ImGui::SetItemTooltip("Smaller and faster, and enough for most pictures");
+            if (ImGui::MenuItem("16 bits per channel", NULL, deep(a))) set_depth(a, IE_FMT_RGBA16);
+            ImGui::SetItemTooltip("Smooth gradients through many edits. Takes twice the memory.");
+            ImGui::EndMenu();
+        }
         ImGui::Separator();
         ed_image_menu(a->ed);
         ImGui::EndMenu();
@@ -969,9 +989,10 @@ static void status_bar(App *a) {
     if (in_canvas(a, a->mx, a->my)) SDL_snprintf(pos, sizeof pos, "   %.0f, %.0f", SDL_floor(x), SDL_floor(y));
     char zoom[48];
     canvas_zoom_text(a->view, a->doc, zoom, sizeof zoom);
-    if (endless(a)) ImGui::Text("Infinite   %s", zoom);
-    else ImGui::Text("%d x %d%s   %s%s", ie_doc_width(a->doc), ie_doc_height(a->doc),
-                     ie_doc_mode(a->doc) == IE_CANVAS_WRAP ? " seamless" : "", zoom, pos);
+    const char *bits = deep(a) ? "16-bit" : "8-bit";
+    if (endless(a)) ImGui::Text("Infinite   %s   %s", bits, zoom);
+    else ImGui::Text("%d x %d%s   %s   %s%s", ie_doc_width(a->doc), ie_doc_height(a->doc),
+                     ie_doc_mode(a->doc) == IE_CANVAS_WRAP ? " seamless" : "", bits, zoom, pos);
     ImGui::SameLine(ImGui::GetFontSize() * 24.0f);
     ImGui::TextUnformatted(a->status);
 }
@@ -1038,7 +1059,9 @@ static void popups(App *a) {
 
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_NEW], NULL, fl)) {
-        static const char *const KINDS[] = { "Fixed size", "Seamless texture", "Infinite" }, *const PAPERS[] = { "White", "Transparent" }, *const TURNS[] = { "Portrait", "Landscape" };
+        static const char *const KINDS[] = { "Fixed size", "Seamless texture", "Infinite" }, *const PAPERS[] = { "White", "Transparent" }, *const TURNS[] = { "Portrait", "Landscape" },
+                                 *const DEPTHS[] = { "8 bits", "16 bits" };
+        if (ImGui::IsWindowAppearing()) a->new_deep = settings()->new_bits == 16;
         theme_segments("##canvas", KINDS, 3, &a->new_kind, 0);
         ImGui::Spacing();
         const bool sized = a->new_kind != 2;
@@ -1069,6 +1092,8 @@ static void popups(App *a) {
             ImGui::PopItemFlag();
         } else ImGui::TextUnformatted("No size and no zoom limit.");
         theme_segments("Background", PAPERS, 2, &a->new_bg, ImGui::CalcItemWidth());
+        theme_segments("Colour depth", DEPTHS, 2, &a->new_deep, ImGui::CalcItemWidth());
+        ImGui::SetItemTooltip("Bits for each of red, green, blue and transparency. 16 bits keep gradients\nsmooth through many edits, and take twice the memory.");
         const bool ok = !sized || ie_doc_size_ok(a->new_w, a->new_h);
         if (sized && ok && a->new_dpi > 0) {
             char size[96];
@@ -1079,6 +1104,8 @@ static void popups(App *a) {
                                     a->new_paper >= 0 ? " Choose a lower resolution for this paper." : "");
         ImGui::BeginDisabled(!ok);
         if (dialog_main("Create") || (enter && ok)) {
+            const int bits = a->new_deep ? 16 : 8;
+            if (bits != settings()->new_bits) { settings()->new_bits = bits; settings_save(); }     /* the next one starts with it */
             ie_doc *d = sized ? make_doc(a->new_w, a->new_h, a->new_bg == 1, a->new_kind == 1) : make_endless(a->new_bg == 1);
             if (d) { if (sized) { ie_doc_set_dpi(d, a->new_dpi); ie_doc_mark_saved(d); } use_doc(a, d, NULL); set_status(a, "New image"); }
             else show_error(a, "There is not enough memory for an image of this size.");

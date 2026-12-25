@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Documents with 16 bits per channel. */
+#include "ie/ie_bake.h"
 #include "ie/ie_canvas.h"
 #include "ie/ie_composite.h"
 #include "ie/ie_edit.h"
@@ -372,6 +373,33 @@ static void test_export(void) {
     ie_doc_free(d);
 }
 
+/* A slope of a quarter of an 8-bit step to the pixel: its normals are the same everywhere. */
+static void test_normals(void) {
+    enum { S = 64 };
+    uint16_t *in = malloc(S * S * 8), *out = malloc(S * S * 8);
+    for (int i = 0; i < S * S; i++) { for (int c = 0; c < 3; c++) in[i * 4 + c] = (uint16_t)(20000 + i % S * 64); in[i * 4 + 3] = 65535; }
+    ie_bake_normal_from_height_px(IE_FMT_RGBA16, in, S, S, 100, false, out);
+    const uint16_t *a = out + (S + 1) * 4;
+    CHECK(a[0] < 32000 && a[0] > 28000 && a[1] == 32768 && a[3] == 65535);
+    for (int y = 1; y < S - 1; y++) for (int x = 1; x < S - 1; x++) CHECK(abs(out[(y * S + x) * 4] - a[0]) <= 2);
+    free(in); free(out);
+}
+
+static void test_snapshot(void) {
+    uint16_t *px = picture(true);
+    ie_doc *d = doc_of(px), *s = ie_doc_snapshot(d);
+    CHECK(s && ie_doc_format(s) == IE_FMT_RGBA16 && ie_doc_set_format(d, IE_FMT_RGBA8));
+    ie_doc_free(d);
+    ie_buf b;
+    memset(&b, 0, sizeof b);
+    CHECK(s && same(s, px) && ie_io_encode_copy(s, &b, NULL, 0));
+    ie_doc *r = ie_io_decode(b.data, b.len, NULL, NULL, NULL, 0);
+    CHECK(r && ie_doc_format(r) == IE_FMT_RGBA16 && same(r, px));
+    ie_doc_free(r); ie_doc_free(s);
+    ie_buf_free(&b);
+    free(px);
+}
+
 int main(void) {
     test_gradient();
     test_switch();
@@ -381,6 +409,8 @@ int main(void) {
     test_layers();
     test_infinite();
     test_export();
+    test_normals();
+    test_snapshot();
     CHECK(ie_tile_live_count() == 0);                 /* no leaked tiles */
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

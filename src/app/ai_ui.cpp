@@ -726,13 +726,15 @@ static void poll_rows(ie_doc *d, bool idle) {
 /* ---- running a layer's recipe again ---- */
 
 static void mask_from_tile(ie_tile_key k, const ie_tile *t, void *) {
-    if (k.level != 0 || ie_tile_format(t) != IE_FMT_RGBA8) return;
+    const bool deep = ie_tile_format(t) == IE_FMT_RGBA16;
+    if (k.level != 0 || (!deep && ie_tile_format(t) != IE_FMT_RGBA8)) return;
     const uint8_t *px = (const uint8_t *)ie_tile_data(t);
     for (int y = 0; y < IE_TILE_SIZE; y++)
         for (int x = 0; x < IE_TILE_SIZE; x++) {
             const int64_t mx = (int64_t)k.tx * IE_TILE_SIZE + x, my = (int64_t)k.ty * IE_TILE_SIZE + y;
             if (mx < 0 || my < 0 || mx >= g.mask_w || my >= g.mask_h) continue;
-            if (px[(y * IE_TILE_SIZE + x) * 4 + 3] >= 8) g.mask[(size_t)my * (size_t)g.mask_w + (size_t)mx] = 255;
+            const int i = (y * IE_TILE_SIZE + x) * 4 + 3;
+            if ((deep ? ((const uint16_t *)px)[i] >> 8 : px[i]) >= 8) g.mask[(size_t)my * (size_t)g.mask_w + (size_t)mx] = 255;
         }
 }
 

@@ -22,6 +22,7 @@ static const struct {
     { "autosave.file",      BOOL, AT(autosave_file),      0, 0, 1 },
     { "autosave.keep_days", INT,  AT(autosave_keep_days), 30, 0, 3650 },
     { "autosave.folder",    TEXT, AT(autosave_folder),    0, 0, sizeof(((app_settings *)0)->autosave_folder) },
+    { "new.bits",           INT,  AT(new_bits),           8, 8, 16 },
 #undef AT
 };
 
