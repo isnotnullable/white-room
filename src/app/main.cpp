@@ -215,21 +215,23 @@ static const SDL_DialogFileFilter OPEN_FILTERS[] = {
                              "dng;cr2;cr3;nef;nrw;arw;sr2;raf;orf;rw2;pef;srw;3fr;iiq;x3f;mrw;erf;kdc;rwl" },
     { "Raw photos", "dng;cr2;cr3;nef;nrw;arw;sr2;raf;orf;rw2;pef;srw;3fr;iiq;x3f;mrw;erf;kdc;rwl" }, { "All files", "*" } };
 /* The list repeats its first entry at the end. Documents with layers use
- * entries 0-8 (project first), flat ones 1-9 (PNG first), so that the type
+ * entries 0-9 (project first), flat ones 1-10 (PNG first), so that the type
  * shown in the dialog matches the suggested name. */
 static const SDL_DialogFileFilter SAVE_FILTERS[] = {
     { "OpenRaster project, keeps layers (*.ora)", "ora" }, { "PNG image (*.png)", "png" },
     { "JPEG image (*.jpg)", "jpg;jpeg" }, { "PSD document, keeps layers (*.psd)", "psd" }, { "TIFF image (*.tif)", "tif;tiff" },
     { "WebP image, lossless (*.webp)", "webp" }, { "GIF image, 256 colours (*.gif)", "gif" }, { "BMP image (*.bmp)", "bmp" }, { "TGA image (*.tga)", "tga" },
+    { "PDF document, one page (*.pdf)", "pdf" },
     { "OpenRaster project, keeps layers (*.ora)", "ora" } };
-static const char *const SAVE_EXT[] = { ".ora", ".png", ".jpg", ".psd", ".tif", ".webp", ".gif", ".bmp", ".tga", ".ora" };
-enum { SAVE_TYPES = 9 };
+static const char *const SAVE_EXT[] = { ".ora", ".png", ".jpg", ".psd", ".tif", ".webp", ".gif", ".bmp", ".tga", ".pdf", ".ora" };
+enum { SAVE_TYPES = 10 };
 /* Infinite canvases: the project, or a picture of the current view. */
 static const SDL_DialogFileFilter SAVE_FILTERS_ENDLESS[] = {
     { "Infinite canvas project (*.iem)", "iem" }, { "PNG image of the view (*.png)", "png" },
     { "JPEG image of the view (*.jpg)", "jpg;jpeg" }, { "PSD image of the view (*.psd)", "psd" }, { "TIFF image of the view (*.tif)", "tif;tiff" },
-    { "WebP image of the view (*.webp)", "webp" }, { "GIF image of the view (*.gif)", "gif" }, { "BMP image of the view (*.bmp)", "bmp" }, { "TGA image of the view (*.tga)", "tga" } };
-static const char *const SAVE_EXT_ENDLESS[] = { ".iem", ".png", ".jpg", ".psd", ".tif", ".webp", ".gif", ".bmp", ".tga" };
+    { "WebP image of the view (*.webp)", "webp" }, { "GIF image of the view (*.gif)", "gif" }, { "BMP image of the view (*.bmp)", "bmp" }, { "TGA image of the view (*.tga)", "tga" },
+    { "PDF document of the view (*.pdf)", "pdf" } };
+static const char *const SAVE_EXT_ENDLESS[] = { ".iem", ".png", ".jpg", ".psd", ".tif", ".webp", ".gif", ".bmp", ".tga", ".pdf" };
 
 /* Dialog results may arrive on another thread, so they travel as events:
  * code = filter index, data1 = path (NULL when cancelled), data2 = failed. */
@@ -1030,8 +1032,8 @@ static void popups(App *a) {
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_PATH], NULL, fl)) {
         const bool saving = a->dialog == DIALOG_SAVE;
-        ImGui::TextUnformatted(!saving ? "Open this path:" : endless(a) ? "Save to this path (.iem keeps everything; .png, .jpg, .webp, .tif and others show the view):"
-                                                                    : "Save to this path (.ora and .psd keep layers; .png, .jpg, .webp, .tif, .gif, .bmp, .tga are flat):");
+        ImGui::TextUnformatted(!saving ? "Open this path:" : endless(a) ? "Save to this path (.iem keeps everything; .png, .jpg, .webp, .tif, .pdf and others show the view):"
+                                                                    : "Save to this path (.ora and .psd keep layers; .png, .jpg, .webp, .tif, .gif, .bmp, .tga, .pdf are flat):");
         ImGui::SetNextItemWidth(em * 34.0f);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         const bool go = ImGui::InputText("##path", a->path_input, sizeof a->path_input, ImGuiInputTextFlags_EnterReturnsTrue);

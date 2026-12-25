@@ -92,6 +92,10 @@ bool tiff_is(const uint8_t *data, size_t len);
 bool tiff_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e);
 bool tiff_encode(const uint8_t *px, int w, int h, double dpi, ie_buf *out);
 
+/* ---- pdf.c ---- */
+/* One page of the picture's size. px is changed on the way. */
+bool pdf_encode(uint8_t *px, int w, int h, double dpi, ie_buf *out);
+
 /* ---- ljpeg.c: lossless JPEG, for raw photos ---- */
 /* Fills out[] with `want` samples in reading order. */
 bool ljpeg_decode(const uint8_t *data, size_t len, uint16_t *out, size_t want);

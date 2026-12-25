@@ -11,6 +11,7 @@
 | WebP | yes | yes | Saved lossless, up to 16383 pixels on a side |
 | GIF | yes | yes | Saved with up to 256 colours, transparency is on or off |
 | BMP, TGA | yes | yes | BMP has no transparency |
+| PDF | no | yes | One page with the flat picture, see below |
 | SVG, SVGZ | yes | no | Becomes pixels |
 | Raw photos | yes | no | See below |
 
@@ -20,7 +21,7 @@ colours of such files can look a little different. After opening a file that had
 to be simplified, Ctrl+S asks for a name instead of writing over it.
 
 The print resolution (DPI) is kept in `.ora`, PNG, JPEG, PSD, TIFF and BMP files.
-WebP, GIF, TGA and `.iem` files do not hold it.
+It sets the page size of a PDF. WebP, GIF, TGA and `.iem` files do not hold it.
 
 ## PSD
 
@@ -49,6 +50,26 @@ and YCbCr, BigTIFF, with LZW, Deflate, PackBits, JPEG or fax compression. Only t
 first page is opened. Not supported: LogLuv, CMYK with JPEG compression, and the
 WebP, ZSTD, LZMA and JBIG compressions. Layers that Photoshop puts into a TIFF
 are not read.
+
+## PDF
+
+File > Save as / Export writes a PDF with one page that is exactly as large as
+the picture at its print resolution, so an A4 image at 300 DPI becomes an A4
+page. Images without a resolution count as 96 DPI. Set it under Image > Image
+size.
+
+The picture is stored without loss and keeps its transparency. Everything is
+flattened: layers are merged, and text becomes pixels, so it cannot be searched
+or selected and no font is put into the file. Photos make large files, about as
+large as a TIFF. An infinite canvas exports the current view, a seamless texture
+one tile.
+
+A PDF cannot be opened again in the editor, so exporting one does not count as
+saving. Keep an `.ora` or `.iem` file as well.
+
+Very small and very large images can get a page of another size: at least 3
+points (about 1 mm) on the short side, and pages over 200 inches need a reader
+that knows PDF 1.6.
 
 ## SVG
 

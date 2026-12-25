@@ -51,6 +51,7 @@ add_library(ie_core STATIC
   src/core/ccitt.c
   src/core/gif.c
   src/core/ljpeg.c
+  src/core/pdf.c
   src/core/print.c
   src/core/psd.c
   src/core/raw.c
