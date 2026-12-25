@@ -691,6 +691,21 @@ ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bo
     return d;
 }
 
+/* Frees the pixels. */
+static bool place(ie_doc *d, fmt_image *im, const char *layer_name, char *err, size_t errlen) {
+    int x = (ie_doc_width(d) - im->w) / 2, y = (ie_doc_height(d) - im->h) / 2;
+    if (ie_doc_mode(d) == IE_CANVAS_INFINITE) {
+        const ie_view *v = ie_doc_view(d);
+        x = (int)floor(v->x + (v->w / v->zoom - im->w) * 0.5);
+        y = (int)floor(v->y + (v->h / v->zoom - im->h) * 0.5);
+    }
+    const bool ok = ie_doc_add_image_layer(d, layer_name, x, y, im->w, im->h, im->px);
+    free(im->px);
+    if (!ok) set_err(err, errlen, "The layer could not be added (layer limit or memory).");
+    else set_err(err, errlen, "%s", im->note);
+    return ok;
+}
+
 bool ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name, char *err, size_t errlen) {
     if ((len >= 4 && rd32(data) == 0x04034b50) || iem_is(data, len)) {
         set_err(err, errlen, "Projects cannot be imported as a layer yet. Open it instead.");
@@ -698,18 +713,14 @@ bool ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *
     }
     fmt_image im;
     memset(&im, 0, sizeof im);
-    if (!decode_image(data, len, &im, err, errlen)) return false;
-    int x = (ie_doc_width(d) - im.w) / 2, y = (ie_doc_height(d) - im.h) / 2;
-    if (ie_doc_mode(d) == IE_CANVAS_INFINITE) {
-        const ie_view *v = ie_doc_view(d);
-        x = (int)floor(v->x + (v->w / v->zoom - im.w) * 0.5);
-        y = (int)floor(v->y + (v->h / v->zoom - im.h) * 0.5);
-    }
-    const bool ok = ie_doc_add_image_layer(d, layer_name, x, y, im.w, im.h, im.px);
-    free(im.px);
-    if (!ok) set_err(err, errlen, "The layer could not be added (layer limit or memory).");
-    else set_err(err, errlen, "%s", im.note);
-    return ok;
+    return decode_image(data, len, &im, err, errlen) && place(d, &im, layer_name, err, errlen);
+}
+
+bool ie_io_import_dib(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name, char *err, size_t errlen) {
+    const fmt_err e = { err, errlen };
+    fmt_image im;
+    memset(&im, 0, sizeof im);
+    return dib_decode(data, len, &im, e) && place(d, &im, layer_name, err, errlen);
 }
 
 /* ---- encoding ---- */

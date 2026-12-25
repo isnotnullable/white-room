@@ -5,6 +5,7 @@
 
 #include <stdlib.h>
 
+#include "clipboard.h"
 #include "font_list.h"
 #include "fonts.h"
 #include "imgui.h"
@@ -60,9 +61,6 @@ struct Editor {
     int      text_layer;                /* -1 until there is something to show */
     ie_text  text;
     int      font;                      /* index in the font list, -1 = built in */
-
-    uint8_t *clip;                      /* copied pixels */
-    int      clip_x, clip_y, clip_w, clip_h;
 
     Ask      ask;
     int      ask_dpi;
@@ -199,7 +197,7 @@ void ed_free(Editor *e) {
     if (!e) return;
     drop_texture(e);
     SDL_free(e->path);
-    SDL_free(e->clip);
+    clipboard_quit();
     SDL_free(e->ants); SDL_free(e->ants_a); SDL_free(e->ants_b);
     SDL_free(e);
     font_list_forget();
@@ -434,29 +432,34 @@ static void copy(Editor *e, bool whole, bool cut) {
     if (cut && ie_doc_target(e->h.doc) != IE_TARGET_PIXELS) { say(e, "Cut works on pixel layers. Copy works on text layers too."); return; }
     int x, y, w, h;
     uint8_t *p = ie_doc_copy_selected(e->h.doc, whole, &x, &y, &w, &h);
-    uint8_t *own = p ? (uint8_t *)SDL_malloc((size_t)w * (size_t)h * 4) : NULL;
-    if (!own) { free(p); say(e, endless(e) ? "There is nothing to copy here, or it is too large at this zoom." : "There is nothing to copy here."); return; }
-    SDL_memcpy(own, p, (size_t)w * (size_t)h * 4);
-    free(p);
-    SDL_free(e->clip);
-    e->clip = own; e->clip_x = x; e->clip_y = y; e->clip_w = w; e->clip_h = h;
+    if (!p) { say(e, endless(e) ? "There is nothing to copy here, or it is too large at this zoom." : "There is nothing to copy here."); return; }
+    const bool shared = clipboard_put(p, x, y, w, h, ie_doc_local_only(e->h.doc));
     if (cut) ie_doc_clear_selected(e->h.doc);
-    say(e, cut ? "Cut" : "Copied");
+    say(e, !shared ? "Copied, but only for White Room: the system's clipboard did not take it." : cut ? "Cut" : "Copied");
 }
 
 static void paste(Editor *e) {
-    if (!e->clip) { say(e, "Nothing was copied in this window yet."); return; }
     ed_settle(e);
-    if (endless(e)) {                                /* in the middle of the view */
-        const ie_view *v = ie_doc_view(e->h.doc);
-        const int x = (int)SDL_floor(v->x + v->w / v->zoom / 2) - e->clip_w / 2, y = (int)SDL_floor(v->y + v->h / v->zoom / 2) - e->clip_h / 2;
-        if (!ie_doc_add_image_layer(e->h.doc, "Pasted", x, y, e->clip_w, e->clip_h, e->clip)) say(e, "The layer could not be added");
+    char note[400];
+    switch (clipboard_import(e->h.doc, note, sizeof note)) {
+    case CLIP_PASTED: say(e, note[0] ? note : "Pasted from another program"); return;
+    case CLIP_FAILED: say(e, note[0] ? note : "The clipboard could not be read."); return;
+    case CLIP_NOTHING: break;
+    }
+    const clip_image *c = clipboard_image();
+    if (!c) {
+        say(e, clipboard_shared() ? "There is no picture on the clipboard." : "Nothing was copied in White Room yet. Pasting from other programs is off in Edit > Settings.");
         return;
     }
-    const int W = ie_doc_width(e->h.doc), H = ie_doc_height(e->h.doc);
-    int x = e->clip_x, y = e->clip_y;
-    if (x >= W || y >= H) { x = (W - e->clip_w) / 2; y = (H - e->clip_h) / 2; }       /* from a larger image */
-    if (!ie_doc_add_image_layer(e->h.doc, "Pasted", x, y, e->clip_w, e->clip_h, e->clip)) say(e, "The layer could not be added");
+    int x = c->x, y = c->y;
+    if (endless(e)) {                                /* in the middle of the view */
+        const ie_view *v = ie_doc_view(e->h.doc);
+        x = (int)SDL_floor(v->x + v->w / v->zoom / 2) - c->w / 2; y = (int)SDL_floor(v->y + v->h / v->zoom / 2) - c->h / 2;
+    } else {
+        const int W = ie_doc_width(e->h.doc), H = ie_doc_height(e->h.doc);
+        if (x >= W || y >= H) { x = (W - c->w) / 2; y = (H - c->h) / 2; }       /* from a larger image */
+    }
+    if (!ie_doc_add_image_layer(e->h.doc, "Pasted", x, y, c->w, c->h, c->rgba)) say(e, "The layer could not be added");
 }
 
 static void clear(Editor *e) {
@@ -809,7 +812,7 @@ void ed_edit_menu(Editor *e) {
     if (ImGui::MenuItem("Cut", KEY_CTRL "+X")) copy(e, false, true);
     if (ImGui::MenuItem("Copy", KEY_CTRL "+C")) copy(e, false, false);
     if (ImGui::MenuItem("Copy all layers", KEY_CTRL "+Shift+C")) copy(e, true, false);
-    if (ImGui::MenuItem("Paste as new layer", KEY_CTRL "+V", false, e->clip != NULL)) paste(e);
+    if (ImGui::MenuItem("Paste as new layer", KEY_CTRL "+V", false, clipboard_any())) paste(e);
     if (ImGui::MenuItem("Clear", "Del")) clear(e);
 }
 
