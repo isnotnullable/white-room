@@ -71,6 +71,10 @@ list show when the graphics card took over.
    menus to move the window or snap it to a side, double-click it to maximize,
    right-click it for the window menu, and pull the edges to resize. On Windows
    11, pointing at the maximize button should offer the snap layouts.
+19. Try the Filters menu: blur, sharpen, noise, distort and pixelate. The picture
+   shows the result while you move the settings. For filters with a centre, click
+   the picture to place it. Enter applies, Esc goes back, Ctrl+F repeats the last
+   filter. With a selection only that area changes.
 
 ## Materials and shaders
 
@@ -125,7 +129,14 @@ File > New offers three, and the Image menu changes an open image.
 - "Turn into infinite canvas" starts a new undo history.
 - On a seamless texture, selections, fills, gradients and clone work across the
   edges. Moved, transformed or pasted pixels and text are cut off there.
-- No filters such as blur or sharpen yet.
+- A filter changes the pixels of one layer. It does not stay editable
+  afterwards, but it can be undone.
+- On an infinite canvas a filter works on the selection, or without one on what
+  is in view, as you see it at the current zoom.
+- On a seamless texture, spin blur, zoom blur and the polar filter do not join up at
+  the edges.
+- Large spin and zoom blurs, wide smoothing and noise reduction take some
+  seconds on a big photo. The part in view is worked out first.
 - Text runs left to right, one glyph per character. Arabic, Indic scripts and
   ligatures are not shaped, and a character missing from the font has no
   replacement from another font. If the font of a text is not installed, editing

@@ -444,6 +444,7 @@ ie_doc *ie_doc_new(int w, int h) {
 
 void ie_doc_free(ie_doc *d) {
     if (!d) return;
+    doc_fx_drop(d);
     doc_stroke_free(d);
     ie_undo_free(d->undo);
     list_free(&d->list);
@@ -928,12 +929,24 @@ bool ie_doc_preview_props(ie_doc *d, int i, const ie_layer_props *pin) {
     return true;
 }
 
+void doc_preview_cancel(ie_doc *d) {
+    if (!d->preview_open) return;
+    layer_list t = d->list;
+    d->list = d->preview_before;
+    memset(&d->preview_before, 0, sizeof d->preview_before);
+    d->preview_open = false;
+    list_free(&t);
+    doc_invalidate_all(d);
+}
+
 void ie_doc_commit_preview(ie_doc *d, const char *label) {
     if (!d->preview_open) return;
+    if (d->fx) { doc_fx_drop(d); return; }           /* only ie_fx_apply keeps a filter */
     bool same = d->preview_before.count == d->list.count;
     for (int i = 0; same && i < d->list.count; i++)
         same = props_equal(&d->preview_before.items[i].props, &d->list.items[i].props) &&
-               d->preview_before.items[i].px == d->list.items[i].px;
+               d->preview_before.items[i].px == d->list.items[i].px &&
+               d->preview_before.items[i].mask == d->list.items[i].mask;
     layer_list before = d->preview_before;
     memset(&d->preview_before, 0, sizeof d->preview_before);
     d->preview_open = false;

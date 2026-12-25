@@ -55,6 +55,7 @@ typedef struct view_size {      /* the parts of ie_doc that follow from the canv
 
 typedef struct stroke stroke;
 typedef struct ie_space ie_space;    /* infinite.h */
+struct ie_fx;
 typedef struct adjust_slot { ie_adjust key; ie_adjust_prog *prog; uint64_t used; } adjust_slot;
 #define ADJUST_SLOTS 64
 
@@ -71,6 +72,7 @@ struct ie_doc {
     layer_list     preview_before;
     bool           preview_open;
     const char    *preview_label;   /* a string literal, or NULL */
+    struct ie_fx  *fx;          /* the filter being tried out: the preview is its */
     stroke        *stroke;
     ie_channel     channel;     /* what the view shows */
     extra_list     extra;
@@ -121,6 +123,7 @@ bool doc_edit_begin(ie_doc *d, const char *label);
 bool doc_edit_abort(ie_doc *d);                   /* returns false */
 bool doc_edit_commit(ie_doc *d);                  /* returns true */
 bool doc_preview_begin(ie_doc *d, const char *label);
+void doc_preview_cancel(ie_doc *d);               /* back to the state before the preview */
 bool doc_busy(const ie_doc *d);                   /* mid-stroke or lifted */
 /* Busy, or an infinite document, which has no size. */
 bool doc_unfit(const ie_doc *d);
@@ -166,6 +169,9 @@ void doc_sel_flat(const ie_doc *d, uint8_t *cov);
 typedef struct doc_rect { int64_t x0, y0, x1, y1; } doc_rect;
 bool doc_px_bounds(const layer_px *p, doc_rect *r);        /* exact; false when empty */
 bool doc_px_outside(const ie_doc *d, const layer_px *p);   /* any pixel off the canvas? */
+
+/* effects_doc.c: the document drops the running preview of a filter. */
+void doc_fx_drop(ie_doc *d);
 
 /* text.c */
 layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font, size_t len, int index);
