@@ -49,6 +49,7 @@ add_library(ie_core STATIC
   src/core/io.c
   src/core/formats.c
   src/core/ccitt.c
+  src/core/dib.c
   src/core/gif.c
   src/core/ljpeg.c
   src/core/print.c
@@ -208,7 +209,7 @@ if(IE_BUILD_APP)
       add_test(NAME metal_shaders COMMAND ie_metal_tests)
     endif()
 
-    add_executable(whiteroom WIN32 src/app/main.cpp src/app/files.c src/app/canvas.c src/app/gfx.c
+    add_executable(whiteroom WIN32 src/app/main.cpp src/app/files.c src/app/clipboard.c src/app/canvas.c src/app/gfx.c
       src/app/colour_panel.cpp src/app/theme.cpp src/app/titlebar.cpp
       src/app/edit_tools.cpp src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c

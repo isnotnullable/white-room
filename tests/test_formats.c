@@ -297,6 +297,94 @@ static void test_tiff_kinds(void) {
     ie_doc_free(d);
 }
 
+static void w32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (i * 8)); }
+
+/* Pictures from the clipboard of Windows. */
+static bool dib_is(const uint8_t *dib, size_t len, const uint8_t *want) {     /* 2 x 2 */
+    char err[200] = "";
+    uint8_t c[4];
+    ie_doc *d = ie_doc_new(2, 2);
+    bool ok = ie_io_import_dib(d, dib, len, "Pasted", err, sizeof err) && ie_doc_layer_count(d) == 1;
+    for (int i = 0; ok && i < 4; i++) {
+        const bool there = ie_doc_pick(d, i & 1, i >> 1, c);
+        ok = want[i * 4 + 3] ? there && !memcmp(c, want + i * 4, 4) : !there || c[3] == 0;
+    }
+    ie_doc_free(d);
+    return ok;
+}
+
+static void test_dib(void) {
+    static const uint8_t OPAQUE[16] = { 255, 0, 0, 255,  0, 255, 0, 255,  0, 0, 255, 255,  255, 255, 255, 255 };
+    static const uint8_t CLEAR[16] = { 255, 0, 0, 255,  0, 255, 0, 128,  0, 0, 0, 0,  255, 255, 255, 255 };
+    uint8_t b[200];
+    char err[200];
+    /* What is written reads back, with odd widths and see-through pixels on white. */
+    uint8_t *px = picture(true, 0), *dib = malloc(ie_dib_size(W, H));
+    ie_dib_write(px, W, H, dib);
+    ie_doc *d = ie_doc_new(W, H);
+    CHECK(ie_io_import_dib(d, dib, ie_dib_size(W, H), "Pasted", err, sizeof err));
+    CHECK(!strcmp(ie_doc_layer(d, 0)->name, "Pasted"));
+    ie_rgba8_on_white(px, W * H);
+    CHECK(differs(d, px) == 0);
+    ie_doc_free(d);
+    /* Every shorter one is refused. */
+    d = ie_doc_new(W, H);
+    for (size_t n = 0; n < ie_dib_size(W, H); n += n < 60 ? 1 : 9973) CHECK(!ie_io_import_dib(d, dib, n, "x", err, sizeof err));
+    CHECK(ie_doc_layer_count(d) == 0);
+    ie_doc_free(d);
+    free(dib);
+    free(px);
+
+    /* 32 bits, bottom row first; the fourth byte has no meaning without a mask. */
+    static const uint32_t PIX[4] = { 0x000000FF, 0x00FFFFFF, 0x00FF0000, 0x0000FF00 };
+    memset(b, 0, sizeof b);
+    w32(b, 40); w32(b + 4, 2); w32(b + 8, 2); b[12] = 1; b[14] = 32;
+    for (int i = 0; i < 4; i++) w32(b + 40 + i * 4, PIX[i]);
+    CHECK(dib_is(b, 56, OPAQUE));
+    /* The same from the top, with three masks after the header. */
+    w32(b + 8, (uint32_t)-2); w32(b + 16, 3);
+    w32(b + 40, 0xFF0000); w32(b + 44, 0xFF00); w32(b + 48, 0xFF);
+    for (int i = 0; i < 4; i++) w32(b + 52 + i * 4, PIX[i ^ 2]);
+    CHECK(dib_is(b, 68, OPAQUE));
+    CHECK(!dib_is(b, 67, OPAQUE));
+
+    /* The long header with an alpha mask; then with the masks repeated after it. */
+    static const uint32_t PIXA[4] = { 0xFFFF0000, 0x8000FF00, 0x00000000, 0xFFFFFFFF };
+    memset(b, 0, sizeof b);
+    w32(b, 124); w32(b + 4, 2); w32(b + 8, (uint32_t)-2); b[12] = 1; b[14] = 32; w32(b + 16, 3);
+    w32(b + 40, 0xFF0000); w32(b + 44, 0xFF00); w32(b + 48, 0xFF); w32(b + 52, 0xFF000000);
+    for (int i = 0; i < 4; i++) w32(b + 124 + i * 4, PIXA[i]);
+    CHECK(dib_is(b, 140, CLEAR));
+    memcpy(b + 124, b + 40, 12);
+    for (int i = 0; i < 4; i++) w32(b + 136 + i * 4, PIXA[i]);
+    CHECK(dib_is(b, 152, CLEAR));
+    /* Alpha that nobody filled in. */
+    for (int i = 0; i < 4; i++) w32(b + 136 + i * 4, PIX[i ^ 2]);
+    CHECK(dib_is(b, 152, OPAQUE));
+
+    /* 16 bits, five for each colour. */
+    memset(b, 0, sizeof b);
+    w32(b, 40); w32(b + 4, 2); w32(b + 8, (uint32_t)-2); b[12] = 1; b[14] = 16;
+    w32(b + 40, 0x03E07C00); w32(b + 44, 0x7FFF001F);
+    CHECK(dib_is(b, 48, OPAQUE));
+    /* A palette of four, four bits a pixel. */
+    memset(b, 0, sizeof b);
+    w32(b, 40); w32(b + 4, 2); w32(b + 8, (uint32_t)-2); b[12] = 1; b[14] = 4; w32(b + 32, 4);
+    for (int i = 0; i < 4; i++) w32(b + 40 + i * 4, PIX[i ^ 2]);
+    b[56] = 0x01; b[60] = 0x23;
+    CHECK(dib_is(b, 64, OPAQUE));
+    /* The oldest header, one bit a pixel. */
+    static const uint8_t OLD[26] = { 12, 0, 0, 0, 2, 0, 2, 0, 1, 0, 1, 0, 0, 0, 255, 255, 255, 255, 0x40, 0, 0, 0, 0x80, 0, 0, 0 };
+    static const uint8_t RED_WHITE[16] = { 255, 255, 255, 255,  255, 0, 0, 255,  255, 0, 0, 255,  255, 255, 255, 255 };
+    CHECK(dib_is(OLD, sizeof OLD, RED_WHITE));
+    /* Sizes and headers that make no sense. */
+    memset(b, 0xFF, sizeof b);
+    CHECK(!dib_is(b, sizeof b, OPAQUE));
+    memset(b, 0, sizeof b);
+    w32(b, 40); w32(b + 4, 0x7FFFFFFF); w32(b + 8, 0x80000000u); b[12] = 1; b[14] = 32;
+    CHECK(!dib_is(b, sizeof b, OPAQUE));
+}
+
 int main(void) {
     CHECK(ie_io_kind_from_path("a.PSD") == IE_FILE_PSD && ie_io_kind_from_path("a.tif") == IE_FILE_TIFF && ie_io_kind_from_path("a.TIFF") == IE_FILE_TIFF);
     CHECK(ie_io_kind_from_path("a.webp") == IE_FILE_WEBP && ie_io_kind_from_path("a.gif") == IE_FILE_GIF && ie_io_kind_from_path("a.svg") == IE_FILE_UNKNOWN);
@@ -306,6 +394,7 @@ int main(void) {
     test_svg();
     test_raw();
     test_tiff_kinds();
+    test_dib();
     CHECK(ie_tile_live_count() == 0);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "settings_ui.h"
 
+#include "clipboard.h"
 #include "imgui.h"
 #include "settings.h"
 #include "theme.h"
@@ -80,6 +81,12 @@ static bool autosave_section(app_settings *s, SDL_Window *win) {
     return changed;
 }
 
+static bool clipboard_section(app_settings *s) {
+    const bool changed = ImGui::Checkbox("Copy and paste with other programs", &s->clipboard_share);
+    ImGui::SetItemTooltip("Off: copied pixels stay in White Room, and pasting ignores what other programs copied.\nText fields use the system's clipboard either way.");
+    return changed;
+}
+
 /* ---- the dialog ---- */
 
 void settings_ui_open(void) { g.wanted = true; }
@@ -93,6 +100,8 @@ const char *settings_ui_frame(SDL_Window *win) {
     app_settings *s = settings();
     ImGui::SeparatorText("Autosave");
     changed |= autosave_section(s, win);
+    ImGui::SeparatorText("Clipboard");
+    changed |= clipboard_section(s);
     ImGui::Spacing();
     ImGui::Separator();
     if (theme_primary("Close", ImVec2(em * 7, 0)) || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive())) ImGui::CloseCurrentPopup();
@@ -100,5 +109,6 @@ const char *settings_ui_frame(SDL_Window *win) {
     if (ImGui::Button("Reset all")) { settings_reset(); changed = true; }
     ImGui::SetItemTooltip("Put every setting in this window back to how it was at first");
     ImGui::EndPopup();
+    if (changed) clipboard_share(s->clipboard_share);
     return changed && !settings_save() ? "The settings could not be saved." : NULL;
 }

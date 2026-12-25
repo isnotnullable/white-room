@@ -12,6 +12,7 @@
 #include "ai_settings.h"
 #include "ai_ui.h"
 #include "canvas.h"
+#include "clipboard.h"
 #include "colour_panel.h"
 #include "edit_tools.h"
 #include "files.h"
@@ -1282,6 +1283,7 @@ int main(int argc, char **argv) {
     char folder[1024];
     ai_settings_folder(folder, sizeof folder);
     settings_open(folder);
+    clipboard_share(settings()->clipboard_share);
 
     static App app;
     App *a = &app;

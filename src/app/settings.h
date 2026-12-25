@@ -18,6 +18,8 @@ typedef struct app_settings {
     bool autosave_file;            /* save to the document's own file as well */
     int  autosave_keep_days;       /* 0 = until the user deletes them */
     char autosave_folder[1024];    /* "" = the usual one */
+    /* clipboard.h */
+    bool clipboard_share;          /* copy and paste with other programs */
 } app_settings;
 
 /* Read settings.json in this folder, which ends with a separator. What is

@@ -49,6 +49,13 @@ ie_doc      *ie_io_decode(const uint8_t *data, size_t len, const char *layer_nam
  * is infinite, on the view. One undo step. */
 bool         ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name,
                                 char *err, size_t errlen);
+/* The same for a picture as Windows keeps it on the clipboard (CF_DIB and
+ * CF_DIBV5): a BMP file without its first 14 bytes. */
+bool         ie_io_import_dib(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name,
+                              char *err, size_t errlen);
+/* The other way: 24 bits, on white. `out` holds ie_dib_size bytes. */
+size_t       ie_dib_size(int w, int h);
+void         ie_dib_write(const uint8_t *rgba, int w, int h, uint8_t *out);
 /* *complete (may be NULL) tells whether the file holds the whole document: no
  * layers were flattened and no transparency was dropped. */
 bool         ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete,
