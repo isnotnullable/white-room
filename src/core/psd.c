@@ -371,11 +371,16 @@ static uint8_t *layer_pixels(const head *f, const record *l, int w, int h) {
 /* The mask over the whole canvas, 255 = shows. Multiplied into m. */
 static bool apply_mask(const head *f, const record *l, uint8_t *m) {
     const size_t W = (size_t)f->w, H = (size_t)f->h;
-    const int w = l->mx1 - l->mx0, h = l->my1 - l->my0;
+    /* The corners come from the file, so they can be anywhere. */
+    const int64_t wide = (int64_t)l->mx1 - l->mx0, high = (int64_t)l->my1 - l->my0;
     const chan *c = channel(l, -2);
     uint8_t *p = NULL;
-    if (c && c->len > 2 && w > 0 && h > 0) {
-        if (!rect_ok(l->mx0, l->my0, l->mx1, l->my1) || !(p = (uint8_t *)malloc((size_t)w * (size_t)h))) return false;
+    int w = 0, h = 0;
+    if (c && c->len > 2 && wide > 0 && high > 0) {
+        if (!rect_ok(l->mx0, l->my0, l->mx1, l->my1)) return false;
+        w = (int)wide;
+        h = (int)high;
+        if (!(p = (uint8_t *)malloc((size_t)w * (size_t)h))) return false;
         if (!layer_plane(f, c, w, h, false, p)) { free(p); return false; }
     }
     for (size_t y = 0; y < H; y++)
@@ -493,8 +498,11 @@ static ie_doc *load_layers(const head *f, record *rec, int count, bool *odd) {
         uint8_t *px = NULL;
         int x = l->x0, y = l->y0, w = 0, h = 0;
         if (kind == IE_LAYER_RASTER && sized) {
-            w = l->x1 - l->x0; h = l->y1 - l->y0;
-            if (!rect_ok(l->x0, l->y0, l->x1, l->y1) || !(px = layer_pixels(f, l, w, h))) { ok = false; break; }
+            /* The corners come from the file: check them before subtracting. */
+            if (!rect_ok(l->x0, l->y0, l->x1, l->y1)) { ok = false; break; }
+            w = l->x1 - l->x0;
+            h = l->y1 - l->y0;
+            if (!(px = layer_pixels(f, l, w, h))) { ok = false; break; }
         } else if (kind == IE_LAYER_RASTER && l->solid && !l->vector) {
             x = y = 0; w = f->w; h = f->h;
             if (!(px = (uint8_t *)malloc(n * 4))) { ok = false; break; }

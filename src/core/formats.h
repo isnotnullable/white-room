@@ -48,6 +48,11 @@ bool webp_encode(const uint8_t *px, int w, int h, ie_buf *out, fmt_err e);
 bool svg_is(const uint8_t *data, size_t len);
 bool svg_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e);
 
+/* ---- svg_guard.c ---- */
+/* False, with a reason, for a drawing that would take more memory or time
+ * than there is: parts that copy each other without end, or endless dashes. */
+bool svg_guard(const uint8_t *data, size_t len, fmt_err e);
+
 /* ---- gif.c ---- */
 /* *exact tells whether every colour was kept. */
 bool gif_encode(const uint8_t *px, int w, int h, ie_buf *out, bool *exact);

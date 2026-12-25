@@ -55,6 +55,7 @@ add_library(ie_core STATIC
   src/core/psd.c
   src/core/raw.c
   src/core/svg.cpp
+  src/core/svg_guard.c
   src/core/tiff.c
   src/core/webp.c
   src/core/wheel.c
