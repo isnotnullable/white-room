@@ -8,8 +8,9 @@
 extern "C" {
 #endif
 
-/* Separable blend modes, formulas from the W3C "Compositing and Blending
- * Level 1" specification. More modes are added from their published maths. */
+/* How a layer's colour combines with what is below it. The formulas are in
+ * composite.c. Project files store the numbers and names of these modes, so
+ * add new ones at the end and never change an existing one. */
 typedef enum ie_blend {
     IE_BLEND_NORMAL = 0,
     IE_BLEND_MULTIPLY,
@@ -17,6 +18,37 @@ typedef enum ie_blend {
     IE_BLEND_OVERLAY,
     IE_BLEND_DARKEN,
     IE_BLEND_LIGHTEN,
+    /* W3C "Compositing and Blending Level 1" */
+    IE_BLEND_COLOUR_DODGE,
+    IE_BLEND_COLOUR_BURN,
+    IE_BLEND_HARD_LIGHT,
+    IE_BLEND_SOFT_LIGHT,
+    IE_BLEND_DIFFERENCE,
+    IE_BLEND_EXCLUSION,
+    IE_BLEND_HUE,
+    IE_BLEND_SATURATION,
+    IE_BLEND_COLOUR,
+    IE_BLEND_LUMINOSITY,
+    /* In common use, from their published maths */
+    IE_BLEND_DISSOLVE,
+    IE_BLEND_LINEAR_BURN,
+    IE_BLEND_ADD,
+    IE_BLEND_DARKER_COLOUR,
+    IE_BLEND_LIGHTER_COLOUR,
+    IE_BLEND_VIVID_LIGHT,
+    IE_BLEND_LINEAR_LIGHT,
+    IE_BLEND_PIN_LIGHT,
+    IE_BLEND_HARD_MIX,
+    IE_BLEND_SUBTRACT,
+    IE_BLEND_DIVIDE,
+    /* Designed for this editor */
+    IE_BLEND_SOFT_DARKEN,
+    IE_BLEND_SOFT_LIGHTEN,
+    IE_BLEND_EXPOSURE,
+    IE_BLEND_CONTRAST,
+    IE_BLEND_SHADE,
+    IE_BLEND_TINT,
+    IE_BLEND_TONE,
     IE_BLEND_COUNT
 } ie_blend;
 
@@ -40,6 +72,12 @@ bool  ie_rgba8_on_white(uint8_t *px, size_t npix);
  * Scalar reference; SIMD versions must match it within 1e-5. */
 void  ie_composite_span(float *dst, const float *src, size_t npix,
                         ie_blend mode, float opacity);
+
+/* The same for one row of a picture. `encoded` says that the colours are plain
+ * sRGB values instead of linear light. `y` is the row's number, which the grain
+ * of IE_BLEND_DISSOLVE depends on; its columns count from the first pixel. */
+void  ie_composite_row(float *dst, const float *src, size_t npix,
+                       ie_blend mode, float opacity, bool encoded, int y);
 
 #ifdef __cplusplus
 }

@@ -198,7 +198,7 @@ uint32_t ie_node_version(const ie_doc *d, int32_t node) {
         MIX(it->props.opacity * 16777216.0f);
         if (!tree) continue;
         MIX(i);
-        MIX(it->depth * 8 + (int)it->kind * 2 + it->props.pass_through);
+        MIX(it->depth * 16 + (int)it->kind * 4 + it->props.clip * 2 + it->props.pass_through);
         if (it->kind == IE_LAYER_ADJUST) {
             uint32_t w[sizeof(ie_adjust) / 4];
             memcpy(w, &it->props.adjust, sizeof w);
@@ -209,6 +209,7 @@ uint32_t ie_node_version(const ie_doc *d, int32_t node) {
         MIX(m.node + 2);
         MIX(m.px ? d->space->v[m.node].version : it->mask->outside);
     }
+    if (d->srgb_mix) MIX(1);
     if (d->lift_on) { MIX(d->lift_lo + 1); MIX(d->lift_hi + 1); MIX(d->sel_version); }
 #undef MIX
     return h ? h : 1;
@@ -473,6 +474,7 @@ ie_doc *ie_doc_to_infinite(ie_doc *src) {
     ie_doc *d = ie_doc_new_infinite(clear);
     if (!d) return NULL;
     d->local_only = src->local_only;
+    d->srgb_mix = d->saved_srgb_mix = src->srgb_mix;
     bool ok = true;
     for (int i = 0; ok && i < src->list.count; i++) {
         layer_item it = src->list.items[i];
@@ -786,7 +788,7 @@ ie_doc *ie_doc_view_snapshot(ie_doc *d) {
         p.opacity = 1.0f; p.visible = true;
         out = ie_doc_new(w, h);
         if (out && !ie_doc_load_layer(out, &p, 0, 0, w, h, px)) { ie_doc_free(out); out = NULL; }
-        if (out) out->local_only = out->saved_local_only = d->local_only;
+        if (out) { out->local_only = out->saved_local_only = d->local_only; out->srgb_mix = out->saved_srgb_mix = d->srgb_mix; }
     }
     free(px);
     return out;

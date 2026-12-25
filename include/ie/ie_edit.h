@@ -47,6 +47,18 @@ bool ie_doc_merge_group(ie_doc *d, int i);                    /* a group becomes
 bool ie_doc_flatten_layers(ie_doc *d);                        /* everything visible becomes one layer per texture channel */
 bool ie_doc_rasterize(ie_doc *d, int i);                      /* text to plain pixels */
 
+/* Clipping. An entry with props.clip belongs to the nearest entry below it, at
+ * the same depth, that has not: its base. It is blended with the base's colours
+ * and shows only where the base has pixels; the base's opacity, blend mode and
+ * mask then count for all of them. Adjustments and groups can be clipped too. A
+ * group with entries clipped to it is composed on its own first. */
+/* The base of entry i, or -1 when it is not clipped or has nothing to be
+ * clipped to: an adjustment layer, or another texture channel. */
+int  ie_doc_clip_base(const ie_doc *d, int i);
+bool ie_doc_can_clip(const ie_doc *d, int i);                 /* would props.clip do something? */
+/* One undo step. Releasing an entry also releases those clipped above it. */
+bool ie_doc_set_clip(ie_doc *d, int i, bool on);
+
 /* For file loaders: append an entry on top without history. NULL pixels mean
  * none. Children come before their group. */
 bool ie_doc_load_entry(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p,

@@ -152,8 +152,9 @@ static void test_composite(void) {
     ie_composite_span(m, w, 1, IE_BLEND_MULTIPLY, 1.0f);
     CHECK(NEAR(m[0], 0.5f, 1e-6) && NEAR(m[1], 0.25f, 1e-6) && NEAR(m[2], 0.0f, 1e-6));
 
-    /* Any mode over an empty backdrop equals the source. */
+    /* Any mode over an empty backdrop equals the source; Dissolve keeps no partial coverage. */
     for (int mode = 0; mode < IE_BLEND_COUNT; mode++) {
+        if (mode == IE_BLEND_DISSOLVE) continue;
         float e[4] = { 0, 0, 0, 0 };
         const float c[4] = { 0.3f, 0.2f, 0.1f, 0.6f };
         ie_composite_span(e, c, 1, (ie_blend)mode, 1.0f);

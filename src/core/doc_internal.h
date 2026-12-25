@@ -78,6 +78,7 @@ struct ie_doc {
     int            nalso;
     bool           local_only, saved_local_only;
     double         dpi, saved_dpi;      /* 0 = not known */
+    bool           srgb_mix, saved_srgb_mix;    /* blend plain sRGB values, not linear light */
     bool           wrap;        /* the edges join up */
     ie_space      *space;       /* infinite documents only; w, h and levels are 0 then */
     ie_view        cam;
@@ -128,6 +129,22 @@ bool doc_size_make(view_size *v, int w, int h);
 void doc_size_free(view_size *v);
 /* Inside a structural edit; takes over *v. */
 bool doc_size_change(ie_doc *d, view_size *v);
+
+/* The channel whose conversions give the values that layers are blended in: a
+ * channel of plain numbers stands in for colours that stay sRGB. */
+static inline ie_channel doc_mix_channel(const ie_doc *d, ie_channel ch) {
+    return d->srgb_mix && ie_channel_is_colour(ch) ? IE_CH_TEXTURE1 : ch;
+}
+/* Stored pixels to premultiplied values for blending layers, and back. `fmt` is
+ * the format of the stored side. */
+void doc_to_f32(const ie_doc *d, ie_channel ch, ie_format fmt, float *dst, const void *src, size_t n);
+void doc_from_f32(const ie_doc *d, ie_channel ch, ie_format fmt, void *dst, const float *src, size_t n);
+/* Are the values made by doc_to_f32 sRGB or other plain numbers? */
+static inline bool doc_mix_encoded(const ie_doc *d, ie_channel ch) { return !ie_channel_is_colour(doc_mix_channel(d, ch)); }
+
+/* layers.c: the highest entry that is clipped to i, or i itself. */
+int  doc_clip_top(const ie_doc *d, int i);
+bool doc_has_clips(const ie_doc *d);
 
 /* compose.c: the layer tree with groups, masks and adjustments. */
 bool doc_needs_tree(const ie_doc *d);

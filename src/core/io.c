@@ -374,7 +374,7 @@ typedef struct tag {
     double dpi;
     bool visible, closing, selfclosing;
     /* Our own attributes, see encode_ora. */
-    bool wrap, pass_through, has_adjust, has_text, mask_off, local_only;
+    bool wrap, pass_through, has_adjust, has_text, mask_off, local_only, clip, srgb_blending, own;
     const char *recipe, *recipe_end;     /* still escaped */
     char mask[64];
     long mask_x, mask_y;
@@ -502,6 +502,9 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
         else if (KEY("opacity")) t->opacity = (float)parse_num(num);
         else if (KEY("iem:recipe")) { t->recipe = v; t->recipe_end = p; }
         else if (KEY("iem:local-only")) t->local_only = num[0] == '1';
+        else if (KEY("xmlns:iem")) t->own = true;
+        else if (KEY("iem:clip")) t->clip = num[0] == '1';
+        else if (KEY("iem:blending")) t->srgb_blending = !strcmp(num, "srgb");
         else if (KEY("iem:wrap")) t->wrap = num[0] == '1';
         else if (KEY("xres")) t->dpi = parse_num(num);
         else if (KEY("w")) t->w = clamp_long(parse_num(num));
@@ -531,7 +534,13 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
 }
 
 static const char *const OPS[IE_BLEND_COUNT] = {
-    "svg:src-over", "svg:multiply", "svg:screen", "svg:overlay", "svg:darken", "svg:lighten"
+    "svg:src-over", "svg:multiply", "svg:screen", "svg:overlay", "svg:darken", "svg:lighten",
+    "svg:color-dodge", "svg:color-burn", "svg:hard-light", "svg:soft-light", "svg:difference", "svg:exclusion",
+    "svg:hue", "svg:saturation", "svg:color", "svg:luminosity",
+    /* OpenRaster names none of these but Add, its "plus"; Exclusion is named like the rest of its family. */
+    "iem:dissolve", "iem:linear-burn", "svg:plus", "iem:darker-colour", "iem:lighter-colour", "iem:vivid-light",
+    "iem:linear-light", "iem:pin-light", "iem:hard-mix", "iem:subtract", "iem:divide",
+    "iem:soft-darken", "iem:soft-lighten", "iem:exposure", "iem:contrast", "iem:shade", "iem:tint", "iem:tone"
 };
 
 /* ---- OpenRaster ---- */
@@ -582,6 +591,8 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
             if (!d || !ie_doc_set_wrap(d, t.wrap)) { set_err(err, errlen, "Out of memory."); goto fail; }
             ie_doc_set_local_only(d, t.local_only);
             ie_doc_set_dpi(d, t.dpi);
+            /* Other programs blend plain sRGB values; so did not ours before it said so. */
+            ie_doc_set_srgb_blending(d, t.srgb_blending || !t.own);
         } else if (!strcmp(t.name, "stack")) {
             if (t.closing) { if (depth > 0) depth--; continue; }
             if (depth > 0) {                                 /* a group; the outermost stack is the image */
@@ -618,6 +629,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         props.visible = t.visible;
         props.pass_through = is_group && t.pass_through;
         props.mask_off = t.mask_off;
+        props.clip = t.clip;
         props.adjust = t.adjust;
         bool known = t.op[0] == 0;
         for (int b = 0; b < IE_BLEND_COUNT; b++) if (!strcmp(t.op, OPS[b])) { props.blend = (ie_blend)b; known = true; }
@@ -683,6 +695,7 @@ ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bo
             set_err(err, errlen, "Out of memory.");
         } else {
             ie_doc_set_dpi(d, im.dpi);
+            ie_doc_set_srgb_blending(d, true);
             ie_doc_mark_saved(d);
         }
         free(im.px);
@@ -887,6 +900,7 @@ static void own_attributes(ie_buf *b, const ie_doc *d, int i) {
     const ie_text *t = ie_doc_text(d, i);
     const char *recipe = ie_doc_layer_recipe(d, i);
     char s[96];
+    if (p->clip) buf_str(b, " iem:clip=\"1\"");
     if (recipe) { buf_str(b, " iem:recipe=\""); xml_escape(b, recipe); buf_str(b, "\""); }
     if (ie_doc_layer_kind(d, i) == IE_LAYER_ADJUST) {
         const ie_adjust *a = &p->adjust;
@@ -937,8 +951,9 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     char res[64] = "";                     /* whole numbers, says OpenRaster */
     const int dpi = (int)lrint(ie_doc_dpi(d));
     if (dpi > 0) snprintf(res, sizeof res, " xres=\"%d\" yres=\"%d\"", dpi, dpi);
-    snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" xmlns:iem=\"urn:img-edit-modern:1\" w=\"%d\" h=\"%d\"%s%s%s>\n <stack>\n", w, h, res,
-             ie_doc_mode(d) == IE_CANVAS_WRAP ? " iem:wrap=\"1\"" : "", ie_doc_local_only(d) ? " iem:local-only=\"1\"" : "");
+    snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" xmlns:iem=\"urn:img-edit-modern:1\" w=\"%d\" h=\"%d\"%s%s%s%s>\n <stack>\n", w, h, res,
+             ie_doc_mode(d) == IE_CANVAS_WRAP ? " iem:wrap=\"1\"" : "", ie_doc_local_only(d) ? " iem:local-only=\"1\"" : "",
+             ie_doc_srgb_blending(d) ? " iem:blending=\"srgb\"" : "");
     buf_str(&xml, line);
     int depth = 0;
     for (int i = ie_doc_layer_count(d) - 1; ok && i >= 0; i--) {

@@ -227,10 +227,10 @@ static bool composite_tile(ie_doc *d, int tx, int ty) {
             const layer_item *it = &d->list.items[i];
             const ie_tile *t = ie_tile_store_get(it->px->store, k);
             if (!t || !layer_shown(d, it)) continue;
-            ie_channel_to_f32(d->channel, src, (const uint8_t *)ie_tile_data(t) + row, IE_TILE_SIZE);
-            ie_composite_span(acc, src, IE_TILE_SIZE, it->props.blend, it->props.opacity);
+            doc_to_f32(d, d->channel, IE_FMT_RGBA8, src, (const uint8_t *)ie_tile_data(t) + row, IE_TILE_SIZE);
+            ie_composite_row(acc, src, IE_TILE_SIZE, it->props.blend, it->props.opacity, doc_mix_encoded(d, d->channel), y);
         }
-        ie_channel_from_f32(d->channel, out + row, acc, IE_TILE_SIZE);
+        doc_from_f32(d, d->channel, IE_FMT_RGBA8, out + row, acc, IE_TILE_SIZE);
     }
     return true;
 }
@@ -622,7 +622,9 @@ int doc_insert_place(const ie_doc *d, int *depth) {
     if (a < 0) return 0;
     const layer_item *it = &d->list.items[a];
     *depth = it->depth;
-    if (it->kind != IE_LAYER_GROUP || it->depth >= IE_DOC_MAX_DEPTH) return a + 1;
+    /* Not between a layer and what is clipped to it. */
+    const int base = ie_doc_clip_base(d, a);
+    if (it->kind != IE_LAYER_GROUP || it->depth >= IE_DOC_MAX_DEPTH) return doc_clip_top(d, base < 0 ? a : base) + 1;
     ++*depth;
     return a;
 }
@@ -707,7 +709,10 @@ bool ie_doc_delete_layer(ie_doc *d, int i) {
     const int lo = ie_doc_layer_first(d, i), n = i - lo + 1;
     if (d->list.count <= n) return false;
     if (!doc_edit_begin(d, d->list.items[i].kind == IE_LAYER_GROUP ? "Delete group" : "Delete layer")) return false;
-    doc_invalidate_entry(d, i);
+    const int top = doc_clip_top(d, i);
+    for (int k = i + 1; k <= top; k++)               /* released, not clipped to whatever comes next */
+        if (d->list.items[k].depth == d->list.items[i].depth) d->list.items[k].props.clip = false;
+    if (top > i) doc_invalidate_all(d); else doc_invalidate_entry(d, i);
     for (int k = i; k >= lo; k--) doc_list_remove(&d->list, k);
     if (d->list.active > i) d->list.active -= n;
     else if (d->list.active >= lo) d->list.active = lo < d->list.count ? lo : d->list.count - 1;
@@ -735,6 +740,7 @@ static layer_px *px_copy(const layer_px *src) {
 bool ie_doc_duplicate_layer(ie_doc *d, int i) {
     if (!valid_index(d, i)) return false;
     const int lo = ie_doc_layer_first(d, i), n = i - lo + 1;
+    const int at = doc_clip_top(d, i) + 1;
     if (d->list.count + n > IE_DOC_MAX_LAYERS || !doc_edit_begin(d, "Duplicate layer")) return false;
     for (int k = 0; k < n; k++) {
         layer_item it = d->list.items[lo + k];
@@ -745,11 +751,11 @@ bool ie_doc_duplicate_layer(ie_doc *d, int i) {
         if (it.text) it.text->refs++;
         const char suffix[] = " copy";
         if (k == n - 1 && strlen(it.props.name) + sizeof suffix <= sizeof it.props.name) strcat(it.props.name, suffix);
-        if (!doc_list_insert(&d->list, i + 1 + k, &it)) { doc_item_unref(&it); return doc_edit_abort(d); }
+        if (!doc_list_insert(&d->list, at + k, &it)) { doc_item_unref(&it); return doc_edit_abort(d); }
     }
-    d->list.active = i + n;
+    d->list.active = at + n - 1;
     d->edit_mask = false;
-    doc_invalidate_entry(d, i + n);
+    doc_invalidate_entry(d, at + n - 1);
     return doc_edit_commit(d);
 }
 
@@ -759,7 +765,7 @@ bool ie_doc_move_layer(ie_doc *d, int from, int to) {
     for (int i = 0; i < d->list.count; i++) if (d->list.items[i].kind == IE_LAYER_GROUP) return false;
     if (!doc_edit_begin(d, "Move layer")) return false;
     layer_item it = d->list.items[from];
-    doc_invalidate_entry(d, from);
+    if (doc_has_clips(d)) doc_invalidate_all(d); else doc_invalidate_entry(d, from);
     if (from < to) memmove(d->list.items + from, d->list.items + from + 1, (size_t)(to - from) * sizeof it);
     else           memmove(d->list.items + to + 1, d->list.items + to, (size_t)(from - to) * sizeof it);
     d->list.items[to] = it;
@@ -796,14 +802,14 @@ static void merge_visit(ie_tile_key k, const ie_tile *lower, void *user) {
         const size_t row = y * IE_TILE_SIZE * 4;
         memset(acc, 0, sizeof acc);
         if (lt) {
-            ie_channel_to_f32(ch, src, (const uint8_t *)ie_tile_data(lt) + row, IE_TILE_SIZE);
+            doc_to_f32(m->d, ch, IE_FMT_RGBA8, src, (const uint8_t *)ie_tile_data(lt) + row, IE_TILE_SIZE);
             ie_composite_span(acc, src, IE_TILE_SIZE, IE_BLEND_NORMAL, m->lo.opacity);
         }
         if (upper) {
-            ie_channel_to_f32(ch, src, (const uint8_t *)ie_tile_data(upper) + row, IE_TILE_SIZE);
-            ie_composite_span(acc, src, IE_TILE_SIZE, m->up.blend, m->up.opacity);
+            doc_to_f32(m->d, ch, IE_FMT_RGBA8, src, (const uint8_t *)ie_tile_data(upper) + row, IE_TILE_SIZE);
+            ie_composite_row(acc, src, IE_TILE_SIZE, m->up.blend, m->up.opacity, doc_mix_encoded(m->d, ch), (int)y);
         }
-        ie_channel_from_f32(ch, out + row, acc, IE_TILE_SIZE);
+        doc_from_f32(m->d, ch, IE_FMT_RGBA8, out + row, acc, IE_TILE_SIZE);
     }
 }
 
@@ -830,8 +836,12 @@ bool ie_doc_can_merge_down(const ie_doc *d, int i) {
     const layer_item *up = &d->list.items[i], *lo = &d->list.items[i - 1];
     if (!lo->props.visible || up->depth != lo->depth) return false;
     if (up->kind == IE_LAYER_GROUP || lo->kind == IE_LAYER_GROUP || lo->kind == IE_LAYER_ADJUST) return false;
-    if (up->kind == IE_LAYER_ADJUST && i > 1 && up->props.visible) return false;   /* it also changes what is further below */
     if (ie_doc_layer_channel(d, i) != ie_doc_layer_channel(d, i - 1)) return false;
+    if (doc_clip_top(d, i) > i) return false;          /* what is clipped to it would show in more places */
+    const int base = ie_doc_clip_base(d, i);
+    if (base == i - 1) return true;                    /* clipped to it: the result is the lower layer with other colours */
+    if (base < 0 && up->props.visible && ie_doc_clip_base(d, i - 1) >= 0) return false;
+    if (up->kind == IE_LAYER_ADJUST && i > 1 && up->props.visible) return false;   /* it also changes what is further below */
     if (i == 1 || !up->props.visible) return true;     /* nothing below, or nothing to add */
     if (lo->props.blend != IE_BLEND_NORMAL) return false;
     if (up->props.blend == IE_BLEND_NORMAL) return true;
@@ -847,7 +857,8 @@ bool ie_doc_merge_down(ie_doc *d, int i) {
     if (!ie_doc_can_merge_down(d, i)) return false;
     const layer_item *up = &d->list.items[i], *lo = &d->list.items[i - 1];
     layer_px *px;
-    if (up->mask || lo->mask || up->kind == IE_LAYER_ADJUST) {
+    if (up->mask || lo->mask || up->kind == IE_LAYER_ADJUST || up->props.clip || up->props.blend == IE_BLEND_DISSOLVE ||
+        lo->props.blend == IE_BLEND_DISSOLVE || (d->space && d->srgb_mix)) {
         px = doc_compose_px(d, i - 1, i + 1, false, ie_doc_layer_channel(d, i - 1));
         if (!px) return false;
         goto replace;
@@ -888,7 +899,7 @@ replace:
 static bool props_equal(const ie_layer_props *a, const ie_layer_props *b) {
     return strcmp(a->name, b->name) == 0 && a->opacity == b->opacity &&
            a->visible == b->visible && a->blend == b->blend && a->mask_off == b->mask_off &&
-           a->pass_through == b->pass_through && memcmp(&a->adjust, &b->adjust, sizeof a->adjust) == 0;
+           a->pass_through == b->pass_through && a->clip == b->clip && memcmp(&a->adjust, &b->adjust, sizeof a->adjust) == 0;
 }
 
 static void apply_props(ie_doc *d, int i, const ie_layer_props *p) {
@@ -896,8 +907,12 @@ static void apply_props(ie_doc *d, int i, const ie_layer_props *p) {
     memcpy(look.name, cur->name, sizeof look.name);
     const bool same = props_equal(&look, cur);
     const ie_channel was = ie_doc_layer_channel(d, i);
+    const bool clip = cur->clip;
     *cur = *p;
-    if (!same || was != ie_doc_layer_channel(d, i)) doc_invalidate_entry(d, i);
+    const bool moved = was != ie_doc_layer_channel(d, i);
+    /* These can also change what other layers are clipped to. */
+    if (clip != p->clip || (moved && doc_has_clips(d))) doc_invalidate_all(d);
+    else if (!same || moved) doc_invalidate_entry(d, i);
 }
 
 bool ie_doc_set_props(ie_doc *d, int i, const ie_layer_props *pin, const char *label) {
@@ -993,6 +1008,13 @@ void ie_doc_set_dpi(ie_doc *d, double dpi) {
     d->dpi = dpi >= 1 && dpi <= IE_DOC_MAX_DPI ? dpi : 0;
 }
 
+bool ie_doc_srgb_blending(const ie_doc *d) { return d->srgb_mix; }
+void ie_doc_set_srgb_blending(ie_doc *d, bool on) {
+    if (d->srgb_mix == on) return;
+    d->srgb_mix = on;
+    doc_invalidate_all(d);
+}
+
 /* ---- history ---- */
 
 bool ie_doc_undo(ie_doc *d) {
@@ -1014,7 +1036,8 @@ const char *ie_doc_undo_label(const ie_doc *d) {
 }
 
 bool ie_doc_modified(const ie_doc *d) {
-    return d->stroke || d->preview_open || ie_undo_state_id(d->undo) != d->saved_id || d->local_only != d->saved_local_only || d->dpi != d->saved_dpi;
+    return d->stroke || d->preview_open || ie_undo_state_id(d->undo) != d->saved_id || d->local_only != d->saved_local_only || d->dpi != d->saved_dpi ||
+           d->srgb_mix != d->saved_srgb_mix;
 }
 
 void ie_doc_mark_saved(ie_doc *d) {
@@ -1022,6 +1045,7 @@ void ie_doc_mark_saved(ie_doc *d) {
     d->saved_id = ie_undo_state_id(d->undo);
     d->saved_local_only = d->local_only;
     d->saved_dpi = d->dpi;
+    d->saved_srgb_mix = d->srgb_mix;
 }
 
 ie_doc_state ie_doc_state_now(const ie_doc *d) {
