@@ -5,6 +5,7 @@
 #include "bake_job.h"
 #include "edit_tools.h"
 #include "files.h"
+#include "ie/ie_examples.h"
 #include "ie/ie_export.h"
 #include "ie/ie_mesh.h"
 #include "ie/ie_shader.h"
@@ -151,7 +152,8 @@ static void reset_camera(matws *m) {
         m->centre[i] = (m->mesh->hi[i] + m->mesh->lo[i]) * 0.5f;
     }
     size = SDL_max(SDL_sqrtf(size), 1e-4f);
-    m->yaw = 0.6f; m->pitch = 0.35f;
+    const bool flat = m->mesh && m->mesh->hi[1] - m->mesh->lo[1] < size * 0.02f;
+    m->yaw = 0.6f; m->pitch = flat ? 0.8f : 0.35f;       /* look down on what lies flat */
     m->dist = size * 1.25f;
     m->redraw = true;
 }
@@ -253,6 +255,48 @@ void matws_document_changed(matws *m, const ie_doc *d) {
     m->scene.hidden_parts = 0;
     m->image_dirty = m->redraw = true;
     if (ie_doc_attachment_count(d) > 0) m->open = true;
+}
+
+/* ---- examples ---- */
+
+static const char *library_shader(const char *name) {
+    for (int i = 0; i < shader_library_count; i++) if (!SDL_strcmp(shader_library[i].name, name)) return shader_library[i].text;
+    return shader_library[0].text;
+}
+
+ie_doc *matws_example(matws *m, int i) {
+    const ie_example *e = ie_example_at(i);
+    ie_doc *d = ie_example_new(i);
+    if (!d) return NULL;
+    const char *text = library_shader(e->shader);
+    char shape[32];
+    SDL_snprintf(shape, sizeof shape, "shape:%s", ie_shape_name(e->shape));
+    if (!ie_doc_load_attachment(d, KEY_MODEL, shape, SDL_strlen(shape)) || !ie_doc_load_attachment(d, KEY_SHADER, text, SDL_strlen(text)) ||
+        (e->values && !ie_doc_load_attachment(d, KEY_VALUES, e->values, SDL_strlen(e->values)))) { ie_doc_free(d); return NULL; }
+    /* Show it the way it is meant to look. */
+    m->playing = SDL_strstr(text, "Time") != NULL;
+    m->scene.view = R3D_VIEW_SHADED;
+    m->scene.repeat = 1;
+    m->scene.height_strength = 0;
+    m->scene.wireframe = m->scene.cutout = false;
+    if (m->layout == 0) m->layout = 1;
+    m->tab = 2;                          /* the shader and its settings */
+    return d;
+}
+
+int matws_example_menu(void) {
+    int chosen = -1;
+    for (int i = 0; i < ie_example_count(); i++) {
+        const ie_example *e = ie_example_at(i);
+        if (ImGui::MenuItem(e->name)) chosen = i;
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && ImGui::BeginTooltip()) {
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22);
+            ImGui::TextUnformatted(e->about);
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+    }
+    return chosen;
 }
 
 /* ---- model ---- */
@@ -1156,7 +1200,7 @@ static const char HELP[] =
 static void tab_shader(matws *m, const matws_host *h) {
     const float em = ImGui::GetFontSize();
     ImGui::SetNextItemWidth(em * 9);
-    if (ImGui::BeginCombo("##examples", "Examples")) {
+    if (ImGui::BeginCombo("##examples", "Shaders")) {
         for (int i = 0; i < shader_library_count; i++) {
             char label[64];
             SDL_strlcpy(label, shader_library[i].name, sizeof label);
@@ -1347,6 +1391,17 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + SDL_roundf(ImGui::GetFontSize() * 0.2f));
             ImGui::Checkbox("Paint on model", &m->paint_mode);
             ImGui::SetItemTooltip("Left button paints with the current brush on the active layer.\nRight button or Alt turns the view, middle button moves it, the wheel zooms, Shift moves the light.");
+            ImGui::SameLine(0, ImGui::GetFontSize());
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + SDL_roundf(ImGui::GetFontSize() * 0.2f));
+            ImGui::BeginDisabled(ie_doc_in_stroke(h->doc) || h->busy);
+            if (ImGui::Button("Examples")) ImGui::OpenPopup("examples");
+            ImGui::SetItemTooltip("Ready-made materials with a normal map, roughness and so on, to look at and change");
+            if (ImGui::BeginPopup("examples")) {
+                const int i = matws_example_menu();
+                if (i >= 0) h->example(h->user, i);
+                ImGui::EndPopup();
+            }
+            ImGui::EndDisabled();
             const float left = ImGui::GetContentRegionAvail().y;
             const ImVec2 view(SDL_max(1.0f, ImGui::GetContentRegionAvail().x), SDL_max(ImGui::GetFontSize() * 8, left * 0.52f));
             if (ImGui::BeginChild("viewport", view, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) viewport(m, h, view);

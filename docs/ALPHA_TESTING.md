@@ -76,6 +76,22 @@ list show when the graphics card took over.
 
 Press F6, or choose View > Material and shader workspace.
 
+The quickest start is **File > Example materials**, or the Examples button in the
+workspace. Each one opens as a new document with a layer for each texture:
+
+| Example | Shows | Try |
+| --- | --- | --- |
+| Brick wall | A normal map beside the bare model | Move "Without the map up to", then tick "Green points down" |
+| Rainy cobblestones | The height channel holds puddles | Paint the height layer darker |
+| Snowy rock | A cover that follows the normals | Make the colour green for moss |
+| Painted metal | Roughness and metallic for paint, rust and steel | Paint black on the metallic layer |
+| Sci-fi panel | Pulses in the emissive channel | Paint your own lights on the emissive layer |
+| Lava | Animated glow | Move Heat and Speed |
+| Leather | Two normal maps in one shader | Zoom in and move "Detail strength" |
+| Woven cloth | Sheen instead of a highlight | Change the sheen colour |
+| Stream | Ripples that follow a flow map | Paint blue on `[texture1]` for foam |
+| Raised tiles | Parallax depth on a flat square | Turn the view, move Depth |
+
 1. Open a texture. It shows on a ball. In the Model tab load a `.glb`, `.gltf`,
    `.fbx` or `.obj` file, or drop one on the window. Drag to turn it, scroll to
    zoom, middle button to move, Shift and drag to move the light.
@@ -86,7 +102,7 @@ Press F6, or choose View > Material and shader workspace.
    stroke also paints other channels, such as height.
 4. Make a normal map from height, or with AI > Texture maps.
 5. In Bake make ambient occlusion or curvature, or normals from a detailed model.
-6. In Shader pick an example, move its settings and change its code. It compiles
+6. In Shader pick one from the Shaders list, move its settings and change its code. It compiles
    while you type. Open a `.hlsl` file to edit it in another program: the view
    follows each time you save it.
 7. The image examples work on the active layer instead of a model. "Apply to

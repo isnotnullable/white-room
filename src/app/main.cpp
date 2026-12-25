@@ -23,6 +23,7 @@
 #include "titlebar.h"
 #include "print_ui.h"
 #include "ie/ie_doc.h"
+#include "ie/ie_examples.h"
 #include "ie/ie_io.h"
 #include "ie/ie_print.h"
 #include "ie/ie_run.h"
@@ -57,7 +58,7 @@ static const struct { const char *name, *key, *help; } TOOLS[TOOL_COUNT] = {
 static const char *const BLENDS[IE_BLEND_COUNT] = { "Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten" };
 
 /* What to do once unsaved changes have been dealt with. */
-enum Next { NEXT_NONE, NEXT_NEW, NEXT_OPEN, NEXT_OPEN_PATH, NEXT_INFINITE, NEXT_AI_RESULT, NEXT_QUIT };
+enum Next { NEXT_NONE, NEXT_NEW, NEXT_OPEN, NEXT_OPEN_PATH, NEXT_INFINITE, NEXT_AI_RESULT, NEXT_EXAMPLE, NEXT_QUIT };
 enum Dialog { DIALOG_NONE, DIALOG_OPEN, DIALOG_SAVE, DIALOG_IMPORT };
 enum Popup { POPUP_NONE, POPUP_NEW, POPUP_UNSAVED, POPUP_ERROR, POPUP_PATH, POPUP_OVERWRITE, POPUP_ABOUT };
 
@@ -91,6 +92,7 @@ struct App {
 
     Next     next;
     char    *next_path;
+    int      next_example;
     Dialog   dialog;               /* a system file dialog is showing */
     Popup    want_popup;
     char     message[512];
@@ -357,6 +359,12 @@ static void do_next(App *a) {
     case NEXT_OPEN_PATH: if (a->next_path) open_path(a, a->next_path); set_path(&a->next_path, NULL); break;
     case NEXT_AI_RESULT: if (ie_doc *d = ai_ui_take_doc()) { use_doc(a, d, NULL); set_status(a, "Opened the result. It is not saved yet."); } break;
     case NEXT_INFINITE: make_infinite(a); break;
+    case NEXT_EXAMPLE:
+        if (ie_doc *d = matws_example(a->material, a->next_example)) {
+            use_doc(a, d, NULL);
+            set_status(a, "%s", ie_example_at(a->next_example)->about);
+        } else show_error(a, "Out of memory.");
+        break;
     case NEXT_QUIT: a->running = false; break;
     case NEXT_NONE: break;
     }
@@ -376,6 +384,13 @@ static void request(App *a, Next n, const char *path) {
     matws_flush(a->material, a->doc);
     if (ie_doc_modified(a->doc)) a->want_popup = POPUP_UNSAVED;
     else do_next(a);
+}
+
+static void open_example(void *user, int i) {
+    App *a = (App *)user;
+    if (a->next != NEXT_NONE) return;      /* still asking about something else */
+    a->next_example = i;
+    request(a, NEXT_EXAMPLE, NULL);
 }
 
 static void dialog_result(App *a, char *path, int filter, bool failed) {
@@ -447,7 +462,7 @@ static matws_host material_host(App *a) {
     h.can_paint = a->tool == TOOL_BRUSH || a->tool == TOOL_ERASER;
     h.busy = a->dialog != DIALOG_NONE || a->save_path;
     h.pressure = a->pen_pressure;
-    h.status = host_status; h.error = host_error; h.user = a;
+    h.status = host_status; h.error = host_error; h.example = open_example; h.user = a;
     return h;
 }
 
@@ -701,6 +716,11 @@ static void menu_bar(App *a) {
     if (ImGui::BeginMenu("File")) {
         if (ImGui::MenuItem("New...", KEY_CTRL "+N", false, idle)) request(a, NEXT_NEW, NULL);
         if (ImGui::MenuItem("Open...", KEY_CTRL "+O", false, idle)) request(a, NEXT_OPEN, NULL);
+        if (ImGui::BeginMenu("Example materials", idle)) {
+            const int i = matws_example_menu();
+            if (i >= 0) open_example(a, i);
+            ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Import as layer...", NULL, false, idle)) start_dialog(a, DIALOG_IMPORT);
         ImGui::Separator();
         if (ImGui::MenuItem("Save", KEY_CTRL "+S", false, idle)) save(a, false);

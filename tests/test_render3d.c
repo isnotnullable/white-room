@@ -4,6 +4,7 @@
  * argument it also writes the pictures there. */
 #include "render3d.h"
 #include "shader_library.h"
+#include "ie/ie_examples.h"
 #include "ie/ie_io.h"
 
 #include <SDL3/SDL_main.h>
@@ -58,6 +59,64 @@ static int covered(const uint8_t *bg) {
 }
 static void fill(int r, int g, int b) {
     for (int i = 0; i < T * T; i++) { g_tex[i * 4] = (uint8_t)r; g_tex[i * 4 + 1] = (uint8_t)g; g_tex[i * 4 + 2] = (uint8_t)b; g_tex[i * 4 + 3] = 255; }
+}
+
+/* Every example material finds its shader, and its normal map makes a difference. */
+static void test_examples(r3d *r) {
+    static uint8_t flat[W * H * 4];
+    static const uint8_t bg[3] = { 0, 0, 0 };
+    const int big = g_dir ? 3 : 1;       /* pictures to look at are larger */
+    uint8_t *px = (uint8_t *)malloc((size_t)(W * big) * (size_t)(H * big) * 4);
+    for (int i = 0; px && i < ie_example_count(); i++) {
+        const ie_example *e = ie_example_at(i);
+        const char *text = NULL;
+        for (int k = 0; k < shader_library_count; k++) if (!strcmp(shader_library[k].name, e->shader)) text = shader_library[k].text;
+        CHECK(text != NULL);
+        ie_shader *sh = NULL;
+        r3d_program *p = text ? build(r, text, &sh) : NULL;
+        ie_doc *d = ie_example_new(i);
+        ie_material *m = d ? ie_material_new(d, 4096) : NULL;
+        ie_mesh *mesh = ie_mesh_shape(e->shape);
+        CHECK(p && sh && m && mesh);
+        if (p && sh && m && mesh) {
+            while (ie_material_update(m, d, 1000)) {}
+            CHECK(r3d_set_mesh(r, mesh));
+            for (int c = 0; c < IE_CH_COUNT; c++)
+                CHECK(r3d_set_channel(r, (ie_channel)c, ie_material_pixels(m, (ie_channel)c), ie_material_width(m), ie_material_height(m), NULL));
+            /* The camera and light that the workspace starts with. */
+            r3d_scene s;
+            memset(&s, 0, sizeof s);
+            s.width = W; s.height = H; s.fov = 0.7f; s.near_z = 0.05f; s.far_z = 30; s.repeat = 1; s.exposure = 1;
+            float size = 0;
+            for (int k = 0; k < 3; k++) size += (mesh->hi[k] - mesh->lo[k]) * (mesh->hi[k] - mesh->lo[k]);
+            const float far = sqrtf(size) * 1.25f;
+            const float pitch = e->shape == IE_SHAPE_PLANE ? 0.8f : 0.35f;
+            s.eye[0] = sinf(0.6f) * cosf(pitch) * far; s.eye[1] = sinf(pitch) * far; s.eye[2] = cosf(0.6f) * cosf(pitch) * far;
+            s.light[0] = sinf(0.9f) * cosf(0.8f); s.light[1] = sinf(0.8f); s.light[2] = cosf(0.9f) * cosf(0.8f);
+            s.light_strength = 1.6f; s.environment = 0.8f; s.time = 1.3f;
+            s.light_colour[0] = 1; s.light_colour[1] = 0.97f; s.light_colour[2] = 0.92f;
+            if (e->values) ie_shader_read_values(sh, e->values, strlen(e->values));
+            ie_shader_constants(sh, s.constants);
+            CHECK(r3d_draw(r, p, &s, g_px) && covered(bg) > 4000);
+            if (g_dir) {
+                char name[80];
+                snprintf(name, sizeof name, "material %s", e->name);
+                s.width = W * big; s.height = H * big;
+                CHECK(r3d_draw(r, p, &s, px));
+                dump(name, px, s.width, s.height);
+                s.width = W; s.height = H;
+            }
+            memcpy(flat, g_px, sizeof flat);
+            CHECK(r3d_set_channel(r, IE_CH_NORMAL, NULL, 0, 0, NULL) && r3d_draw(r, p, &s, g_px));
+            int differ = 0;
+            for (int k = 0; k < W * H; k++) differ += abs(flat[k * 4 + 1] - g_px[k * 4 + 1]) > 6;
+            CHECK(differ > 1000);
+        }
+        for (int c = 0; c < IE_CH_COUNT; c++) r3d_set_channel(r, (ie_channel)c, NULL, 0, 0, NULL);
+        ie_material_free(m); ie_mesh_free(mesh); ie_doc_free(d);
+        ie_shader_free(sh); r3d_program_free(r, p);
+    }
+    free(px);
 }
 
 int main(int argc, char **argv) {
@@ -185,6 +244,8 @@ int main(int argc, char **argv) {
         r3d_program_free(r, p);
         ie_shader_free(e);
     }
+
+    test_examples(r);
 
     /* Larger than one piece, not square: every pixel is in its place. */
     const int bw = 1500, bh = 1100;
