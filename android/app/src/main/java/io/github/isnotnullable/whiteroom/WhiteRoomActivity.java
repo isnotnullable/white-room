@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Process;
 import android.provider.OpenableColumns;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -35,7 +36,7 @@ public final class WhiteRoomActivity extends SDLActivity {
     private static final int PICK = 7001, EXPORT = 7002;    // SDL counts its own up from 0
     private static WhiteRoomActivity self;
     private static File exporting;
-    private static boolean ready, picking;
+    private static boolean used, ready, picking;
     private static String waiting;          // came in before the native side was up
 
     static native void picked(byte[] path, boolean failed);
@@ -44,6 +45,14 @@ public final class WhiteRoomActivity extends SDLActivity {
     @Override protected String[] getLibraries() { return new String[] {"main"}; }
 
     @Override protected void onCreate(Bundle state) {
+        if (used) {
+            // The system threw the first window away and wants another. SDL ends
+            // the process on that, so come back in a new one.
+            startActivity(new Intent(this, RestartActivity.class).putExtra(RestartActivity.OLD, Process.myPid()));
+            super.onCreate(state);
+            return;
+        }
+        used = true;
         self = this;
         Intent sent = getIntent();
         // SDL would take the address for a file name.

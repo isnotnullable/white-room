@@ -46,14 +46,14 @@ jobs:
         with: { name: pictures-android, path: pictures }
 
   ios:
-    runs-on: macos-15
+    runs-on: macos-15-intel              # the ones with Apple silicon are often all taken
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Build for the simulator
         run: |
           cmake -S . -B sim -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 -DIE_BUILD_TESTS=OFF
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 -DIE_BUILD_TESTS=OFF
           cmake --build sim --config Release --target whiteroom -- -quiet CODE_SIGNING_ALLOWED=NO
       - name: Build for a phone
         run: |

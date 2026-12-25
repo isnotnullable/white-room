@@ -23,5 +23,14 @@ start; shot 3-recovered 8; running recovery
 adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 1; shot 4-sideways 4; running rotation
 adb shell settings put system user_rotation 0; shot 5-upright 4; running rotation
+# A new wallpaper changes the colours of the system, with the app open.
+adb shell cmd overlay enable com.android.internal.display.cutout.emulation.corner; shot 6-overlay 6; running "a change of theme"
+# The system throws the window away and keeps the process.
+adb shell settings put global always_finish_activities 1
+adb shell input swipe $((w/4)) $((h/2)) $((w*3/4)) $((h/3)) 600; sleep 1
+adb shell input keyevent HOME; sleep 3
+start; shot 7-window-lost 10; running "losing its window"
+adb shell settings put global always_finish_activities 0
 adb logcat -d > "$out/log.txt"
+grep -E " SDL  |SDL/APP" "$out/log.txt" | tail -60
 ! grep -E "FATAL EXCEPTION|Fatal signal" "$out/log.txt"
