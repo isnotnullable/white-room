@@ -91,6 +91,7 @@ ie_file_kind ie_io_kind_from_path(const char *path) {
     if (ext_is(dot, "webp")) return IE_FILE_WEBP;
     if (ext_is(dot, "tif") || ext_is(dot, "tiff")) return IE_FILE_TIFF;
     if (ext_is(dot, "gif")) return IE_FILE_GIF;
+    if (ext_is(dot, "pdf")) return IE_FILE_PDF;
     return IE_FILE_UNKNOWN;
 }
 
@@ -680,12 +681,16 @@ fail:
     return NULL;
 }
 
+static const char NO_PDF[] = "PDF files can be exported, but not opened.";
+static bool is_pdf(const uint8_t *data, size_t len) { return len >= 5 && !memcmp(data, "%PDF-", 5); }
+
 ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bool *simplified, char *err, size_t errlen) {
     bool unused;
     if (!simplified) simplified = &unused;
     *simplified = false;
     if (len >= 4 && rd32(data) == 0x04034b50) return decode_ora(data, len, simplified, err, errlen);
     if (iem_is(data, len)) return iem_decode(data, len, simplified, err, errlen);
+    if (is_pdf(data, len)) { set_err(err, errlen, NO_PDF); return NULL; }
     fmt_image im;
     memset(&im, 0, sizeof im);
     ie_doc *d = NULL;
@@ -733,6 +738,7 @@ bool ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *
         set_err(err, errlen, "Projects cannot be imported as a layer yet. Open it instead.");
         return false;
     }
+    if (is_pdf(data, len)) { set_err(err, errlen, NO_PDF); return false; }
     fmt_image im;
     memset(&im, 0, sizeof im);
     return decode_image(data, len, &im, err, errlen) && place(d, &im, layer_name, err, errlen);
@@ -1138,6 +1144,8 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
     case IE_FILE_TGA: ok = stbi_write_tga_to_func(stb_sink, out, w, h, 4, px); break;
     case IE_FILE_PSD: ok = psd_encode(d, px, out, &whole); break;
     case IE_FILE_TIFF: ok = tiff_encode(px, fmt, w, h, ie_doc_dpi(d), out); break;
+    /* Never the whole document, because it cannot be opened again. */
+    case IE_FILE_PDF: ok = pdf_encode(px, w, h, ie_doc_dpi(d), out); whole = false; break;
     case IE_FILE_WEBP: {
         const fmt_err e = { err, errlen };
         if (!webp_encode(px, w, h, out, e)) { free(px); return false; }

@@ -135,12 +135,133 @@ static void test_pdf(void) {
     free(rgb);
 }
 
+/* Like strstr, for data with zeros in it. */
+static const char *find(const ie_buf *b, size_t from, const char *what) {
+    const size_t n = strlen(what);
+    for (size_t i = from; i + n <= b->len; i++) if (!memcmp(b->data + i, what, n)) return (const char *)b->data + i;
+    return NULL;
+}
+
+/* What stands after a word in an object of a PDF file, or -1. */
+static long pdf_value(const ie_buf *b, size_t at, const char *key) {
+    const char *end = find(b, at, ">>\n"), *k = find(b, at, key);
+    return k && k < end ? strtol(k + strlen(key), NULL, 10) : -1;
+}
+
+static void le(uint8_t *p, size_t v, int n) { for (int i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+
+/* The same data and prediction are allowed in a TIFF, which the editor reads. */
+static ie_doc *pdf_picture(const ie_buf *b, size_t at) {
+    const long w = pdf_value(b, at, "/Width "), h = pdf_value(b, at, "/Height "), len = pdf_value(b, at, "/Length "), comps = pdf_value(b, at, "/Colors ");
+    const uint8_t *data = (const uint8_t *)find(b, at, "stream\n") + 7;
+    if (w < 1 || h < 1 || len < 1 || comps < 1 || (size_t)(data - b->data) + (size_t)len > b->len) return NULL;
+    const size_t tags[][3] = { { 256, 1, (size_t)w }, { 257, 1, (size_t)h }, { 258, 1, 8 }, { 259, 1, 8 }, { 262, 1, comps == 3 ? 2 : 1 }, { 273, 1, 256 },
+                               { 277, 1, (size_t)comps }, { 278, 1, (size_t)h }, { 279, 1, (size_t)len }, { 317, 1, 2 } };
+    enum { N = sizeof tags / sizeof *tags };
+    uint8_t *t = calloc(1, 256 + (size_t)len);
+    memcpy(t, "II*\0\x08\0\0\0", 8);
+    le(t + 8, N, 2);
+    for (size_t i = 0; i < N; i++) { le(t + 10 + i * 12, tags[i][0], 2); le(t + 12 + i * 12, 4, 2); le(t + 14 + i * 12, tags[i][1], 4); le(t + 18 + i * 12, tags[i][2], 4); }
+    if (comps == 3) { le(t + 34 + 4, 3, 4); le(t + 34 + 2, 3, 2); le(t + 34 + 8, 200, 4); for (int i = 0; i < 3; i++) le(t + 200 + i * 2, 8, 2); }
+    memcpy(t + 256, data, (size_t)len);
+    ie_doc *d = ie_io_decode(t, 256 + (size_t)len, NULL, NULL, NULL, 0);
+    free(t);
+    return d;
+}
+
+/* Finds each object through the table at the end, like a reader does. */
+static int pdf_objects(const ie_buf *b, size_t at[16]) {
+    const char *s = (const char *)b->data, *start = find(b, 0, "startxref\n");
+    CHECK(start && !strcmp(s + b->len - 7, "\n%%EOF\n"));
+    if (!start) return 0;
+    const char *table = s + strtol(start + 10, NULL, 10);
+    CHECK(!strncmp(table, "xref\n0 ", 7));
+    const int n = atoi(table + 7);
+    const char *line = strchr(table + 7, '\n') + 1;
+    for (int i = 0; i < n && i < 16; i++, line += 20) {
+        char want[16];
+        at[i] = (size_t)strtol(line, NULL, 10);
+        snprintf(want, sizeof want, "%d 0 obj\n", i);
+        CHECK(line[19] == '\n' && line[17] == (i ? 'n' : 'f') && (!i || !strncmp(s + at[i], want, strlen(want))));
+    }
+    return n;
+}
+
+static ie_buf export_pdf(const uint8_t *px, int w, int h, double dpi) {
+    ie_doc *d = ie_doc_new(w, h);
+    ie_layer_props p;
+    memset(&p, 0, sizeof p);
+    p.opacity = 1; p.visible = true;
+    CHECK(d && ie_doc_load_layer(d, &p, 0, 0, w, h, px));
+    ie_doc_set_dpi(d, dpi);
+    ie_buf b;
+    memset(&b, 0, sizeof b);
+    bool whole = true;
+    char err[200] = "";
+    CHECK(ie_io_encode(d, IE_FILE_PDF, &b, &whole, err, sizeof err) && !whole);      /* no way back, so not saved */
+    CHECK(!ie_io_decode(b.data, b.len, NULL, NULL, err, sizeof err) && strstr(err, "PDF"));
+    CHECK(!ie_io_import_layer(d, b.data, b.len, "In", err, sizeof err) && strstr(err, "PDF"));
+    ie_buf_append(&b, "", 1);              /* so that numbers end */
+    b.len--;
+    ie_doc_free(d);
+    return b;
+}
+
+static void test_pdf_export(void) {
+    enum { W = 60, H = 30 };
+    uint8_t *px = malloc(W * H * 4), c[4];
+    size_t at[16];
+    CHECK(ie_io_kind_from_path("a.PDF") == IE_FILE_PDF);
+    /* 0: opaque, 1: with transparency, 2: grey. */
+    for (int k = 0; k < 3; k++) {
+        for (int i = 0; i < W * H; i++) {
+            const int x = i % W, y = i / W;
+            px[i * 4] = (uint8_t)(x * 4); px[i * 4 + 1] = (uint8_t)(k == 2 ? x * 4 : y * 8); px[i * 4 + 2] = (uint8_t)(k == 2 ? x * 4 : (x * y) & 255);
+            px[i * 4 + 3] = (uint8_t)(k != 1 ? 255 : y < 3 || x < 5 ? 0 : 55 + y * 5);
+        }
+        ie_buf b = export_pdf(px, W, H, 150);
+        CHECK(!memcmp(b.data, "%PDF-1.4\n", 9) && find(&b, 0, "/MediaBox [0 0 28.8000 14.4000 ]"));
+        CHECK(find(&b, 0, "q 28.8000 0 0 14.4000 0.0000 0.0000 cm /Im Do Q"));
+        CHECK(pdf_objects(&b, at) == (k == 1 ? 8 : 7));
+        CHECK(pdf_value(&b, at[5], "/Colors ") == (k == 2 ? 1 : 3) && pdf_value(&b, at[5], "/SMask ") == (k == 1 ? 7 : -1));
+        ie_doc *colour = pdf_picture(&b, at[5]), *mask = k == 1 ? pdf_picture(&b, at[7]) : NULL;
+        CHECK(colour && ie_doc_width(colour) == W && ie_doc_height(colour) == H && (k != 1 || mask));
+        for (int i = 0; colour && i < W * H; i++) {
+            const int x = i % W, y = i / W, a = px[i * 4 + 3];
+            if (mask) CHECK(ie_doc_pick(mask, x, y, c) && c[0] == a);
+            CHECK(ie_doc_pick(colour, x, y, c));
+            /* Clear pixels continue their surroundings, here from below and the right. */
+            const uint8_t *want = px + ((k == 1 && y < 3 ? 3 : y) * W + (k == 1 && x < 5 ? 5 : x)) * 4;
+            CHECK(!memcmp(c, want, 3));
+        }
+        ie_doc_free(colour);
+        ie_doc_free(mask);
+        ie_buf_free(&b);
+    }
+    /* Nothing visible, and an image that does not say its resolution. */
+    memset(px, 0, W * H * 4);
+    ie_buf b = export_pdf(px, W, H, 0);
+    CHECK(pdf_objects(&b, at) == 8 && find(&b, 0, "/MediaBox [0 0 45.0000 22.5000 ]"));
+    ie_buf_free(&b);
+    free(px);
+    /* Pages that would be too small or too large for readers. */
+    px = calloc(IE_DOC_MAX_SIDE, 4);
+    b = export_pdf(px, 1, 1, 300);
+    CHECK(find(&b, 0, "/MediaBox [0 0 3.0000 3.0000 ]"));
+    ie_buf_free(&b);
+    b = export_pdf(px, IE_DOC_MAX_SIDE / 4, 4, 18);      /* 16384 points */
+    CHECK(!memcmp(b.data, "%PDF-1.6\n", 9) && find(&b, 0, "/MediaBox [0 0 14400.0000 14.0625 ] /UserUnit 1.1378 "));
+    ie_buf_free(&b);
+    free(px);
+}
+
 int main(void) {
     test_papers();
     test_files();
     test_doc();
     test_layout();
     test_pdf();
+    test_pdf_export();
     CHECK(ie_tile_live_count() == 0);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
