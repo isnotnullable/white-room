@@ -51,6 +51,9 @@ list show when the graphics card took over.
    mouse wheel with Shift held for the next page.
 11. Add an adjustment layer (curves, levels, hue and others) with Adjust. With a
    selection it starts out limited to that area.
+   Try the blend modes; point at one in the list to read what it does. Clip a
+   layer to the one below with Clip (Ctrl+Alt+G): it then shows only where that
+   layer has pixels. Several layers, adjustments and groups can be clipped to one.
 12. Add a mask and paint: light colours show the layer, dark ones hide it. The M
    in the layer list switches between painting the layer and its mask. Put layers in a group with Ctrl+G.
 13. Save all of that as `.ora` and reopen it.
@@ -122,6 +125,9 @@ File > New offers three, and the Image menu changes an open image.
   zoomed far in. The editor says so; zoom out and try again.
 - An `.iem` file with groups, masks, adjustment layers or text does not open in
   version 0.5.1 or older.
+- An `.iem` file with clipped layers, or blended as sRGB values, does not open in
+  version 0.16.1 or older. Those versions open such `.ora` files, but show them
+  without clipping and with unknown blend modes as Normal.
 - "Turn into infinite canvas" starts a new undo history.
 - On a seamless texture, selections, fills, gradients and clone work across the
   edges. Moved, transformed or pasted pixels and text are cut off there.
@@ -135,7 +141,7 @@ File > New offers three, and the Image menu changes an open image.
 - Clone reads the active layer only.
 - Copy and paste work inside the editor, not with other programs.
 - While you transform a layer, it is shown on top of the layers above it. The
-  applied result is in the right order.
+  applied result is in the right order. Layers clipped to it are hidden meanwhile.
 - Selections are not saved in the project file.
 - The AI tools need a canvas with a size.
 - The connections to OpenAI, Google and Stability AI were tested against a
@@ -164,10 +170,12 @@ File > New offers three, and the Image menu changes an open image.
 - Saving a large image blocks the window for some seconds.
 - Layer names outside Latin scripts show as question marks, but save correctly.
 - There is no autosave.
-- Colours mix in linear light, so half-transparent paint looks lighter than in
-  editors that mix in sRGB.
-- Other programs open the `.ora` files, but ignore masks, adjustment layers and
-  editable text (the text shows as pixels).
+- Layers of new images are blended as sRGB values, as in most editors. Projects
+  from version 0.16.1 or older keep linear light, where see-through layers look
+  lighter. Image > Blend layers in switches between the two. Brush strokes within
+  one layer always mix in linear light.
+- Other programs open the `.ora` files, but ignore masks, clipping, adjustment
+  layers and editable text (the text shows as pixels).
 - Unknown blend modes in projects from other programs are shown as Normal.
   Saving then asks for a new file name.
 - Two layers cannot be merged when their blend modes would change the picture.

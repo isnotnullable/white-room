@@ -156,7 +156,7 @@ typedef struct record {
     chan ch[56];
     char blend[5];
     int opacity, fill, section;        /* section: 0 none, 1-2 group, 3 its lower end */
-    bool clip, hidden, has_mask, mask_off, odd;     /* odd: something the editor lacks */
+    bool clip, hidden, has_mask, mask_off, apart, odd;     /* apart: clipped layers do not join its blending; odd: something the editor lacks */
     int32_t mx0, my0, mx1, my1;
     int mask_default;
     char name[IE_LAYER_NAME_MAX];
@@ -271,6 +271,7 @@ static void read_blocks(record *l, const head *f, rd *r) {
             l->section = (int)u32(&b);
             if (left_of(&b) >= 8) { u32(&b); memcpy(l->blend, take(&b, 4), 4); }
         } else if (!strcmp(key, "iOpa")) l->fill = (int)u8(&b);
+        else if (!strcmp(key, "clbl")) l->apart = left_of(&b) && u8(&b) == 0;
         else if (is_key(key, "nvrtpostthrslevlcurvhue2britCgEd")) read_adjust(l, key, b);
         else if (is_key(key, "blncmixrphflvibAblwhgrdmselcexpAclrLGdFlPtFl")) l->missing = true;
         else if (!strcmp(key, "SoCo")) {
@@ -283,7 +284,7 @@ static void read_blocks(record *l, const head *f, rd *r) {
         else if (is_key(key, "TyShSoLdPlLdSoLE")) l->odd = true;       /* these come with their pixels */
         else if (is_key(key, "lfx2lrFXlmfx")) l->effects = true;
         /* Ids, label colours, locks and defaults. Anything else would be lost. */
-        else if (!is_key(key, "lnsrlyidclblinfxknkolspflclrshmdfxrpfcmybrsttslylmgmvmgm")) l->odd = true;
+        else if (!is_key(key, "lnsrlyidinfxknkolspflclrshmdfxrpfcmybrsttslylmgmvmgm")) l->odd = true;
     }
 }
 
@@ -321,7 +322,12 @@ static void read_record(record *l, const head *f, rd *r) {
     read_blocks(l, f, &x);
 }
 
-static const char *const BLEND_KEY[IE_BLEND_COUNT] = { "norm", "mul ", "scrn", "over", "dark", "lite" };
+/* From IE_BLEND_SOFT_DARKEN on, only the nearest thing the format has. */
+static const char *const BLEND_KEY[IE_BLEND_COUNT] = {
+    "norm", "mul ", "scrn", "over", "dark", "lite", "div ", "idiv", "hLit", "sLit", "diff", "smud", "hue ", "sat ", "colr", "lum ",
+    "diss", "lbrn", "lddg", "dkCl", "lgCl", "vLit", "lLit", "pLit", "hMix", "fsub", "fdiv",
+    "dark", "lite", "sLit", "sLit", "mul ", "colr", "lum "
+};
 static bool blend_of(const char *k, ie_blend *b) {
     *b = IE_BLEND_NORMAL;
     for (int i = 0; i < IE_BLEND_COUNT; i++) if (!memcmp(k, BLEND_KEY[i], 4)) { *b = (ie_blend)i; return true; }
@@ -460,12 +466,11 @@ static ie_doc *load_layers(const head *f, record *rec, int count, bool *odd) {
     ie_doc *d = ie_doc_new(f->w, f->h);
     const size_t n = (size_t)f->w * (size_t)f->h;
     int depth = 0;
-    uint8_t *base = NULL;                  /* what a clipped layer is limited to */
-    const record *under = NULL;
+    bool skipped[IE_DOC_MAX_DEPTH + 2] = { false };     /* per depth: the last layer that could be a base is missing */
     bool ok = d != NULL;
     for (int i = 0; ok && i < count; i++) {
         record *l = &rec[i];
-        if (l->section == 3) { depth++; under = NULL; continue; }
+        if (l->section == 3) { if (++depth <= IE_DOC_MAX_DEPTH) skipped[depth] = false; continue; }
         const bool group = l->section == 1 || l->section == 2;
         if (group && depth > 0) depth--;
         const ie_layer_kind kind = group ? IE_LAYER_GROUP : l->adjust ? IE_LAYER_ADJUST : IE_LAYER_RASTER;
@@ -480,15 +485,12 @@ static ie_doc *load_layers(const head *f, record *rec, int count, bool *odd) {
         p.pass_through = group && !memcmp(l->blend, "pass", 4);
         if (!blend_of(l->blend, &p.blend)) *odd = true;
         if (l->odd || l->missing || l->effects) *odd = true;
-        if (l->missing && !sized) { if (!l->clip) under = NULL; continue; }
-
-        const bool clip = l->clip && !group;
-        if (!clip) { free(base); base = NULL; under = NULL; }
-        else if (under) {
-            if (under->hidden) p.visible = false;
-            p.opacity *= (float)under->opacity / 255.0f;
-            if (under->opacity < 255) *odd = true;
-        } else *odd = true;
+        if (depth > IE_DOC_MAX_DEPTH) { ok = false; break; }
+        if (l->missing && !sized) { if (!l->clip) skipped[depth] = true; continue; }
+        if (!l->clip) skipped[depth] = false;
+        p.clip = l->clip && !skipped[depth];
+        const bool next_clips = !l->clip && i + 1 < count && rec[i + 1].clip && !rec[i + 1].section;
+        if (next_clips && (l->apart || l->fill < 255)) *odd = true;
 
         uint8_t *px = NULL;
         int x = l->x0, y = l->y0, w = 0, h = 0;
@@ -502,40 +504,18 @@ static ie_doc *load_layers(const head *f, record *rec, int count, bool *odd) {
         } else x = y = 0;
         ok = ie_doc_load_entry(d, kind, depth, &p, x, y, w, h, px);
 
-        const bool next_clips = !clip && !group && i + 1 < count && rec[i + 1].clip && !rec[i + 1].section;
+        const int at = ok ? ie_doc_layer_count(d) - 1 : 0;
+        if (ok && l->clip && ie_doc_clip_base(d, at) < 0) *odd = true;
         uint8_t *m = NULL;
-        if (ok && (l->has_mask || (clip && base) || next_clips)) {
-            if (!(m = (uint8_t *)malloc(n))) ok = false;
-            else memset(m, 255, n);
-        }
-        if (m && l->has_mask) ok = apply_mask(f, l, m);
-        if (ok && next_clips) {            /* the alpha and mask of this layer hold for the ones above */
-            under = l;
-            if ((base = (uint8_t *)calloc(n, 1)))
-                for (int64_t yy = y < 0 ? -(int64_t)y : 0; yy < h && y + yy < f->h; yy++)
-                    for (int64_t xx = x < 0 ? -(int64_t)x : 0; xx < w && x + xx < f->w; xx++) {
-                        const size_t at = (size_t)(y + yy) * (size_t)f->w + (size_t)(x + xx);
-                        base[at] = (uint8_t)((px[(yy * w + xx) * 4 + 3] * (l->mask_off ? 255 : m[at]) + 127) / 255);
-                    }
-            else ok = false;
-        }
-        if (ok && clip && base) {
-            if (l->mask_off) memset(m, 255, n);            /* one mask cannot be half on */
-            for (size_t k = 0; k < n; k++) m[k] = (uint8_t)((m[k] * base[k] + 127) / 255);
-        }
-        if (ok && m && (l->has_mask || (clip && base))) {
-            for (size_t k = 0; k < n; k++) m[k] = (uint8_t)(255 - m[k]);
-            ok = ie_doc_load_mask(d, 0, 0, f->w, f->h, m);
-            if (ok && clip && base && l->mask_off) {       /* the clipping still counts */
-                p.mask_off = false;
-                ok = ie_doc_preview_props(d, ie_doc_layer_count(d) - 1, &p);
-                ie_doc_commit_preview(d, NULL);
-            }
+        if (ok && l->has_mask) {
+            ok = (m = (uint8_t *)malloc(n)) != NULL;
+            if (ok) { memset(m, 255, n); ok = apply_mask(f, l, m); }
+            for (size_t k = 0; ok && k < n; k++) m[k] = (uint8_t)(255 - m[k]);
+            ok = ok && ie_doc_load_mask(d, 0, 0, f->w, f->h, m);
         }
         free(m);
         free(px);
     }
-    free(base);
     if (!ok || ie_doc_layer_count(d) == 0) { ie_doc_free(d); return NULL; }
     return d;
 }
@@ -622,7 +602,14 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
     fmt_err quiet = { NULL, 0 };
     uint8_t *px = real || !d ? merged(&f, r, see_through, d ? quiet : e) : NULL;
     if (d) {
-        if (px && !looks_same(d, px)) {
+        /* Other programs blend plain sRGB values. Files from this one may not. */
+        ie_doc_set_srgb_blending(d, true);
+        bool same = !px || looks_same(d, px);
+        if (!same) {
+            ie_doc_set_srgb_blending(d, false);
+            if (!(same = looks_same(d, px))) ie_doc_set_srgb_blending(d, true);
+        }
+        if (!same) {
             const int top = ie_doc_layer_count(d) - 1;
             odd = true;
             if (add_flat(d, "Original look", false, px)) {
@@ -788,7 +775,7 @@ static bool write_record(ie_buf *rec, ie_buf *data, const ie_layer_props *p, con
         w32(rec, (uint32_t)(data->len - at));
     }
     wstr(rec, "8BIM"); wstr(rec, blend);
-    w8(rec, (unsigned)lrintf(p->opacity * 255)); w8(rec, 0);
+    w8(rec, (unsigned)lrintf(p->opacity * 255)); w8(rec, p->clip);
     w8(rec, (p->visible ? 0u : 2u) | (im.px ? 8u : 24u)); w8(rec, 0);
     const size_t extra = rec->len;
     w32(rec, 0);
@@ -862,8 +849,11 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
             end.opacity = 1; end.visible = true;
             write_record(out, &data, &end, "norm", none, none, 3, NULL, tmp);
         }
-        const ie_layer_props *p = ie_doc_layer(d, i);
         const ie_layer_kind kind = ie_doc_layer_kind(d, i);
+        ie_layer_props own = *ie_doc_layer(d, i);
+        const ie_layer_props *p = &own;
+        own.clip = ie_doc_clip_base(d, i) >= 0;           /* elsewhere the mark could mean something else */
+        if (p->blend >= IE_BLEND_SOFT_DARKEN) *whole = false;
         pixels im = none, mask = none;
         uint8_t *px = NULL, *mx = NULL;
         if (kind == IE_LAYER_RASTER || kind == IE_LAYER_TEXT) ok = (im.px = px = io_store_pixels(d, ie_doc_layer_store(d, i), &im.x, &im.y, &im.w, &im.h)) != NULL;

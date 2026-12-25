@@ -665,6 +665,7 @@ ie_doc *ai_ui_take_doc(void) {
              ie_doc_load_recipe(d, ie_doc_layer_count(d) - 1, r->recipe[0] ? r->recipe : NULL);
     }
     if (!ok) { ie_doc_free(d); SDL_strlcpy(r->error, "There is not enough memory to open the result.", sizeof r->error); return NULL; }
+    ie_doc_set_srgb_blending(d, true);
     ie_doc_set_local_only(d, r->local_only);
     ie_doc_mark_unsaved(d);
     r->applied = r->opened = true;

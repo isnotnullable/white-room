@@ -28,6 +28,7 @@ typedef struct ie_layer_props {
     bool     mask_off;                 /* ignore the layer mask */
     bool     pass_through;             /* groups: children blend with what is below the group */
     ie_adjust adjust;                  /* adjustment layers */
+    bool     clip;                     /* shows only where the layer it is clipped to does, see ie_doc_clip_base */
 } ie_layer_props;
 
 typedef struct ie_brush {
@@ -110,6 +111,15 @@ void        ie_doc_set_local_only(ie_doc *d, bool on);
 #define IE_DOC_MAX_DPI 9600
 double      ie_doc_dpi(const ie_doc *d);
 void        ie_doc_set_dpi(ie_doc *d, double dpi);         /* out of range counts as not known */
+
+/* What the layers are blended in. Off: linear light, the way real light mixes.
+ * On: the plain sRGB values, as most other editors do; middle grey is then
+ * neutral in Overlay and its relatives. ie_doc_new starts with it off; the app
+ * turns it on for new images, and loaders do for files of other programs. Saved
+ * in projects, not part of the undo history. Channels that hold plain numbers are
+ * always blended as such. */
+bool        ie_doc_srgb_blending(const ie_doc *d);
+void        ie_doc_set_srgb_blending(ie_doc *d, bool on);
 
 /* ---- painting on the active layer ---- */
 bool        ie_doc_stroke_begin(ie_doc *d, const ie_brush *b, double x, double y, float pressure);

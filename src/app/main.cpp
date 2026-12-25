@@ -54,7 +54,56 @@ static const struct { const char *name, *key, *help; } TOOLS[TOOL_COUNT] = {
     { "Text",      "X", "Write text, or click a text to change it" },
     { "AI mask", "K", "Mark the area that the AI tools should replace" },
 };
-static const char *const BLENDS[IE_BLEND_COUNT] = { "Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten" };
+static const struct { const char *name, *help; } BLENDS[IE_BLEND_COUNT] = {
+    { "Normal", "Covers what is below" },
+    { "Multiply", "Darkens, like two slides on top of each other. White changes nothing" },
+    { "Screen", "Brightens, like two projectors on one wall. Black changes nothing" },
+    { "Overlay", "Multiply in the shadows and Screen in the lights of what is below" },
+    { "Darken", "Keeps the darker value of each colour channel" },
+    { "Lighten", "Keeps the lighter value of each colour channel" },
+    { "Colour dodge", "Brightens what is below, up to glaring highlights" },
+    { "Colour burn", "Darkens what is below and makes its colours stronger" },
+    { "Hard light", "Like a harsh lamp in the colour of this layer" },
+    { "Soft light", "Like a soft lamp in the colour of this layer" },
+    { "Difference", "How far the two colours are apart. White inverts what is below" },
+    { "Exclusion", "Like Difference with less contrast" },
+    { "Hue", "The hue of this layer, all else from below" },
+    { "Saturation", "The saturation of this layer, all else from below" },
+    { "Colour", "The hue and saturation of this layer, the brightness from below" },
+    { "Luminosity", "The brightness of this layer, the colour from below" },
+    { "Dissolve", "Turns see-through parts into grain" },
+    { "Linear burn", "Darkens by taking away light. White changes nothing" },
+    { "Add", "Adds the light of both, also called linear dodge. Good for fire and glow" },
+    { "Darker colour", "Keeps the darker of the two colours as a whole" },
+    { "Lighter colour", "Keeps the lighter of the two colours as a whole" },
+    { "Vivid light", "Colour burn below middle grey, Colour dodge above it" },
+    { "Linear light", "Takes away light below middle grey, adds light above it" },
+    { "Pin light", "Darken below middle grey, Lighten above it" },
+    { "Hard mix", "Leaves only the eight strongest colours" },
+    { "Subtract", "Takes this layer's light away from what is below" },
+    { "Divide", "Brightens by this layer. Removes a colour cast or uneven light" },
+    { "Soft darken", "Like Darken, with a gentle change where the two meet" },
+    { "Soft lighten", "Like Lighten, with a gentle change where the two meet" },
+    { "Exposure", "Paint light: brighter grey opens up by two stops, darker closes. Highlights are never cut off" },
+    { "Local contrast", "Paint contrast: brighter grey raises it, darker grey lowers it" },
+    { "Shade", "Darkens by how light this layer looks and leaves the hue and saturation alone" },
+    { "Tint", "The colour of this layer, with the lightness the eye sees kept from below" },
+    { "Tone", "The lightness the eye sees from this layer, the colour from below" },
+};
+/* In the order of the list. A name starts a new part. */
+static const struct { const char *part; ie_blend mode; } BLEND_LIST[] = {
+    { NULL, IE_BLEND_NORMAL }, { NULL, IE_BLEND_DISSOLVE },
+    { "Darker", IE_BLEND_DARKEN }, { NULL, IE_BLEND_MULTIPLY }, { NULL, IE_BLEND_COLOUR_BURN }, { NULL, IE_BLEND_LINEAR_BURN },
+    { NULL, IE_BLEND_DARKER_COLOUR }, { NULL, IE_BLEND_SOFT_DARKEN }, { NULL, IE_BLEND_SHADE },
+    { "Lighter", IE_BLEND_LIGHTEN }, { NULL, IE_BLEND_SCREEN }, { NULL, IE_BLEND_COLOUR_DODGE }, { NULL, IE_BLEND_ADD },
+    { NULL, IE_BLEND_LIGHTER_COLOUR }, { NULL, IE_BLEND_SOFT_LIGHTEN },
+    { "Contrast and light", IE_BLEND_OVERLAY }, { NULL, IE_BLEND_SOFT_LIGHT }, { NULL, IE_BLEND_HARD_LIGHT }, { NULL, IE_BLEND_VIVID_LIGHT },
+    { NULL, IE_BLEND_LINEAR_LIGHT }, { NULL, IE_BLEND_PIN_LIGHT }, { NULL, IE_BLEND_HARD_MIX }, { NULL, IE_BLEND_EXPOSURE }, { NULL, IE_BLEND_CONTRAST },
+    { "Compare", IE_BLEND_DIFFERENCE }, { NULL, IE_BLEND_EXCLUSION }, { NULL, IE_BLEND_SUBTRACT }, { NULL, IE_BLEND_DIVIDE },
+    { "Colour", IE_BLEND_HUE }, { NULL, IE_BLEND_SATURATION }, { NULL, IE_BLEND_COLOUR }, { NULL, IE_BLEND_LUMINOSITY },
+    { NULL, IE_BLEND_TINT }, { NULL, IE_BLEND_TONE },
+};
+static_assert(SDL_arraysize(BLEND_LIST) == IE_BLEND_COUNT, "every blend mode is in the list once");
 
 /* What to do once unsaved changes have been dealt with. */
 enum Next { NEXT_NONE, NEXT_NEW, NEXT_OPEN, NEXT_OPEN_PATH, NEXT_INFINITE, NEXT_AI_RESULT, NEXT_QUIT };
@@ -188,6 +237,7 @@ static ie_doc *make_endless(bool transparent) {
     const uint8_t white[4] = { 255, 255, 255, 255 }, clear[4] = { 0, 0, 0, 0 };
     ie_doc *d = ie_doc_new_infinite(transparent ? clear : white);
     if (d && !ie_doc_load_solid_layer(d, "Layer 1", clear)) { ie_doc_free(d); d = NULL; }
+    if (d) { ie_doc_set_srgb_blending(d, true); ie_doc_mark_saved(d); }
     return d;
 }
 
@@ -195,6 +245,7 @@ static ie_doc *make_doc(int w, int h, bool transparent, bool wrap) {
     const uint8_t white[4] = { 255, 255, 255, 255 }, clear[4] = { 0, 0, 0, 0 };
     ie_doc *d = ie_doc_new(w, h);
     if (d && !(ie_doc_set_wrap(d, wrap) && ie_doc_load_solid_layer(d, "Background", transparent ? clear : white))) { ie_doc_free(d); d = NULL; }
+    if (d) { ie_doc_set_srgb_blending(d, true); ie_doc_mark_saved(d); }
     return d;
 }
 
@@ -838,8 +889,16 @@ static void layer_panel(App *a) {
     const int act = ie_doc_active(d), n = ie_doc_layer_count(d);
     ie_layer_props p = *ie_doc_layer(d, act);
     ImGui::PushItemWidth(ImGui::GetFontSize() * 9.0f);
-    int blend = p.blend;
-    if (ImGui::Combo("Blend", &blend, BLENDS, IE_BLEND_COUNT)) { p.blend = (ie_blend)blend; ie_doc_set_props(d, act, &p, "Blend mode"); }
+    if (ImGui::BeginCombo("Blend", BLENDS[p.blend].name, ImGuiComboFlags_HeightLargest)) {
+        for (const auto &b : BLEND_LIST) {
+            if (b.part) ImGui::SeparatorText(b.part);
+            const bool on = p.blend == b.mode;
+            if (ImGui::Selectable(BLENDS[b.mode].name, on) && !on) { p.blend = b.mode; ie_doc_set_props(d, act, &p, "Blend mode"); }
+            ImGui::SetItemTooltip("%s", BLENDS[b.mode].help);
+            if (on && ImGui::IsWindowAppearing()) ImGui::SetScrollHereY();
+        }
+        ImGui::EndCombo();
+    } else ImGui::SetItemTooltip("%s", BLENDS[p.blend].help);
     if (percent_slider("Opacity##layer", &p.opacity, 0.0f)) ie_doc_preview_props(d, act, &p);
     if (ImGui::IsItemDeactivated()) ie_doc_commit_preview(d, "Layer opacity");
     ImGui::PopItemWidth();
@@ -1071,7 +1130,7 @@ static void popups(App *a) {
             { "R  O  L  W", "Select: rectangle, ellipse, lasso, wand" }, { "V  T  C", "Move, transform, crop" },
             { "D  S  X  K", "Gradient, clone, text, AI mask" }, { "Shift, " KEY_CTRL, "Add to, subtract from the selection" },
             { KEY_CTRL "+A, D, Shift+I", "Select all, none, invert" }, { KEY_CTRL "+C, X, V", "Copy, cut, paste as layer" },
-            { KEY_CTRL "+J, " KEY_CTRL "+G", "Copy to new layer, group" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
+            { KEY_CTRL "+J, " KEY_CTRL "+G", "Copy to new layer, group" }, { KEY_CTRL "+Alt+G", "Clip to layer below, or release" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
             { "Space+drag", "Move the view (also middle-mouse drag)" }, { KEY_CTRL "+0, " KEY_CTRL "+1", "Fit, actual size" },
             { KEY_CTRL "+Z, " KEY_CTRL "+Y", "Undo, redo" }, { KEY_CTRL "+P", "Print" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
