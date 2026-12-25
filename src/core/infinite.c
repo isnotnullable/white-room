@@ -811,7 +811,8 @@ typedef struct below { int32_t node; int k, x, y; } below;
 struct space_paint {
     ie_doc        *d;
     layer_px      *px;
-    layer_px      *before;       /* clone: the pixels from before the stroke */
+    layer_px      *before;       /* the pixels from before the stroke, or NULL */
+    bool           works;        /* the tiles' colours are work tiles of retouch.c */
     doc_shade_fn   shade;        /* instead of the brush's colour */
     void          *shade_user;
     touched       *v;
@@ -825,13 +826,14 @@ static void share_visit(ie_tile_key k, const ie_tile *t, void *user) {
     ie_tile_unref(ie_tile_store_swap((ie_tile_store *)user, k, ie_tile_ref((ie_tile *)(uintptr_t)t)));
 }
 
-space_paint *space_paint_new(ie_doc *d, layer_px *px, bool clone) {
+space_paint *space_paint_new(ie_doc *d, layer_px *px, bool keep) {
     space_paint *p = (space_paint *)calloc(1, sizeof *p);
     if (!p) return NULL;
     p->d = d;
     p->px = px;
-    if (!clone) return p;
+    if (!keep) return p;
     p->before = doc_px_new(ie_tile_store_format(px->store));
+    if (p->before) p->before->outside = px->outside;
     if (p->before) ie_tile_store_foreach(px->store, share_visit, p->before->store);
     if (p->before && ie_tile_store_count(p->before->store) == ie_tile_store_count(px->store)) return p;
     space_paint_free(p);
@@ -941,6 +943,50 @@ static const uint8_t *tile_colour(space_paint *p, touched *t, const ie_brush *b)
     return c;
 }
 
+/* ---- work tiles for retouch.c ---- */
+
+void space_paint_works(space_paint *p) {
+    p->works = true;
+    for (size_t i = 0; i < p->n; i++) {
+        touched *t = &p->v[i];
+        ie_tile_unref(t->colour);
+        t->colour = NULL;
+        if (t->cover) { t->x0 = t->y0 = 0; t->x1 = t->y1 = T; }
+    }
+}
+
+uint8_t *space_paint_work(space_paint *p, int64_t tx, int64_t ty) {
+    const int32_t n = space_step(p->d->space, p->d->cam.node, tx, ty);
+    touched *t = n < 0 ? NULL : touch(p, n);
+    if (!t) return NULL;
+    if (!t->colour) {
+        const bool mask = px_bpp(p->px) == 1;
+        ie_tile *c = ie_tile_new(mask ? IE_FMT_RGBA8 : ie_tile_store_format(p->px->store));
+        if (!c) return NULL;
+        uint8_t *o = (uint8_t *)(uintptr_t)ie_tile_data(c);
+        if (!space_read(p->d, p->before, n, 0, 0, T, T, ie_tile_store_format(p->px->store), o)) { ie_tile_unref(c); return NULL; }
+        if (mask) doc_grey_out(o);
+        t->colour = c;
+    }
+    return (uint8_t *)(uintptr_t)ie_tile_data(t->colour);
+}
+
+const uint8_t *space_paint_before(space_paint *p, int64_t tx, int64_t ty, uint8_t *buf) {
+    return space_read(p->d, p->before, p->d->cam.node, tx * T, ty * T, T, T, ie_tile_store_format(p->px->store), buf) ? buf : NULL;
+}
+
+void space_paint_covered(space_paint *p, int64_t tx, int64_t ty, uint8_t *in) {
+    const int32_t n = space_step(p->d->space, p->d->cam.node, tx, ty);
+    const int32_t slot = n < 0 ? 0 : p->d->space->v[n].slot;
+    if (!slot || !p->v[slot - 1].cover) return;
+    const uint16_t *cov = (const uint16_t *)ie_tile_data(p->v[slot - 1].cover);
+    const layer_px *sel = p->d->sel;
+    uint8_t buf[IE_TILE_PIXELS];
+    const uint8_t *s = sel ? space_tile(p->d, sel, n, buf) : NULL;
+    if (sel && !s && !sel->outside) return;
+    for (int i = 0; i < IE_TILE_PIXELS; i++) in[i] = cov[i] && (!s || s[i]);
+}
+
 /* Paint a rectangle of one tile with the coverage in *in, inside the selection. */
 static bool paint_tile(space_paint *p, touched *t, paint_in *in, int x0, int y0, int x1, int y1) {
     const layer_px *sel = p->d->sel;
@@ -957,6 +1003,9 @@ static bool paint_tile(space_paint *p, touched *t, paint_in *in, int x0, int y0,
 void space_paint_resolve(space_paint *p, const ie_brush *b) {
     ie_space *sp = p->d->space;
     const bool mask = px_bpp(p->px) == 1;
+    const bool copies = p->before && b->clone && !p->works;
+    const ie_format fmt = mask ? IE_FMT_RGBA8 : ie_tile_store_format(p->px->store);
+    const ie_channel ch = mask ? IE_CH_TEXTURE1 : ie_doc_layer_channel(p->d, p->d->list.active);
     p->changed.n = 0;
     const size_t count = p->n;           /* finer tiles are appended while we go */
     for (size_t i = 0; i < count; i++) {
@@ -969,9 +1018,12 @@ void space_paint_resolve(space_paint *p, const ie_brush *b) {
         for (int y = r.y0; y < r.y1 && !any; y++)
             for (int x = r.x0; x < r.x1 && !any; x++) any = cov[y * T + x] != 0;
         if (!any) continue;
-        const uint8_t *colour = p->shade || p->before ? tile_colour(p, t, b) : NULL;
-        if ((p->shade || p->before) && !colour) continue;
-        paint_in in = { b, mask, cov, 0, 0, 0, colour, false, NULL, ie_tile_store_format(p->px->store) };
+        const uint8_t *colour = NULL;
+        if (p->works) colour = space_paint_work(p, t->tx, t->ty);
+        else if (p->shade || copies) colour = tile_colour(p, t, b);
+        t = &p->v[i];
+        if ((p->works || p->shade || copies) && !colour) continue;
+        paint_in in = { b, mask, cov, 0, 0, 0, colour, false, NULL, fmt, ch };
         if (paint_tile(p, t, &in, r.x0, r.y0, r.x1, r.y1)) (void)dirty_add(&p->changed, r);
         if (!sp->v[r.node].below) continue;
         /* Finer tiles under this one get the same paint, enlarged. */
@@ -984,10 +1036,10 @@ void space_paint_resolve(space_paint *p, const ie_brush *b) {
             if (!clip(r.x0, r.x1, e.x, e.k, &x0, &x1) || !clip(r.y0, r.y1, e.y, e.k, &y0, &y1)) continue;
             if (e.k > 0 && sp->v[e.node].here && ie_tile_store_get(p->px->store, space_key(sp, e.node))) {
                 touched *f = touch(p, e.node);
-                paint_in fine = { b, mask, cov, e.k, e.x, e.y, colour, false, NULL, ie_tile_store_format(p->px->store) };
+                paint_in fine = { b, mask, cov, e.k, e.x, e.y, colour, false, NULL, fmt, ch };
                 /* A clone copies finer pixels from finer pixels. */
-                if (f && p->before) { fine.colour = tile_colour(p, f, b); fine.own_colour = true; }
-                if (f && (!p->before || fine.colour)) (void)paint_tile(p, f, &fine, x0, y0, x1, y1);
+                if (f && copies) { fine.colour = tile_colour(p, f, b); fine.own_colour = true; }
+                if (f && (!copies || fine.colour)) (void)paint_tile(p, f, &fine, x0, y0, x1, y1);
             }
             if (!sp->v[e.node].below) continue;
             const int half = e.k < 8 ? T >> (e.k + 1) : 0;
