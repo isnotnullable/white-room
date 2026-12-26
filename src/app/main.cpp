@@ -12,6 +12,8 @@
 #include "ai_settings.h"
 #include "ai_ui.h"
 #include "autosave.h"
+#include "brush_presets.h"
+#include "brush_ui.h"
 #include "canvas.h"
 #include "clipboard.h"
 #include "colour_panel.h"
@@ -162,7 +164,7 @@ static_assert(SDL_arraysize(BLEND_LIST) == IE_BLEND_COUNT, "every blend mode is 
 
 /* What to do once unsaved changes have been dealt with. */
 enum Next { NEXT_NONE, NEXT_INFINITE, NEXT_CLOSE, NEXT_QUIT };
-enum Dialog { DIALOG_NONE, DIALOG_OPEN, DIALOG_SAVE, DIALOG_IMPORT };
+enum Dialog { DIALOG_NONE, DIALOG_OPEN, DIALOG_SAVE, DIALOG_IMPORT, DIALOG_BRUSH_TIP, DIALOG_BRUSH_TEXTURE };
 enum Popup {
     POPUP_NONE,
     POPUP_NEW,
@@ -217,6 +219,7 @@ struct App {
 
     Tool tool;
     ie_brush brush;
+    float smoothing; /* of the brush and eraser, 0..1 */
     float colour[3]; /* sRGB 0..1 */
     ColourPanel colours;
     bool sampling; /* the picker goes back to sample_back after one pick */
@@ -1094,6 +1097,12 @@ static void dialog_result(App *a, char *path, int filter, bool failed, bool more
     case DIALOG_OPEN: open_later(a, path, false); break;
     case DIALOG_SAVE: save_chosen(a, path, filter); break;
     case DIALOG_IMPORT: open_later(a, path, true); break;
+    case DIALOG_BRUSH_TIP:
+    case DIALOG_BRUSH_TEXTURE: {
+        char err[256];
+        if (!brush_ui_add(kind == DIALOG_BRUSH_TEXTURE, path, &a->brush, err, sizeof err)) show_error(a, err);
+        break;
+    }
     case DIALOG_NONE: break;
     }
 }
@@ -1205,6 +1214,8 @@ static void canvas_press(App *a, const SDL_MouseButtonEvent *b, float pressure) 
     a->brush.erase = a->tool == TOOL_ERASER;
     ie_brush b2 = a->brush;
     if (endless(a)) b2.size = (float)(b2.size / canvas_zoom(a->view, a->doc)); /* a size on screen */
+    /* The string is as long on the screen at any zoom. */
+    b2.smoothing = (float)(a->smoothing * BRUSH_STRING_MAX * density(a) / canvas_zoom(a->view, a->doc));
     matws_before_stroke(a->material, a->doc);
     ie_doc_stroke_begin(a->doc, &b2, x, y, pressure);
 }
@@ -1510,6 +1521,7 @@ static void use_renderer(App *a, SDL_Renderer *ren) {
     matws_textures_lost(a->material, ren);
     print_ui_textures_lost(ren);
     ai_ui_textures_lost(ren);
+    brush_ui_textures_lost();
     ed_host(a->ed)->ren = ren;
     font_list_forget();
 }
@@ -1832,11 +1844,11 @@ static void tool_section(App *a) {
     switch (a->tool) {
     case TOOL_BRUSH:
     case TOOL_ERASER:
-        ImGui::SliderFloat("Size", &a->brush.size, 1.0f, 1000.0f, "%.0f px",
-                           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-        percent_slider("Hardness", &a->brush.hardness, 0.0f);
-        ImGui::Checkbox("Pen pressure: size", &a->brush.pressure_size);
-        ImGui::Checkbox("Pen pressure: opacity", &a->brush.pressure_opacity);
+        switch (brush_ui(a->ren, &a->brush, &a->smoothing)) {
+        case BRUSH_ASK_TIP: start_dialog(a, DIALOG_BRUSH_TIP); break;
+        case BRUSH_ASK_TEXTURE: start_dialog(a, DIALOG_BRUSH_TEXTURE); break;
+        case BRUSH_ASK_NOTHING: break;
+        }
         break;
     case TOOL_FILL:
         ImGui::SliderInt("Tolerance", &a->fill_tolerance, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp);
@@ -3174,6 +3186,8 @@ int main(int argc, char **argv) {
     a->brush.hardness = 0.8f;
     a->brush.opacity = 1;
     a->brush.pressure_size = true;
+    brushes_open(folder);
+    brush_ui_init(&a->brush, &a->smoothing);
     a->pen_pressure = 1.0f;
     a->fill_tolerance = 16;
     a->new_w = 1920;
@@ -3383,6 +3397,8 @@ int main(int argc, char **argv) {
     matws_free(a->material);
     ai_ui_shutdown();
     print_ui_shutdown();
+    brush_ui_shutdown();
+    brushes_close();
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();

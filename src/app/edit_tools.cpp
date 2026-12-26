@@ -1053,6 +1053,10 @@ static void stroke_press(Editor *e, SDL_Keymod mod, float pressure) {
     if (!why && ie_doc_target(d) != IE_TARGET_PIXELS && t == ED_CLONE) why = "Clone works on pixels, not on a mask.";
     if (!why && ie_doc_target(d) != IE_TARGET_PIXELS && t == ED_HEAL) why = "Heal works on pixels, not on a mask.";
     ie_brush b = *e->h.brush;
+    /* These have no settings for the shape, so they stay round. */
+    b.tip = b.texture = nullptr;
+    b.spacing = b.roundness = b.scatter = b.size_jitter = b.angle_jitter = b.opacity_jitter = b.smoothing = 0;
+    b.follow = false;
     b.erase = b.clone = false;
     if (!why && uses_source(e)) why = clone_begin(e, &b);
     if (why) {
