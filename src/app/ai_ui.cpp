@@ -588,6 +588,9 @@ static const char *num_text(char *buf, size_t cap, float v) {
 static bool has_params(const Model *m) { return g.set.c[m->conn].kind == AI_BUILTIN; }
 static bool is_sd(const Model *m) { return g.set.c[m->conn].kind == AI_FIRST_ADDED; }
 
+static bool takes_negative(const Model *m, ie_task task) {
+    return is_sd(m) || (task == IE_TASK_TEXT_TO_IMAGE && g.set.c[m->conn].kind == AI_LOCAL);
+}
 static void note(const char *text) { SDL_strlcpy(g.note, text, sizeof g.note); }
 
 /* ---- whole materials ---- */
@@ -752,7 +755,7 @@ static void start(ie_doc *d, int model_at) {
         par[pc++] = { "directx", g.directx ? "1" : "0" };
     }
     if (has_params(m) && task == IE_TASK_SEAMLESS) par[pc++] = { "blend", num_text(num[0], 24, g.blend) };
-    if (is_sd(m) && (m->caps & IE_CAP_PROMPT)) {
+    if (takes_negative(m, task) && (m->caps & IE_CAP_PROMPT)) {
         if (g.negative[0]) par[pc++] = { "negative_prompt", g.negative };
         if (task == IE_TASK_FILTER) par[pc++] = { "change", num_text(num[1], 24, g.change) };
     }
@@ -1454,7 +1457,7 @@ static void options(ie_doc *d, const Model *m) {
         ImGui::TextUnformatted(needed ? "Describe it" : "Describe it (optional)");
         ImGui::InputTextMultiline("##prompt", g.prompt, sizeof g.prompt, ImVec2(-1, em * 4.5f),
                                   ImGuiInputTextFlags_WordWrap);
-        if (is_sd(m)) {
+        if (takes_negative(m, task)) {
             ImGui::SetNextItemWidth(-1);
             ImGui::InputTextWithHint("##negative", "What to avoid (optional)", g.negative, sizeof g.negative);
             if (task == IE_TASK_FILTER)

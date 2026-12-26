@@ -10,6 +10,7 @@
 
 #include "ie/ie_http.h"
 #include "ie/ie_platform.h"
+#include "onnx_local/diffusion.h"
 
 static int g_failed = 0, g_checks = 0;
 #define CHECK(cond)                                                                                                    \
@@ -50,6 +51,51 @@ static bool near_px(const uint8_t *a, int r, int g, int b, int tol) {
 static bool inverted(const ie_image *src, const ie_run_output *o, int x, int y, int tol) { /* x, y in the source */
     const uint8_t *s = at(src, x, y);
     return near_px(at(&o->image, x - o->x, y - o->y), 255 - s[0], 255 - s[1], 255 - s[2], tol);
+}
+
+/* ---- image from text ---- */
+
+static void test_diffusion(void) {
+    static const char VOCAB[] = "{\"a</w>\":1,\"cat</w>\":2,\"!</w>\":3,\"'s</w>\":4,\"2</w>\":5,"
+                                "\"\xc3\x83\xc2\xa9</w>\":6}";
+    static const char MERGES[] = "#version: 0.2\nc a\nca t</w>\n' s</w>\n\xc3\x83 \xc2\xa9</w>\n";
+    df_words *w = df_words_new(VOCAB, sizeof VOCAB - 1, MERGES, sizeof MERGES - 1);
+    CHECK(w != NULL);
+    int64_t t[DF_TOKENS];
+    /* Capitals, signs next to words, endings, single digits and a letter of two bytes. */
+    df_tokens(w, "  A CAT's! 22 \xc3\x89", 0, t);
+    static const int64_t WANT[] = { DF_START, 1, 2, 4, 3, 5, 5, 6, DF_END, 0 };
+    for (int i = 0; i < 10; i++) CHECK(t[i] == WANT[i]);
+    CHECK(t[DF_TOKENS - 1] == 0);
+    char many[1024] = "";
+    for (int i = 0; i < 100; i++) strcat(many, "a ");
+    df_tokens(w, many, DF_END, t); /* cut off, and still ended */
+    CHECK(t[DF_TOKENS - 2] == 1 && t[DF_TOKENS - 1] == DF_END);
+    df_words_free(w);
+
+    int mw, mh;
+    df_size(800, 800, &mw, &mh);
+    CHECK(mw == 1024 && mh == 1024);
+    df_size(1920, 1080, &mw, &mh);
+    CHECK(mw == 1344 && mh == 768);
+    df_size(600, 800, &mw, &mh);
+    CHECK(mw == 896 && mh == 1152);
+
+    float time[25], sigma[26]; /* against the diffusers library's Euler scheduler */
+    df_schedule(25, time, sigma);
+    CHECK(time[0] == 961.0f && time[1] == 921.0f && time[24] == 1.0f && sigma[25] == 0.0f);
+    CHECK(fabsf(sigma[0] - 11.6760f) < 0.001f && fabsf(sigma[24] - 0.0413f) < 0.001f);
+
+    float a[2001], b[2001];
+    df_noise(7, a, 2001);
+    df_noise(7, b, 2001);
+    CHECK(memcmp(a, b, sizeof a) == 0);
+    double sum = 0.0, squares = 0.0;
+    for (int i = 0; i < 2001; i++) {
+        sum += a[i];
+        squares += (double)a[i] * a[i];
+    }
+    CHECK(fabs(sum / 2001) < 0.07 && fabs(squares / 2001 - 1.0) < 0.1);
 }
 
 /* ---- image helpers ---- */
@@ -642,6 +688,7 @@ int main(int argc, char **argv) {
     else if (argc > 5 && strcmp(argv[2], "--local") == 0)
         test_local(argv + 3);
     else {
+        test_diffusion();
         test_images();
         test_urls();
         test_runner();
