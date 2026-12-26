@@ -84,6 +84,7 @@ add_library(ie_core STATIC
   src/core/mesh_paint.c
   src/core/bake.c
   src/core/shader_src.c
+  src/core/hlsl.c
   src/core/examples.c
   src/core/export.c
   src/platform/dynlib.c
@@ -277,7 +278,7 @@ if(IE_BUILD_APP)
     endif()
     target_sources(whiteroom PRIVATE src/app/main.cpp src/app/files.c src/app/clipboard.c src/app/canvas.c src/app/gfx.c
       src/app/colour_panel.cpp src/app/colour_ui.cpp src/app/theme.cpp src/app/titlebar.cpp
-      src/app/edit_tools.cpp src/app/effects_ui.cpp src/app/effect_job.c src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
+      src/app/edit_tools.cpp src/app/effects_ui.cpp src/app/effect_job.c src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/code_edit.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
       src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c src/app/touch.c
       src/app/settings.c src/app/settings_ui.cpp src/app/autosave.c)

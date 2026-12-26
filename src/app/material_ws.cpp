@@ -3,10 +3,12 @@
 #include "theme.h"
 
 #include "bake_job.h"
+#include "code_edit.h"
 #include "edit_tools.h"
 #include "files.h"
 #include "ie/ie_examples.h"
 #include "ie/ie_export.h"
+#include "ie/ie_hlsl.h"
 #include "ie/ie_mesh.h"
 #include "ie/ie_shader.h"
 #include "imgui.h"
@@ -1459,9 +1461,8 @@ static void tab_shader(matws *m, const matws_host *h) {
         ImGui::TextWrapped("%s", HELP);
         ImGui::TreePop();
     }
-    if (ImGui::InputTextMultiline("##source", m->text, TEXT_MAX,
-                                  ImVec2(-1, SDL_max(ImGui::GetContentRegionAvail().y, em * 16)),
-                                  ImGuiInputTextFlags_AllowTabInput)) {
+    if (code_edit("##source", m->text, TEXT_MAX, ImVec2(-1, SDL_max(ImGui::GetContentRegionAvail().y, em * 16)),
+                  m->shader, m->failed ? ie_hlsl_error_line(m->messages) : 0)) {
         m->text_dirty = m->text_uncommitted = true;
         m->text_changed = SDL_max(SDL_GetTicks(), (Uint64)1);
     }
