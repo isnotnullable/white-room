@@ -47,12 +47,12 @@ struct stroke {
     touched *tiles;
     pt prev, mid; /* last input point, end of the drawn curve */
     pt last_dab;
-    double carry; /* distance travelled since the last dab */
-    uint64_t seed;  /* for chance() */
-    float heading;  /* degrees, the way the stroke is going */
-    bool waiting;   /* follow: the first dab waits for a direction */
-    pt aim;         /* smoothing: the last place the pointer was */
-    bool trailing;  /* aim is ahead of prev */
+    double carry;  /* distance travelled since the last dab */
+    uint64_t seed; /* for chance() */
+    float heading; /* degrees, the way the stroke is going */
+    bool waiting;  /* follow: the first dab waits for a direction */
+    pt aim;        /* smoothing: the last place the pointer was */
+    bool trailing; /* aim is ahead of prev */
     int points;
     double sx, sy;         /* added to every input point */
     double x0, y0, x1, y1; /* input is held inside this */
@@ -959,8 +959,8 @@ static bool open_stroke(ie_doc *d, const ie_brush *b, double x, double y, const 
     br->texture_depth = clamp01(br->texture_depth);
     if (!(br->texture_depth > 0)) br->texture = NULL;
     br->texture_scale = br->texture_scale > 0 ? (br->texture_scale < 0.05f ? 0.05f
-                                                 : br->texture_scale > 64 ? 64
-                                                                          : br->texture_scale)
+                                                 : br->texture_scale > 64  ? 64
+                                                                           : br->texture_scale)
                                               : 1;
     br->smoothing = br->smoothing > 0 ? (br->smoothing > 4096 ? 4096 : br->smoothing) : 0;
     s->mode = b->mode;
@@ -1097,6 +1097,12 @@ void ie_doc_stroke_add(ie_doc *d, double x, double y, float pressure) {
     s->mid = m;
     s->prev = c;
     s->points++;
+}
+
+bool doc_stroke_changes(const ie_doc *d, const layer_px *p) {
+    for (int l = 0; p && d->stroke && l < d->stroke->count; l++)
+        if (d->stroke->on[l].store == p->store) return true;
+    return false;
 }
 
 void doc_stroke_free(ie_doc *d) {

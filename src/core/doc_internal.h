@@ -299,6 +299,14 @@ static inline bool doc_mix_encoded(const ie_doc *d, ie_channel ch) {
 int doc_clip_top(const ie_doc *d, int i);
 bool doc_has_clips(const ie_doc *d);
 
+/* Whether the entry has layer effects that show, and how far they reach. */
+static inline bool doc_styled(const layer_item *it) {
+    return (it->kind == IE_LAYER_RASTER || it->kind == IE_LAYER_TEXT) && ie_style_any(&it->props.style);
+}
+
+/* paint.c: does the running stroke paint on these pixels or this mask? */
+bool doc_stroke_changes(const ie_doc *d, const layer_px *p);
+
 /* compose.c: the layer tree with groups, masks and adjustments. */
 bool doc_needs_tree(const ie_doc *d);
 /* Compose entries lo..hi (exclusive) on nothing. Writes a whole tile in `fmt` and

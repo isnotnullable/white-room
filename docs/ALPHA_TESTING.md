@@ -143,6 +143,18 @@ sample stroke.
 - Save brush keeps the current settings under a name of your own.
 - Smudge, heal, clone, dodge, burn and painting on a 3D model stay round.
 
+## Layer effects
+
+Layer > Layer effects, or the Effects button under the layer buttons, gives a
+pixel or text layer a drop shadow, outer glow, inner shadow, inner glow, colour
+overlay, bevel and emboss, or stroke. They follow the layer as you paint, erase,
+mask or move it, and can be changed at any time.
+
+- Projects (.ora) keep them. Other programs that open the project see the layer
+  without them, and PSD files do not hold them yet. Exported pictures show them.
+- Not on groups or on an infinite canvas.
+- While the Move tool drags selected pixels, the dragged part shows without them.
+
 ## Materials and shaders
 
 Press F6, or choose View > Material and shader workspace.

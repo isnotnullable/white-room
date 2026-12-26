@@ -576,6 +576,7 @@ typedef struct tag {
     long mask_x, mask_y;
     ie_adjust adjust;
     ie_text text;
+    ie_style style;
 } tag;
 
 static void put_utf8(char *dst, size_t cap, size_t *n, unsigned long c) {
@@ -713,6 +714,58 @@ static bool parse_adjust(const char *s, ie_adjust *a) {
     return true;
 }
 
+/* Layer effects, the names in the order of ie_style_kind. */
+static const char *const STYLES[IE_STYLE_COUNT] = { "drop-shadow", "outer-glow", "inner-shadow", "inner-glow",
+                                                    "overlay",     "bevel",      "stroke" };
+#define STYLE_NUMBERS 17
+
+static void style_numbers(const ie_style_item *t, float v[STYLE_NUMBERS]) {
+    const float all[STYLE_NUMBERS] = {
+        (float)t->on,          (float)t->blend,   (float)t->where,  t->opacity,       t->size,
+        t->distance,           t->angle,          t->spread,        t->soften,        t->shade_opacity,
+        (float)t->shade_blend, (float)t->rgb[0],  (float)t->rgb[1], (float)t->rgb[2], (float)t->shade[0],
+        (float)t->shade[1],    (float)t->shade[2]
+    };
+    memcpy(v, all, sizeof all);
+}
+
+/* "name n n ...; name n n ..." */
+static void parse_style(const char *s, ie_style *out) {
+    while (*s) {
+        while (*s == ' ' || *s == ';') s++;
+        const size_t nl = strcspn(s, " ;");
+        int k = 0;
+        while (k < IE_STYLE_COUNT && !(strlen(STYLES[k]) == nl && !memcmp(STYLES[k], s, nl))) k++;
+        s += nl;
+        float v[STYLE_NUMBERS] = { 0 };
+        for (int n = 0; *s && *s != ';'; n++) {
+            while (*s == ' ') s++;
+            if (!*s || *s == ';') break;
+            if (n < STYLE_NUMBERS) v[n] = (float)parse_num(s);
+            while (*s && *s != ' ' && *s != ';') s++;
+        }
+        if (k == IE_STYLE_COUNT) continue; /* from a newer version */
+        ie_style_item *t = &out->item[k];
+#define WHOLE(i) (v[i] >= 0 && v[i] <= 255 ? (int)v[i] : 0)
+        t->on = WHOLE(0);
+        t->blend = WHOLE(1);
+        t->where = WHOLE(2);
+        t->opacity = v[3];
+        t->size = v[4];
+        t->distance = v[5];
+        t->angle = v[6];
+        t->spread = v[7];
+        t->soften = v[8];
+        t->shade_opacity = v[9];
+        t->shade_blend = WHOLE(10);
+        for (int c = 0; c < 3; c++) {
+            t->rgb[c] = (uint8_t)WHOLE(11 + c);
+            t->shade[c] = (uint8_t)WHOLE(14 + c);
+        }
+#undef WHOLE
+    }
+}
+
 /* Next element tag, or NULL at the end or on damage. */
 static const char *next_tag(const char *p, const char *end, tag *t) {
     for (;;) {
@@ -811,6 +864,10 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
             char all[1024]; /* selective colour has many numbers */
             unescape(all, sizeof all, v, p);
             t->has_adjust = parse_adjust(all, &t->adjust);
+        } else if (KEY("iem:effects")) {
+            char all[2048];
+            unescape(all, sizeof all, v, p);
+            parse_style(all, &t->style);
         } else if (KEY("iem:mask"))
             unescape(t->mask, sizeof t->mask, v, p);
         else if (KEY("iem:mask-x"))
@@ -991,6 +1048,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         props.mask_off = t.mask_off;
         props.clip = t.clip;
         props.adjust = t.adjust;
+        props.style = t.style;
         bool known = t.op[0] == 0;
         for (int b = 0; b < IE_BLEND_COUNT; b++)
             if (!strcmp(t.op, OPS[b])) {
@@ -1505,6 +1563,22 @@ static void own_attributes(ie_buf *b, const ie_doc *d, int i) {
     const char *recipe = ie_doc_layer_recipe(d, i);
     char s[96];
     if (p->clip) buf_str(b, " iem:clip=\"1\"");
+    bool styled = false;
+    for (int k = 0; k < IE_STYLE_COUNT; k++) {
+        /* What was set up is kept, also when it is switched off. */
+        static const ie_style_item NONE;
+        if (!memcmp(&p->style.item[k], &NONE, sizeof NONE)) continue;
+        float v[STYLE_NUMBERS];
+        style_numbers(&p->style.item[k], v);
+        buf_str(b, styled ? "; " : " iem:effects=\"");
+        buf_str(b, STYLES[k]);
+        for (int n = 0; n < STYLE_NUMBERS; n++) {
+            buf_str(b, " ");
+            buf_num(b, v[n]);
+        }
+        styled = true;
+    }
+    if (styled) buf_str(b, "\"");
     if (recipe) {
         buf_str(b, " iem:recipe=\"");
         xml_escape(b, recipe);
@@ -1734,7 +1808,11 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
         break;
     }
     case IE_FILE_TGA: ok = stbi_write_tga_to_func(stb_sink, out, w, h, 4, px); break;
-    case IE_FILE_PSD: ok = psd_encode(d, px, out, &whole); break;
+    case IE_FILE_PSD:
+        ok = psd_encode(d, px, out, &whole);
+        for (int i = 0; i < ie_doc_layer_count(d); i++) /* effects are not written */
+            if (ie_style_any(&ie_doc_layer(d, i)->style)) whole = false;
+        break;
     case IE_FILE_TIFF: {
         tiff_picture pic = { px, fmt, IE_PROFILE_RGB, w, h, ie_doc_dpi(d), profile };
         fmt_light l;
