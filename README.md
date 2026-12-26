@@ -19,11 +19,14 @@ limits.
 - C11 core with a stable C API. The app layer uses C-style C++, only for the
   Dear ImGui panels.
 - Tile-based documents with copy-on-write undo.
-- Opens and saves PNG, JPEG, PSD, TIFF, WebP, GIF, BMP and TGA, opens SVG
-  and raw photos, and exports PDF. See [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md).
+- Opens and saves PNG, JPEG, PSD, TIFF, OpenEXR, Radiance HDR, WebP, GIF, BMP and
+  TGA, opens SVG and raw photos, and exports PDF. See [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md).
 - New images in paper sizes (A0 to A7, B3 to B5, Letter, Legal, Tabloid, photo
   sizes) at 72 to 1200 DPI, and printing with a page preview.
-- 8 or 16 bits per channel, chosen for each image.
+- 8, 16 or 32 bits per channel, chosen for each image. 32 bits hold light brighter
+  than white (HDR).
+- ICC colour profiles, soft proofs with a gamut warning, colours as CMYK or Lab,
+  and CMYK or Lab files for print shops.
 - Recovery copies of unsaved work, offered after a crash, and optional autosave
   to the file itself (Edit > Settings).
 - Three canvas types: fixed size, seamless (wrap-around) textures, and an
@@ -56,7 +59,7 @@ contributing.
 | `data/ai_models.json` | Open models the editor offers to download |
 | `tools/` | Converts one model that is not published as ONNX |
 | `tests/` | Unit tests for the core, file formats and the plugin interface |
-| `third_party/` | Vendored Dear ImGui, stb, libwebp, LunaSVG, yyjson, cgltf, ufbx, MikkTSpace, glslang, SPIRV-Cross and the ONNX Runtime headers, see [THIRD_PARTY.md](THIRD_PARTY.md) |
+| `third_party/` | Vendored Dear ImGui, stb, libwebp, LunaSVG, yyjson, cgltf, ufbx, MikkTSpace, Little CMS, TinyEXR, two ICC profiles, glslang, SPIRV-Cross and the ONNX Runtime headers, see [THIRD_PARTY.md](THIRD_PARTY.md) |
 
 ## Build
 

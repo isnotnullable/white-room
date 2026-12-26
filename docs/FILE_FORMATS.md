@@ -8,6 +8,8 @@
 | JPEG | yes | yes | Saved at quality 92, no transparency |
 | PSD | yes, also PSB | yes | Layers, see below |
 | TIFF | yes | yes | Saved with Deflate compression, which loses nothing |
+| OpenEXR (`.exr`) | yes | yes | Light in 32 bits, with transparency. Saved as 32-bit floats |
+| Radiance HDR (`.hdr`) | yes | yes | Light with 8 bits and a shared exponent, on white |
 | WebP | yes | yes | Saved lossless, up to 16383 pixels on a side |
 | GIF | yes | yes | Saved with up to 256 colours, transparency is on or off |
 | BMP, TGA | yes | yes | BMP has no transparency |
@@ -15,11 +17,9 @@
 | SVG, SVGZ | yes | no | Becomes pixels |
 | Raw photos | yes | no | See below |
 
-The editor works in sRGB, with 8 or 16 bits per channel. Each image has its own
-depth: see "Colour depth" below. Images with 32 bits, CMYK or Lab are converted,
-and embedded colour profiles are not applied yet, so colours of such files can
-look a little different. After opening a file that had
-to be simplified, Ctrl+S asks for a name instead of writing over it.
+Each image has its own depth and its own RGB colour profile: see "Colour depth"
+and "Colour profiles" below. Images in CMYK, Lab or greyscale are converted to
+RGB when they open. After opening a file that had to be simplified in this way, Ctrl+S asks for a name instead of writing over it.
 
 The print resolution (DPI) is kept in `.ora`, PNG, JPEG, PSD, TIFF and BMP files.
 It sets the page size of a PDF. WebP, GIF, TGA and `.iem` files do not hold it.
@@ -29,17 +29,50 @@ It sets the page size of a PDF. WebP, GIF, TGA and `.iem` files do not hold it.
 You choose the depth of a new image in File > New, and change that of an open one
 under Image > Colour depth, which can be undone. A file with more than 8 bits per
 channel opens as a 16-bit image. So do DNG photos that are developed from the
-sensor data.
+sensor data. EXR, HDR, and TIFF and PSD files with 32-bit light open with 32 bits.
 
 A 16-bit image keeps all its bits in `.ora`, `.iem`, PNG, PSD and TIFF files.
 JPEG, WebP, GIF, BMP and TGA hold 8 bits, so saving there counts as exporting a
 copy. Layer masks and selections always have 8 bits.
 
-Going from 16 to 8 bits adds a very fine pattern (dithering), so that smooth
+A 32-bit image holds light brighter than white (HDR), up to 4096 times. It keeps
+all of it in `.ora`, `.iem`, PSD, TIFF and EXR files. PNG gets 16 bits, and what is
+brighter than white is cut off there. View > Soft proof and exposure shows what is
+in the lights and shadows without changing the image. EXR, HDR, and 32-bit TIFF and PSD
+files hold numbers in proportion to light, as other programs expect.
+
+Going to 8 bits adds a very fine pattern (dithering), so that smooth
 gradients do not turn into bands.
 
-`.iem` files with 16 bits need this version of the editor or a newer one. Other
-programs that read `.ora` get the 16-bit layers as 16-bit PNG files.
+`.iem` files with 32 bits or a colour profile need this version of the editor or a
+newer one. Other programs that read `.ora` get the 16-bit layers as 16-bit PNG
+files, and those with 32 bits as 8-bit PNG files next to the full ones.
+
+## Colour profiles
+
+A profile says what the numbers in an image look like. RGB profiles in PNG, JPEG,
+TIFF, PSD and WebP files are read, used on the screen, and written again. EXR files
+can name their primaries, which count as well. Images without a profile are sRGB.
+
+- **Image > Colour profile** converts to another profile (the look stays) or
+  assigns one (the numbers stay). sRGB, Display P3, a profile compatible with
+  Adobe RGB (1998), Rec. 2020 and ProPhoto are built in, and any RGB `.icc` file works.
+- **View > Soft proof and exposure** shows the image as a printer would print it, and
+  can mark in grey what it cannot print. Two CMYK papers are built in, coated paper
+  in Europe (FOGRA39) and in the US (GRACoL); a print shop can give you others.
+- **File > Export for print** writes a flat TIFF file in CMYK, Lab, grey or another
+  RGB profile, with 8 bits per channel, or 16 if the image has more.
+- The fields below the colour wheel can show a colour as CMYK or Lab. Click on
+  the letters in front of them.
+- **Edit > Settings > Use the screen's colour profile** fits what you see to the
+  profile of the screen on Windows and Linux. On a Mac the system takes care of it.
+
+Layers are always RGB. There is no editing of the separate C, M, Y and K plates:
+files in CMYK, Lab or greyscale become sRGB when they open, through their own profile, or
+FOGRA39 for CMYK files without one. Saving over such a file is not offered.
+
+GIF, BMP, TGA, PDF, EXR and HDR files are converted to sRGB colours when they are
+saved. Pictures that are added to an image are converted to its profile.
 
 ## PSD
 
@@ -57,6 +90,9 @@ When opening:
 - When the result looks different from the picture saved in the file, that
   picture is added as a hidden top layer named "Original look".
 
+32-bit PSD files are written with 32 bits. Photoshop blends their layers in linear
+light, and so does the editor when it opens one.
+
 When saving, text layers become pixels. Use `.ora` to keep them as text. The
 editor's own blend modes (Soft darken, Soft lighten, Exposure, Local contrast,
 Shade, Tint and Tone) are written as the most similar mode that PSD has.
@@ -68,9 +104,14 @@ other programs, which blend sRGB values.
 
 Strips and tiles, 1 to 32 bits per channel, floating point, palettes, CMYK, Lab
 and YCbCr, BigTIFF, with LZW, Deflate, PackBits, JPEG or fax compression. Only the
-first page is opened. Not supported: LogLuv, CMYK with JPEG compression, and the
-WebP, ZSTD, LZMA and JBIG compressions. Layers that Photoshop puts into a TIFF
+first page is opened. Not supported: LogLuv, and the WebP, ZSTD, LZMA and JBIG compressions. Layers that Photoshop puts into a TIFF
 are not read.
+
+## OpenEXR and Radiance HDR
+
+EXR files with 16-bit or 32-bit numbers and every usual compression open, except
+DWA. With B44 compression only 16-bit numbers work. Of files with several layers or parts, the plain
+colours or the first layer open. Subsampled channels are not supported.
 
 ## PDF
 
