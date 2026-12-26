@@ -70,29 +70,38 @@ static void adjust_row(const comp *c, const ie_adjust_prog *p, float *acc, const
     const size_t n = (size_t)c->w;
     const bool plain = doc_mix_encoded(c->d, c->channel), number = !ie_channel_is_colour(c->channel);
     const bool hdr = c->d->fmt == IE_FMT_RGBA32F;
+    /* Some adjustments take light brighter than white as it is. */
+    const bool bright = hdr && !number && ie_adjust_unbounded(&q->adjust);
+    const float most = bright ? IE_F32_MOST : 1.0f;
     float was[IE_TILE_SIZE * 4], now[IE_TILE_SIZE * 4], peak[IE_TILE_SIZE];
     for (size_t x = 0; x < n; x++) {
         const float a = acc[x * 4 + 3];
         /* Adjustments are made for 0 to 1. A colour brighter than white is scaled
          * down to that for a moment, so that it keeps its hue and its strength. */
         peak[x] = 1.0f;
-        if (hdr && a > 0.0f)
+        if (hdr && !bright && a > 0.0f)
             for (size_t v = x * 4; v < x * 4 + 3; v++) peak[x] = fmaxf(peak[x], acc[v] / a);
         for (size_t v = x * 4; v < x * 4 + 3; v++) {
             const float u = a > 0.0f ? acc[v] / a / peak[x] : 0.0f;
-            was[v] = u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u;
+            was[v] = u < 0.0f ? 0.0f : u > most ? most : u;
             now[v] = plain ? ie_srgb_to_linear(was[v]) : was[v];
             if (number) was[v] = now[v]; /* numbers have always been blended in this form */
         }
         was[x * 4 + 3] = now[x * 4 + 3] = a > 0.0f ? 1.0f : 0.0f;
     }
-    ie_adjust_span(p, now, n, NULL, 1.0f, IE_BLEND_NORMAL);
+    if (bright)
+        ie_adjust_span_hdr(p, now, n, NULL, 1.0f, IE_BLEND_NORMAL);
+    else
+        ie_adjust_span(p, now, n, NULL, 1.0f, IE_BLEND_NORMAL);
     for (size_t x = 0; x < n; x++) {
         const float k = now[x * 4 + 3] * (weight ? weight[x] : 1.0f);
         for (size_t v = x * 4; v < x * 4 + 3; v++) now[v] = (plain && !number ? ie_linear_to_srgb(now[v]) : now[v]) * k;
         now[x * 4 + 3] = k;
     }
-    ie_composite_row(was, now, n, q->blend, q->opacity, plain && !number, y);
+    if (bright)
+        ie_composite_row_hdr(was, now, n, q->blend, q->opacity, plain, y);
+    else
+        ie_composite_row(was, now, n, q->blend, q->opacity, plain && !number, y);
     for (size_t x = 0; x < n; x++)
         for (size_t v = x * 4; v < x * 4 + 3; v++)
             acc[v] = (number ? ie_linear_to_srgb(was[v]) : was[v]) * peak[x] * acc[x * 4 + 3];

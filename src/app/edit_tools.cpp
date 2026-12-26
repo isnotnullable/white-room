@@ -11,6 +11,7 @@
 #include "clipboard.h"
 #include "font_list.h"
 #include "fonts.h"
+#include "ie/ie_histogram.h"
 #include "imgui.h"
 
 enum Drag {
@@ -109,11 +110,29 @@ struct Editor {
     int32_t ants_node;
     double ants_ox, ants_oy, ants_zoom;
     SDL_FRect ants_area;
+
+    bool histogram_on; /* show it without an adjustment layer too */
+    bool counting;     /* the histogram is behind the picture */
+    int adj_part;      /* the range or channel whose sliders are shown */
+    ie_histogram hist;
 };
 
-static const char *const ADJ_NAMES[IE_ADJUST_COUNT] = {
-    "Brightness and contrast", "Levels", "Curves", "Hue and saturation", "Invert", "Threshold", "Posterize"
-};
+static const char *const ADJ_NAMES[IE_ADJUST_COUNT] = { "Brightness and contrast",
+                                                        "Levels",
+                                                        "Curves",
+                                                        "Hue and saturation",
+                                                        "Invert",
+                                                        "Threshold",
+                                                        "Posterize",
+                                                        "Colour balance",
+                                                        "Vibrance",
+                                                        "Exposure",
+                                                        "White balance",
+                                                        "Black and white",
+                                                        "Photo filter",
+                                                        "Channel mixer",
+                                                        "Selective colour",
+                                                        "Gradient map" };
 
 /* ---- helpers ---- */
 
@@ -267,6 +286,8 @@ void ed_reset(Editor *e, ie_doc *doc) {
     e->clone_have = e->clone_set = false;
     e->ants_doc = NULL;
     e->repeat = Vec{ 0, 0 };
+    SDL_zero(e->hist);
+    e->counting = false;
     e->h.doc = doc;
 }
 
@@ -1465,8 +1486,34 @@ static void add_adjustment(Editor *e, int type) {
 }
 
 static void adjustment_items(Editor *e) {
-    for (int i = 0; i < IE_ADJUST_COUNT; i++)
-        if (ImGui::MenuItem(ADJ_NAMES[i])) add_adjustment(e, i);
+    static const int ORDER[] = { /* -1: a line between groups */
+                                 IE_ADJUST_BRIGHTNESS,
+                                 IE_ADJUST_LEVELS,
+                                 IE_ADJUST_CURVES,
+                                 IE_ADJUST_EXPOSURE,
+                                 -1,
+                                 IE_ADJUST_HUE,
+                                 IE_ADJUST_VIBRANCE,
+                                 IE_ADJUST_BALANCE,
+                                 IE_ADJUST_WHITE,
+                                 IE_ADJUST_FILTER,
+                                 -1,
+                                 IE_ADJUST_MONO,
+                                 IE_ADJUST_MIXER,
+                                 IE_ADJUST_SELECTIVE,
+                                 IE_ADJUST_GRADIENT,
+                                 -1,
+                                 IE_ADJUST_INVERT,
+                                 IE_ADJUST_THRESHOLD,
+                                 IE_ADJUST_POSTERIZE
+    };
+    static_assert(SDL_arraysize(ORDER) == IE_ADJUST_COUNT + 3, "every adjustment is in the menu");
+    for (int i = 0; i < (int)SDL_arraysize(ORDER); i++) {
+        if (ORDER[i] < 0)
+            ImGui::Separator();
+        else if (ImGui::MenuItem(ADJ_NAMES[ORDER[i]]))
+            add_adjustment(e, ORDER[i]);
+    }
 }
 
 static void mask_items(Editor *e) {
@@ -2017,6 +2064,106 @@ static void curve_editor(ie_doc *d, int layer, ie_layer_props *p) {
                             ImGui::GetColorU32(ImGuiCol_CheckboxSelectedBg));
 }
 
+/* A slider for v[at], shown as v[at] * unit. */
+static void adj_slider(ie_doc *d, int layer, ie_layer_props *p, const char *label, int at, float lo, float hi,
+                       float unit, const char *fmt, bool logarithmic = false) {
+    float v = p->adjust.v[at] * unit;
+    if (ImGui::SliderFloat(label, &v, lo, hi, fmt,
+                           ImGuiSliderFlags_AlwaysClamp | (logarithmic ? ImGuiSliderFlags_Logarithmic : 0))) {
+        p->adjust.v[at] = v / unit;
+        ie_doc_preview_props(d, layer, p);
+    }
+    if (ImGui::IsItemDeactivated()) ie_doc_commit_preview(d, "Edit adjustment");
+}
+
+static void adj_check(Editor *e, int layer, ie_layer_props *p, const char *label, int at) {
+    bool on = p->adjust.v[at] > 0.5f;
+    if (!ImGui::Checkbox(label, &on)) return;
+    p->adjust.v[at] = on ? 1.0f : 0.0f;
+    ed_settle(e);
+    ie_doc_set_props(e->h.doc, layer, p, "Edit adjustment");
+}
+
+static void adj_colour(ie_doc *d, int layer, ie_layer_props *p, const char *label, int at) {
+    if (ImGui::ColorEdit3(label, &p->adjust.v[at], ImGuiColorEditFlags_NoInputs)) ie_doc_preview_props(d, layer, p);
+    if (ImGui::IsItemDeactivated()) ie_doc_commit_preview(d, "Edit adjustment");
+}
+
+static void gradient_editor(Editor *e, int layer, ie_layer_props *p) {
+    ie_doc *d = e->h.doc;
+    ie_adjust *a = &p->adjust;
+    /* The bar runs the greys through the real thing. */
+    const float w = SDL_min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 11.0f), h = ImGui::GetFontSize();
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    static ie_adjust shown;
+    static ImU32 bar[65];
+    static bool have = false;
+    if (!have || SDL_memcmp(&shown, a, sizeof shown)) {
+        ie_adjust_prog *prog = ie_adjust_prepare(a);
+        for (int i = 0; prog && i <= 64; i++) {
+            const float v = ie_srgb_to_linear((float)i / 64);
+            float px[4] = { v, v, v, 1 };
+            ie_adjust_span(prog, px, 1, NULL, 1, IE_BLEND_NORMAL);
+            bar[i] = IM_COL32(to_byte(ie_linear_to_srgb(px[0])), to_byte(ie_linear_to_srgb(px[1])),
+                              to_byte(ie_linear_to_srgb(px[2])), 255);
+        }
+        ie_adjust_free(prog);
+        shown = *a;
+        have = prog != NULL;
+    }
+    for (int i = 0; i < 64; i++)
+        dl->AddRectFilledMultiColor(ImVec2(o.x + w * (float)i / 64, o.y),
+                                    ImVec2(o.x + w * (float)(i + 1) / 64, o.y + h), bar[i], bar[i + 1], bar[i + 1],
+                                    bar[i]);
+    ImGui::Dummy(ImVec2(w, h));
+
+    int drop = -1;
+    ImGui::PushItemWidth(ImGui::GetFontSize() * 6.0f);
+    for (int i = 0; i < a->npts; i++) {
+        ImGui::PushID(i);
+        adj_colour(d, layer, p, "##colour", i * 3);
+        ImGui::SameLine();
+        /* A stop stays between its neighbours. */
+        const float lo = i ? a->px[i - 1] * 100 : 0, hi = i + 1 < a->npts ? a->px[i + 1] * 100 : 100;
+        float at = a->px[i] * 100;
+        if (ImGui::SliderFloat("##at", &at, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) {
+            a->px[i] = SDL_clamp(at, lo, hi) / 100;
+            ie_doc_preview_props(d, layer, p);
+        }
+        if (ImGui::IsItemDeactivated()) ie_doc_commit_preview(d, "Edit adjustment");
+        if (a->npts > 2) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) drop = i;
+            ImGui::SetItemTooltip("Remove this colour");
+        }
+        ImGui::PopID();
+    }
+    ImGui::PopItemWidth();
+    bool add = false;
+    if (a->npts < IE_CURVE_MAX) add = ImGui::Button("Add a colour");
+    if (add) { /* in the middle of the widest gap, with the colour already there */
+        int k = 0;
+        for (int i = 1; i + 1 < a->npts; i++)
+            if (a->px[i + 1] - a->px[i] > a->px[k + 1] - a->px[k]) k = i;
+        SDL_memmove(a->px + k + 2, a->px + k + 1, (size_t)(a->npts - k - 1) * sizeof a->px[0]);
+        SDL_memmove(a->v + k * 3 + 6, a->v + k * 3 + 3, (size_t)(a->npts - k - 1) * 3 * sizeof a->v[0]);
+        a->px[k + 1] = (a->px[k] + a->px[k + 2]) / 2;
+        for (int c = 0; c < 3; c++) a->v[k * 3 + 3 + c] = (a->v[k * 3 + c] + a->v[k * 3 + 6 + c]) / 2;
+        a->npts++;
+    }
+    if (drop >= 0) {
+        SDL_memmove(a->px + drop, a->px + drop + 1, (size_t)(a->npts - drop - 1) * sizeof a->px[0]);
+        SDL_memmove(a->v + drop * 3, a->v + drop * 3 + 3, (size_t)(a->npts - drop - 1) * 3 * sizeof a->v[0]);
+        a->npts--;
+    }
+    if (add || drop >= 0) {
+        ed_settle(e);
+        ie_doc_set_props(d, layer, p, "Edit adjustment");
+    }
+    adj_check(e, layer, p, "Reverse", 24);
+}
+
 static void adjustment_panel(Editor *e, int i) {
     ie_doc *d = e->h.doc;
     ie_layer_props p = *ie_doc_layer(d, i);
@@ -2043,26 +2190,138 @@ static void adjustment_panel(Editor *e, int i) {
                  { IE_ADJUST_HUE, 1, "Saturation", -100, 100, 100, "%.0f" },
                  { IE_ADJUST_HUE, 2, "Lightness", -100, 100, 100, "%.0f" },
                  { IE_ADJUST_THRESHOLD, 0, "Level", 0, 255, 255, "%.0f" },
-                 { IE_ADJUST_POSTERIZE, 0, "Steps", 2, 64, 1, "%.0f" } };
+                 { IE_ADJUST_POSTERIZE, 0, "Steps", 2, 64, 1, "%.0f" },
+                 { IE_ADJUST_VIBRANCE, 0, "Vibrance", -100, 100, 100, "%.0f" },
+                 { IE_ADJUST_VIBRANCE, 1, "Saturation", -100, 100, 100, "%.0f" },
+                 { IE_ADJUST_EXPOSURE, 0, "Stops", -5, 5, 1, "%+.2f" },
+                 { IE_ADJUST_EXPOSURE, 1, "Offset", -100, 100, 1000, "%.0f" },
+                 { IE_ADJUST_EXPOSURE, 2, "Gamma", 0.1f, 10, 1, "%.2f" },
+                 { IE_ADJUST_WHITE, 0, "Temperature", -100, 100, 100, "%.0f" },
+                 { IE_ADJUST_WHITE, 1, "Tint", -100, 100, 100, "%.0f" },
+                 { IE_ADJUST_MONO, 0, "Reds", -200, 300, 100, "%.0f%%" },
+                 { IE_ADJUST_MONO, 1, "Yellows", -200, 300, 100, "%.0f%%" },
+                 { IE_ADJUST_MONO, 2, "Greens", -200, 300, 100, "%.0f%%" },
+                 { IE_ADJUST_MONO, 3, "Cyans", -200, 300, 100, "%.0f%%" },
+                 { IE_ADJUST_MONO, 4, "Blues", -200, 300, 100, "%.0f%%" },
+                 { IE_ADJUST_MONO, 5, "Magentas", -200, 300, 100, "%.0f%%" },
+                 { IE_ADJUST_MONO, 6, "Tint hue", 0, 360, 1, "%.0f deg" },
+                 { IE_ADJUST_MONO, 7, "Tint amount", 0, 100, 100, "%.0f%%" } };
     ImGui::PushItemWidth(ImGui::GetFontSize() * 9.0f);
     for (int k = 0; k < (int)SDL_arraysize(ROWS); k++) {
         if (ROWS[k].type != a->type) continue;
-        float v = a->v[ROWS[k].v] * ROWS[k].unit;
-        const bool lg = a->type == IE_ADJUST_LEVELS && ROWS[k].v == 2;
-        if (ImGui::SliderFloat(ROWS[k].label, &v, ROWS[k].lo, ROWS[k].hi, ROWS[k].fmt,
-                               ImGuiSliderFlags_AlwaysClamp | (lg ? ImGuiSliderFlags_Logarithmic : 0))) {
-            a->v[ROWS[k].v] = v / ROWS[k].unit;
-            ie_doc_preview_props(d, i, &p);
-        }
-        if (ImGui::IsItemDeactivated()) ie_doc_commit_preview(d, "Edit adjustment");
+        adj_slider(d, i, &p, ROWS[k].label, ROWS[k].v, ROWS[k].lo, ROWS[k].hi, ROWS[k].unit, ROWS[k].fmt,
+                   ROWS[k].fmt[1] == '.' && ROWS[k].lo > 0); /* the two gammas */
+    }
+    switch (a->type) {
+    case IE_ADJUST_BALANCE: {
+        e->adj_part = SDL_clamp(e->adj_part, 0, 2);
+        ImGui::Combo("Tones", &e->adj_part, "Shadows\0Midtones\0Highlights\0");
+        const int at = e->adj_part * 3;
+        adj_slider(d, i, &p, "Cyan / red", at, -100, 100, 100, "%.0f");
+        adj_slider(d, i, &p, "Magenta / green", at + 1, -100, 100, 100, "%.0f");
+        adj_slider(d, i, &p, "Yellow / blue", at + 2, -100, 100, 100, "%.0f");
+        adj_check(e, i, &p, "Keep brightness", 9);
+        break;
+    }
+    case IE_ADJUST_FILTER:
+        adj_colour(d, i, &p, "Colour", 0);
+        adj_slider(d, i, &p, "Density", 3, 0, 100, 100, "%.0f%%");
+        adj_check(e, i, &p, "Keep brightness", 4);
+        break;
+    case IE_ADJUST_MIXER: {
+        const bool mono = a->v[12] > 0.5f;
+        e->adj_part = mono ? 0 : SDL_clamp(e->adj_part, 0, 2);
+        ImGui::BeginDisabled(mono);
+        ImGui::Combo("Output", &e->adj_part, mono ? "Grey\0" : "Red\0Green\0Blue\0");
+        ImGui::EndDisabled();
+        const int row = e->adj_part;
+        adj_slider(d, i, &p, "From red", row * 3, -200, 200, 100, "%.0f%%");
+        adj_slider(d, i, &p, "From green", row * 3 + 1, -200, 200, 100, "%.0f%%");
+        adj_slider(d, i, &p, "From blue", row * 3 + 2, -200, 200, 100, "%.0f%%");
+        adj_slider(d, i, &p, "Constant", 9 + row, -100, 100, 100, "%.0f%%");
+        adj_check(e, i, &p, "Monochrome", 12);
+        break;
+    }
+    case IE_ADJUST_SELECTIVE: {
+        e->adj_part = SDL_clamp(e->adj_part, 0, 8);
+        ImGui::Combo("Colours", &e->adj_part,
+                     "Reds\0Yellows\0Greens\0Cyans\0Blues\0Magentas\0Whites\0Neutrals\0Blacks\0");
+        const int at = e->adj_part * 4;
+        adj_slider(d, i, &p, "Cyan", at, -100, 100, 100, "%.0f%%");
+        adj_slider(d, i, &p, "Magenta", at + 1, -100, 100, 100, "%.0f%%");
+        adj_slider(d, i, &p, "Yellow", at + 2, -100, 100, 100, "%.0f%%");
+        adj_slider(d, i, &p, "Black", at + 3, -100, 100, 100, "%.0f%%");
+        adj_check(e, i, &p, "Absolute amounts", 36);
+        break;
+    }
+    case IE_ADJUST_GRADIENT: gradient_editor(e, i, &p); break;
+    default: break;
     }
     ImGui::PopItemWidth();
+}
+
+/* Counts for a few milliseconds of each frame until it matches the picture. */
+static void histogram_work(Editor *e) {
+    ie_doc *d = e->h.doc;
+    e->counting = !ie_doc_in_stroke(d);
+    const Uint64 until = SDL_GetTicksNS() + 4 * SDL_NS_PER_MS;
+    while (e->counting && SDL_GetTicksNS() < until) e->counting = !ie_histogram_step(&e->hist, d, 1);
+}
+
+static void histogram_plot(Editor *e) {
+    const ie_histogram *h = &e->hist;
+    const float w = SDL_min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 16.0f),
+                high = ImGui::GetFontSize() * 4.0f;
+    const ImVec2 o = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(w, high));
+    ImGui::SetItemTooltip("How much of the picture has each level, black on the left: red, green, blue and "
+                          "brightness");
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(o, ImVec2(o.x + w, o.y + high), ImGui::GetColorU32(ImGuiCol_FrameBg),
+                      ImGui::GetStyle().FrameRounding);
+    /* The two ends often hold far more than the rest, so they do not set the scale. */
+    uint32_t most = 1;
+    for (int v = 1; v < 255; v++) most = SDL_max(most, SDL_max(h->l[v], SDL_max(h->r[v], SDL_max(h->g[v], h->b[v]))));
+    const uint32_t *const bins[4] = { h->l, h->r, h->g, h->b };
+    static const ImU32 COL[4] = { IM_COL32(170, 170, 170, 255), IM_COL32(235, 80, 80, 210), IM_COL32(80, 200, 100, 210),
+                                  IM_COL32(90, 140, 255, 210) };
+    for (int c = 0; c < 4; c++) {
+        ImVec2 line[256];
+        for (int v = 0; v < 256; v++) {
+            const float y = SDL_min((float)bins[c][v] / (float)most, 1.0f);
+            line[v] = ImVec2(o.x + w * (float)v / 255, o.y + high - y * (high - 1));
+            if (c == 0 && y > 0)
+                dl->AddLine(line[v], ImVec2(line[v].x, o.y + high), IM_COL32(150, 150, 150, 90), w / 256 + 1);
+        }
+        dl->AddPolyline(line, 256, COL[c], 1.0f);
+    }
+}
+
+void ed_view_items(Editor *e) { ImGui::MenuItem("Histogram", NULL, &e->histogram_on, !endless(e)); }
+
+bool ed_counting(Editor *e) {
+    const bool more = e->counting; /* said again by every frame that shows it */
+    e->counting = false;
+    return more;
+}
+
+bool ed_adjusting(const Editor *e) { return ie_doc_layer_kind(e->h.doc, ie_doc_active(e->h.doc)) == IE_LAYER_ADJUST; }
+
+void ed_properties(Editor *e) {
+    const bool adjusting = ed_adjusting(e);
+    if (endless(e) ? !adjusting : !adjusting && !e->histogram_on) return;
+    ImGui::PushID("properties");
+    if (!endless(e)) {
+        histogram_work(e);
+        histogram_plot(e);
+    }
+    if (adjusting) adjustment_panel(e, ie_doc_active(e->h.doc));
+    ImGui::PopID();
 }
 
 void ed_layer_panel(Editor *e) {
     ie_doc *d = e->h.doc;
     const int a = ie_doc_active(d);
-    if (ie_doc_layer_kind(d, a) == IE_LAYER_ADJUST) adjustment_panel(e, a);
     if (ie_doc_layer_kind(d, a) == IE_LAYER_GROUP) {
         ie_layer_props p = *ie_doc_layer(d, a);
         if (ImGui::Checkbox("Blend with layers below", &p.pass_through)) {

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* The .iem file: an infinite document. All numbers are little endian.
  *
- *   8 bytes  magic, u32 format version (1 to 4), u32 CRC-32 of everything after it
+ *   8 bytes  magic, u32 format version (1 to 5), u32 CRC-32 of everything after it
  *   u32 node count, i32 level of node 0, u32 start node (level 0)
  *   u32 view node, 3 x f64 x and y of the view's middle and zoom, 4 bytes paper colour (RGBA)
  *   u32 layer count, u32 active layer
@@ -18,7 +18,8 @@
  *       byte before)
  *     from version 2 on: u8 kind (ie_layer_kind), u8 depth, u8 flags (1 has a
  *       mask, 2 the mask is off, 4 pass through, 8 clipped, from version 3 on), then
- *       adjustment: u32 type, 5 x f32, u32 point count, 8 x f32 x, 8 x f32 y
+ *       adjustment: u32 type, 5 x f32, u32 point count, 8 x f32 x, 8 x f32 y,
+ *       and from version 5 on, for the types after posterize, 35 more f32
  *       text: u32 node that x and y count from, 2 x f64 x and y, f32 size,
  *         f32 line distance, u32 align, 3 bytes colour, u16 length and font
  *         name, u16 length and text
@@ -158,6 +159,8 @@ static void put_extra(save *s, const layer_item *it) {
         put(b, (uint32_t)a->npts, 4);
         for (int i = 0; i < IE_CURVE_MAX; i++) put_f32(b, a->px[i]);
         for (int i = 0; i < IE_CURVE_MAX; i++) put_f32(b, a->py[i]);
+        if (a->type > IE_ADJUST_POSTERIZE)
+            for (int i = 5; i < IE_ADJUST_VALUES; i++) put_f32(b, a->v[i]);
     }
     if (it->text) {
         const ie_text *t = &it->text->t;
@@ -212,7 +215,12 @@ bool iem_encode(const ie_doc *d, ie_buf *out) {
 
     size_t iccn = 0;
     const void *icc = ie_profile_bytes(ie_doc_profile(d), &iccn);
-    const uint32_t version = d->fmt == IE_FMT_RGBA32F || icc                              ? 4
+    bool newer = false; /* an adjustment that older versions do not have */
+    for (int i = 0; i < d->list.count; i++)
+        newer = newer ||
+                (d->list.items[i].kind == IE_LAYER_ADJUST && d->list.items[i].props.adjust.type > IE_ADJUST_POSTERIZE);
+    const uint32_t version = newer                                                        ? 5
+                             : d->fmt == IE_FMT_RGBA32F || icc                            ? 4
                              : d->fmt == IE_FMT_RGBA16 || d->srgb_mix || doc_has_clips(d) ? 3
                              : plain                                                      ? 1
                                                                                           : 2;
@@ -353,11 +361,14 @@ static const char *get_extra(reader *r, ie_doc *d, uint32_t nodes, uint32_t vers
     it->props.clip = version >= 3 && (flags & CLIPPED) != 0;
     if (kind == IE_LAYER_ADJUST) {
         ie_adjust a;
+        memset(&a, 0, sizeof a);
         a.type = (int32_t)(uint32_t)get(r, 4);
         for (int i = 0; i < 5; i++) a.v[i] = get_f32(r);
         a.npts = (int32_t)(uint32_t)get(r, 4);
         for (int i = 0; i < IE_CURVE_MAX; i++) a.px[i] = get_f32(r);
         for (int i = 0; i < IE_CURVE_MAX; i++) a.py[i] = get_f32(r);
+        if (version >= 5 && a.type > IE_ADJUST_POSTERIZE)
+            for (int i = 5; i < IE_ADJUST_VALUES; i++) a.v[i] = get_f32(r);
         it->props.adjust = ie_adjust_clean(&a);
     }
     if (kind == IE_LAYER_TEXT) {
@@ -396,7 +407,7 @@ static const char *get_extra(reader *r, ie_doc *d, uint32_t nodes, uint32_t vers
 ie_doc *iem_decode(const uint8_t *data, size_t len, bool *simplified, char *err, size_t errlen) {
     reader r = { data + 8, data + len, false };
     const uint32_t version = (uint32_t)get(&r, 4);
-    if (version < 1 || version > 4)
+    if (version < 1 || version > 5)
         return fail(NULL, err, errlen, "This project was made by a newer version of the editor.");
     if (get(&r, 4) != ie_io_crc32(data + 16, len - 16)) return fail(NULL, err, errlen, DAMAGED);
     const uint32_t nodes = (uint32_t)get(&r, 4);

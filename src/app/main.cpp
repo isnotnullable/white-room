@@ -1750,6 +1750,7 @@ static void menus(App *a) {
         if (ImGui::MenuItem("Zoom in", KEY_CTRL "++")) zoom_centre(a, 1.25);
         if (ImGui::MenuItem("Zoom out", KEY_CTRL "+-")) zoom_centre(a, 0.8);
         colour_ui_view_items();
+        ed_view_items(a->ed);
         if (a->touch_ui) { /* there is no room for a Help menu */
             ImGui::MenuItem("Draw with fingers", NULL, &a->fingers.draw);
             if (ImGui::MenuItem("Gestures and version")) a->want_popup = POPUP_ABOUT;
@@ -2434,7 +2435,9 @@ static void desk_layout(App *a) {
         ImVec2(rw - side_pad - SDL_max(side_pad, ImGui::GetStyle().ScrollbarSize + side_pad * 0.4f), 0));
     if (ImGui::Begin("side", NULL, PANEL)) {
         ImGui::BeginDisabled(ie_doc_in_stroke(a->doc) || a->dialog != DIALOG_NONE);
-        colour_and_brush(a);
+        /* An adjustment's settings come first, so that they are in sight. */
+        ed_properties(a->ed);
+        if (!ed_adjusting(a->ed) || ImGui::CollapsingHeader("Colour and tool settings")) colour_and_brush(a);
         ImGui::SeparatorText("Layers");
         layer_panel(a);
         ImGui::EndDisabled();
@@ -2562,7 +2565,10 @@ static void phone_sheet(App *a) {
         ImGui::EndGroup();
         a->sheet_hold = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
         break;
-    default: layer_panel(a); break;
+    default:
+        ed_properties(a->ed);
+        layer_panel(a);
+        break;
     }
     ImGui::EndDisabled();
     ImGui::EndChild();
@@ -3240,7 +3246,10 @@ int main(int argc, char **argv) {
     int frames = 5; /* frames to draw before sleeping */
     while (a->running) {
         SDL_Event e;
-        bool got = frames > 0 ? SDL_PollEvent(&e) : SDL_WaitEventTimeout(&e, ed_animated(a->ed) ? 120 : 500);
+        bool got = frames > 0 ? SDL_PollEvent(&e)
+                              : SDL_WaitEventTimeout(&e, ed_counting(a->ed)   ? 16
+                                                         : ed_animated(a->ed) ? 120
+                                                                              : 500);
         for (; a->running && got; got = a->running && SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) apply_scale(a);
             handle_event(a, &e);

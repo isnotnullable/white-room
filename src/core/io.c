@@ -660,8 +660,21 @@ static double parse_num(const char *s) {
 }
 
 /* Names in project files. Do not change or reorder existing ones. */
-static const char *const ADJUSTS[IE_ADJUST_COUNT] = { "brightness", "levels",    "curves",   "hue",
-                                                      "invert",     "threshold", "posterize" };
+static const char *const ADJUSTS[IE_ADJUST_COUNT] = { "brightness", "levels",    "curves",    "hue",
+                                                      "invert",     "threshold", "posterize", "balance",
+                                                      "vibrance",   "exposure",  "white",     "mono",
+                                                      "filter",     "mixer",     "selective", "gradient" };
+
+/* How many numbers follow the name, for the types with a fixed number. */
+static int adjust_count(int type) {
+    switch (type) {
+    case IE_ADJUST_BALANCE: return 10;
+    case IE_ADJUST_MONO: return 8;
+    case IE_ADJUST_MIXER: return 13;
+    case IE_ADJUST_SELECTIVE: return 37;
+    default: return 5;
+    }
+}
 
 /* "name n n n ..." */
 static bool parse_adjust(const char *s, ie_adjust *a) {
@@ -675,8 +688,19 @@ static bool parse_adjust(const char *s, ie_adjust *a) {
         while (*s == ' ') s++;
         if (!*s) break;
         const float v = (float)parse_num(s);
-        if (a->type != IE_ADJUST_CURVES) {
-            if (n < 5) a->v[n] = v;
+        if (a->type == IE_ADJUST_GRADIENT) { /* stops, reverse, then position, r, g, b of each */
+            if (n == 0)
+                a->npts = v >= 0 && v <= IE_CURVE_MAX ? (int32_t)v : 0;
+            else if (n == 1)
+                a->v[24] = v;
+            else if (n - 2 < IE_CURVE_MAX * 4) {
+                if ((n - 2) % 4 == 0)
+                    a->px[(n - 2) / 4] = v;
+                else
+                    a->v[(n - 2) / 4 * 3 + (n - 2) % 4 - 1] = v;
+            }
+        } else if (a->type != IE_ADJUST_CURVES) {
+            if (n < adjust_count(a->type)) a->v[n] = v;
         } else if (n < IE_CURVE_MAX * 2) {
             if (n & 1) {
                 a->py[n / 2] = v;
@@ -783,9 +807,11 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
             t->y = clamp_long(parse_num(num));
         else if (KEY("isolation"))
             t->pass_through = !strcmp(num, "auto");
-        else if (KEY("iem:adjust"))
-            t->has_adjust = parse_adjust(num, &t->adjust);
-        else if (KEY("iem:mask"))
+        else if (KEY("iem:adjust")) {
+            char all[1024]; /* selective colour has many numbers */
+            unescape(all, sizeof all, v, p);
+            t->has_adjust = parse_adjust(all, &t->adjust);
+        } else if (KEY("iem:mask"))
             unescape(t->mask, sizeof t->mask, v, p);
         else if (KEY("iem:mask-x"))
             t->mask_x = clamp_long(parse_num(num));
@@ -1486,12 +1512,22 @@ static void own_attributes(ie_buf *b, const ie_doc *d, int i) {
     }
     if (ie_doc_layer_kind(d, i) == IE_LAYER_ADJUST) {
         const ie_adjust *a = &p->adjust;
-        const int n = a->type == IE_ADJUST_CURVES ? a->npts * 2 : 5;
+        const int n = a->type == IE_ADJUST_CURVES     ? a->npts * 2
+                      : a->type == IE_ADJUST_GRADIENT ? 2 + a->npts * 4
+                                                      : adjust_count(a->type);
         buf_str(b, " iem:adjust=\"");
         buf_str(b, ADJUSTS[a->type]);
         for (int k = 0; k < n; k++) {
             buf_str(b, " ");
-            buf_num(b, a->type != IE_ADJUST_CURVES ? a->v[k] : k & 1 ? a->py[k / 2] : a->px[k / 2]);
+            float v = a->v[k < IE_ADJUST_VALUES ? k : 0];
+            if (a->type == IE_ADJUST_CURVES)
+                v = k & 1 ? a->py[k / 2] : a->px[k / 2];
+            else if (a->type == IE_ADJUST_GRADIENT)
+                v = k == 0             ? (float)a->npts
+                    : k == 1           ? a->v[24]
+                    : (k - 2) % 4 == 0 ? a->px[(k - 2) / 4]
+                                       : a->v[(k - 2) / 4 * 3 + (k - 2) % 4 - 1];
+            buf_num(b, v);
         }
         buf_str(b, "\"");
     }

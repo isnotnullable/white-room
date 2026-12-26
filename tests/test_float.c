@@ -251,10 +251,27 @@ static void test_tools(void) {
         d = one_colour(3, 1.5f, 0.5f, 1);
         ie_adjust a = ie_adjust_default((ie_adjust_type)t);
         const bool nothing = t == IE_ADJUST_BRIGHTNESS || t == IE_ADJUST_LEVELS || t == IE_ADJUST_CURVES ||
-                             t == IE_ADJUST_HUE; /* until its settings are changed */
+                             t == IE_ADJUST_HUE || t == IE_ADJUST_BALANCE || t == IE_ADJUST_VIBRANCE ||
+                             t == IE_ADJUST_EXPOSURE || t == IE_ADJUST_WHITE || t == IE_ADJUST_MIXER ||
+                             t == IE_ADJUST_SELECTIVE; /* until its settings are changed */
         CHECK(ie_doc_add_adjustment(d, "A", &a));
         const float v = at(d, 50, 50, 0);
         CHECK(isfinite(v) && v >= 0 && (!nothing || fabsf(v - 3) < 0.02f));
+        ie_doc_free(d);
+    }
+}
+
+/* Exposure reaches light brighter than white, in both kinds of blending. */
+static void test_exposure(void) {
+    for (int encoded = 0; encoded < 2; encoded++) {
+        ie_doc *d = one_colour(3, 0.5f, 0.25f, 1);
+        ie_doc_set_srgb_blending(d, encoded != 0);
+        const float before = ie_srgb_to_linear(at(d, 50, 50, 0)), low = ie_srgb_to_linear(at(d, 50, 50, 1));
+        ie_adjust a = ie_adjust_default(IE_ADJUST_EXPOSURE);
+        a.v[0] = 1;
+        CHECK(ie_doc_add_adjustment(d, "Exposure", &a));
+        CHECK(fabsf(ie_srgb_to_linear(at(d, 50, 50, 0)) / before - 2) < 0.02f);
+        CHECK(fabsf(ie_srgb_to_linear(at(d, 50, 50, 1)) / low - 2) < 0.02f);
         ie_doc_free(d);
     }
 }
@@ -372,6 +389,7 @@ int main(void) {
     test_depths();
     test_blending();
     test_tools();
+    test_exposure();
     test_work();
     test_infinite();
     test_snapshot();
