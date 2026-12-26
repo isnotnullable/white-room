@@ -4,6 +4,7 @@
 
 #include "ie/ie_canvas.h"
 #include "ie/ie_edit.h"
+#include "ie/ie_platform.h"
 
 struct batch_job {
     char **files;
@@ -111,6 +112,8 @@ static void tell(batch_job *j) {
 static int SDLCALL work(void *user) {
     batch_job *j = (batch_job *)user;
     SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+    /* One processor for the batch: the rest stay with the window. */
+    ie_parallel_alone();
     for (int i = 0; i < j->count && !SDL_GetAtomicInt(&j->stop); i++) {
         char why[400] = "";
         const outcome o = one(j, j->files[i], why, sizeof why);
