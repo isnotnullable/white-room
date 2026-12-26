@@ -10,28 +10,31 @@ extern "C" {
 #endif
 
 typedef struct touch_host {
-    void  *user;
-    void (*mouse)(void *user, const SDL_Event *e);     /* a motion or button event to handle like a mouse's */
-    void (*view)(void *user, float dx, float dy, float zoom, float cx, float cy);  /* window coordinates */
-    void (*cancel)(void *user);                        /* undo what the last press began */
-    void (*tap)(void *user, int fingers);              /* 2 or 3 */
+    void *user;
+    void (*mouse)(void *user, const SDL_Event *e); /* a motion or button event to handle like a mouse's */
+    void (*view)(void *user, float dx, float dy, float zoom, float cx, float cy); /* window coordinates */
+    void (*cancel)(void *user);                                                   /* undo what the last press began */
+    void (*tap)(void *user, int fingers);                                         /* 2 or 3 */
     bool (*on_canvas)(void *user, float x, float y);
 } touch_host;
 
 typedef enum touch_mode { TOUCH_NONE, TOUCH_UI, TOUCH_WAIT, TOUCH_DRAW, TOUCH_VIEW, TOUCH_IGNORE } touch_mode;
 
 typedef struct touch {
-    touch_host   host;
+    touch_host host;
     SDL_WindowID window;
-    float        slop;                  /* a finger that moves less stays put */
-    bool         draw;                  /* fingers draw; otherwise one finger moves the view */
-    bool         tap_only;              /* the tool acts on a click: wait for the finger to lift */
-    touch_mode   mode;
-    struct { SDL_FingerID id; float x, y; } finger[3];
-    int          count, most;           /* fingers down now, and at most since the first */
-    bool         moved;
-    float        x0, y0, mx, my;        /* the first press; the last mouse position */
-    Uint64       t0;
+    float slop;    /* a finger that moves less stays put */
+    bool draw;     /* fingers draw; otherwise one finger moves the view */
+    bool tap_only; /* the tool acts on a click: wait for the finger to lift */
+    touch_mode mode;
+    struct {
+        SDL_FingerID id;
+        float x, y;
+    } finger[3];
+    int count, most; /* fingers down now, and at most since the first */
+    bool moved;
+    float x0, y0, mx, my; /* the first press; the last mouse position */
+    Uint64 t0;
 } touch;
 
 /* Before SDL_Init. */

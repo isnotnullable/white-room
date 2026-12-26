@@ -11,24 +11,24 @@ extern "C" {
 typedef struct canvas canvas;
 
 canvas *canvas_new(SDL_Renderer *r);
-void    canvas_free(canvas *c);
+void canvas_free(canvas *c);
 /* Another document: draw everything again. */
-void    canvas_reset(canvas *c);
+void canvas_reset(canvas *c);
 /* Destroy all textures and go on with this renderer. With NULL nothing is made. */
-void    canvas_rebuild(canvas *c, SDL_Renderer *r);
+void canvas_rebuild(canvas *c, SDL_Renderer *r);
 
-void    canvas_set_area(canvas *c, ie_doc *d, SDL_FRect area);      /* where it may draw */
+void canvas_set_area(canvas *c, ie_doc *d, SDL_FRect area); /* where it may draw */
 /* Screen pixels per document pixel. In an infinite document that is per pixel
  * of the view's level, so it stays near 1; canvas_zoom_text has the total. */
-double  canvas_zoom(const canvas *c, const ie_doc *d);
-void    canvas_zoom_text(const canvas *c, const ie_doc *d, char *out, size_t cap);
-void    canvas_fit(canvas *c, ie_doc *d);
-void    canvas_zoom_by(canvas *c, ie_doc *d, double factor, float px, float py);       /* keep (px, py) fixed */
-void    canvas_actual_size(canvas *c, ie_doc *d);
-void    canvas_pan(canvas *c, ie_doc *d, float dx, float dy);
-void    canvas_to_doc(const canvas *c, const ie_doc *d, float px, float py, double *x, double *y);
+double canvas_zoom(const canvas *c, const ie_doc *d);
+void canvas_zoom_text(const canvas *c, const ie_doc *d, char *out, size_t cap);
+void canvas_fit(canvas *c, ie_doc *d);
+void canvas_zoom_by(canvas *c, ie_doc *d, double factor, float px, float py); /* keep (px, py) fixed */
+void canvas_actual_size(canvas *c, ie_doc *d);
+void canvas_pan(canvas *c, ie_doc *d, float dx, float dy);
+void canvas_to_doc(const canvas *c, const ie_doc *d, float px, float py, double *x, double *y);
 /* Returns true when parts of the picture are still being computed. */
-bool    canvas_draw(canvas *c, ie_doc *d);
+bool canvas_draw(canvas *c, ie_doc *d);
 
 #ifdef __cplusplus
 }

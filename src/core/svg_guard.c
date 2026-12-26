@@ -14,64 +14,60 @@
 #include <string.h>
 
 enum {
-    MAX_ELEMENTS = 400000,      /* shapes and groups, once every copy is made */
-    MAX_DEPTH    = 512,         /* elements inside elements, once every copy is made */
-    MAX_DASHES   = 20000000
+    MAX_ELEMENTS = 400000, /* shapes and groups, once every copy is made */
+    MAX_DEPTH = 512,       /* elements inside elements, once every copy is made */
+    MAX_DASHES = 20000000
 };
 
 typedef struct text {
     const uint8_t *p;
-    size_t         n;
+    size_t n;
 } text;
 
 /* One element of the drawing. Elements are kept in the order they open, so
  * an element and everything inside it are neighbours in the list. */
 typedef struct element {
-    size_t  size;               /* this element and all inside it */
-    size_t  first_link;         /* links[] seen before this element opened */
-    size_t  parent;             /* index of the element around it */
-    double  weight;             /* size once every copy is made */
-    size_t  chain;              /* how far the naming goes: a part that names a part ... */
-    uint8_t state;              /* NEW, BUSY or DONE, for weigh() */
+    size_t size;       /* this element and all inside it */
+    size_t first_link; /* links[] seen before this element opened */
+    size_t parent;     /* index of the element around it */
+    double weight;     /* size once every copy is made */
+    size_t chain;      /* how far the naming goes: a part that names a part ... */
+    uint8_t state;     /* NEW, BUSY or DONE, for weigh() */
 } element;
 
 typedef struct named {
-    text   id;
+    text id;
     size_t element;
 } named;
 
 enum { NEW = 0, BUSY, DONE };
-#define NO_PARENT ((size_t)-1)
+#define NO_PARENT ((size_t) - 1)
 
 typedef struct guard {
     element *elements;
-    size_t   element_count, element_cap;
-    text    *links;             /* the ids that the drawing refers to, in order */
-    size_t   link_count, link_cap;
-    named   *names;             /* sorted once the whole text is read */
-    size_t   name_count, name_cap;
-    size_t   open;              /* the element being read, or NO_PARENT */
-    size_t   nesting, deepest;  /* elements open now, and the most there were */
-    size_t   longest_chain;
-    double   length;            /* no line in the drawing is longer than this */
-    bool     failed;            /* out of memory */
-    bool     odd;               /* written in a way that hides what it names */
-    bool     circular;          /* a part that is, in the end, made of itself */
+    size_t element_count, element_cap;
+    text *links; /* the ids that the drawing refers to, in order */
+    size_t link_count, link_cap;
+    named *names; /* sorted once the whole text is read */
+    size_t name_count, name_cap;
+    size_t open;             /* the element being read, or NO_PARENT */
+    size_t nesting, deepest; /* elements open now, and the most there were */
+    size_t longest_chain;
+    double length; /* no line in the drawing is longer than this */
+    bool failed;   /* out of memory */
+    bool odd;      /* written in a way that hides what it names */
+    bool circular; /* a part that is, in the end, made of itself */
 } guard;
 
 /* ---- small helpers ---- */
 
-static bool is_space(uint8_t c) {
-    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
-}
+static bool is_space(uint8_t c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
 static bool is_name_char(uint8_t c) {
     return c > ' ' && c != '=' && c != '>' && c != '/' && c != '<' && c != '"' && c != '\'';
 }
 
-static bool same(text a, const char *word) {
-    return a.n == strlen(word) && memcmp(a.p, word, a.n) == 0;
-}
+static bool same(text a, const char *word) { return a.n == strlen(word) && memcmp(a.p, word, a.n) == 0; }
 
 static bool starts(const uint8_t *p, size_t n, const char *word) {
     const size_t k = strlen(word);
@@ -91,7 +87,7 @@ static bool grow(void **list, size_t count, size_t *cap, size_t item) {
 
 static void add_link(guard *g, text to) {
     if (to.n == 0) return;
-    if (to.p[0] == '&') {       /* a character written as a code */
+    if (to.p[0] == '&') { /* a character written as a code */
         g->odd = true;
         return;
     }
@@ -135,7 +131,7 @@ static bool number(const uint8_t *p, size_t n, size_t *i, double *out) {
     }
     for (int k = 0; k < exponent; k++) v = negative ? v / 10 : v * 10;
     *i = at;
-    *out = v;                   /* the sign does not matter to a length */
+    *out = v; /* the sign does not matter to a length */
     return true;
 }
 
@@ -143,8 +139,10 @@ static bool number(const uint8_t *p, size_t n, size_t *i, double *out) {
 static double sum_of_numbers(text t) {
     double sum = 0, v;
     for (size_t i = 0; i < t.n;) {
-        if (number(t.p, t.n, &i, &v)) sum += v;
-        else i++;
+        if (number(t.p, t.n, &i, &v))
+            sum += v;
+        else
+            i++;
     }
     return sum;
 }
@@ -166,8 +164,8 @@ static void find_urls(guard *g, text t) {
 }
 
 static bool is_geometry(text name) {
-    static const char *const NAMES[] = {
-        "d", "points", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height" };
+    static const char *const NAMES[] = { "d",  "points", "x", "y",  "x1", "y1",    "x2",    "y2",
+                                         "cx", "cy",     "r", "rx", "ry", "width", "height" };
     for (size_t i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++)
         if (same(name, NAMES[i])) return true;
     return false;
@@ -176,9 +174,9 @@ static bool is_geometry(text name) {
 /* The elements whose href brings another part of the drawing into them. A
  * plain hyperlink (<a href>) brings nothing. */
 static bool copies_its_target(text tag) {
-    static const char *const NAMES[] = {
-        "use", "pattern", "linearGradient", "radialGradient", "textPath", "tref", "image", "feImage", "filter" };
-    for (size_t i = tag.n; i > 0; i--) {                /* svg:use is use */
+    static const char *const NAMES[] = { "use",  "pattern", "linearGradient", "radialGradient", "textPath",
+                                         "tref", "image",   "feImage",        "filter" };
+    for (size_t i = tag.n; i > 0; i--) { /* svg:use is use */
         if (tag.p[i - 1] != ':') continue;
         tag.p += i;
         tag.n -= i;
@@ -236,7 +234,7 @@ static size_t open_tag(guard *g, const uint8_t *d, size_t n, size_t i) {
     g->open = g->element_count++;
     if (++g->nesting > g->deepest) g->deepest = g->nesting;
 
-    text tag = { d + i, 0 };                                /* the element's own name */
+    text tag = { d + i, 0 }; /* the element's own name */
     while (i < n && is_name_char(d[i])) i++;
     tag.n = (size_t)(d + i - tag.p);
     bool closed = false;
@@ -262,7 +260,7 @@ static size_t open_tag(guard *g, const uint8_t *d, size_t n, size_t i) {
         closed = false;
         attribute(g, tag, name, value);
     }
-    if (closed) close_tag(g);                               /* <rect ... /> */
+    if (closed) close_tag(g); /* <rect ... /> */
     return i < n ? i + 1 : n;
 }
 
@@ -277,7 +275,7 @@ static size_t skip_past(const uint8_t *d, size_t n, size_t i, const char *end) {
 static void read_all(guard *g, const uint8_t *d, size_t n) {
     size_t i = 0;
     while (i < n && !g->failed) {
-        if (d[i] != '<') {                                  /* text between tags, such as a style sheet */
+        if (d[i] != '<') { /* text between tags, such as a style sheet */
             text t = { d + i, 0 };
             while (i < n && d[i] != '<') i++;
             t.n = (size_t)(d + i - t.p);
@@ -318,10 +316,12 @@ static double weigh_named(guard *g, text id, size_t calls, size_t *chain) {
     key.id = id;
     key.element = 0;
     size_t low = 0, high = g->name_count;
-    while (low < high) {                    /* the first entry that is not before the id */
+    while (low < high) { /* the first entry that is not before the id */
         const size_t middle = low + (high - low) / 2;
-        if (by_id(&g->names[middle], &key) < 0) low = middle + 1;
-        else high = middle;
+        if (by_id(&g->names[middle], &key) < 0)
+            low = middle + 1;
+        else
+            high = middle;
     }
     double heaviest = 0;
     for (size_t k = low; k < g->name_count && by_id(&g->names[k], &key) == 0; k++) {
@@ -336,11 +336,11 @@ static double weigh_named(guard *g, text id, size_t calls, size_t *chain) {
 /* How many elements this one comes to when every part it names is copied in. */
 static double weigh(guard *g, element *e, size_t calls) {
     if (e->state == DONE) return e->weight;
-    if (e->state == BUSY) {                 /* we came back to where we started */
+    if (e->state == BUSY) { /* we came back to where we started */
         g->circular = true;
         return 0;
     }
-    if (calls > MAX_DEPTH) {                /* also keeps this function off the end of the stack */
+    if (calls > MAX_DEPTH) { /* also keeps this function off the end of the stack */
         g->longest_chain = MAX_DEPTH + 1;
         return 0;
     }

@@ -11,14 +11,14 @@
 
 void ai_ui_init(SDL_Renderer *r);
 void ai_ui_shutdown(void);
-void ai_ui_menu(ie_doc *d);                       /* inside the main menu bar */
+void ai_ui_menu(ie_doc *d); /* inside the main menu bar */
 /* Windows and dialogs, once per frame. `idle`: the document may be changed.
  * `editing`: a transform or text is not applied yet; results wait for it, and
  * `settle` applies it when a job starts. */
 void ai_ui_windows(ie_doc *d, bool idle, bool editing, void (*settle)(void *), void *user);
-bool ai_ui_covers(float x, float y);              /* one of the windows is there */
-void ai_ui_textures_lost(SDL_Renderer *r);        /* go on with this renderer */
-void ai_ui_doc_replaced(void);                    /* call after the document was swapped */
+bool ai_ui_covers(float x, float y);       /* one of the windows is there */
+void ai_ui_textures_lost(SDL_Renderer *r); /* go on with this renderer */
+void ai_ui_doc_replaced(void);             /* call after the document was swapped */
 /* A text for the status bar, once, or NULL. */
 const char *ai_ui_status(void);
 
@@ -27,13 +27,13 @@ const char *ai_ui_recipe_text(const char *recipe);
 
 /* A finished result that becomes a new image: when wanted returns true, deal
  * with unsaved changes, then take it. */
-bool    ai_ui_doc_wanted(void);
+bool ai_ui_doc_wanted(void);
 ie_doc *ai_ui_take_doc(void);
 
 /* ---- the mask: 255 = regenerate, 0 = keep ----
  * Without a painted mask the selection takes its place. */
 void ai_ui_mask_stroke(ie_doc *d, double x0, double y0, double x1, double y1, float diameter, bool erase);
-void ai_ui_mask_options(ie_doc *d);               /* for the tool panel */
-void ai_ui_draw(const canvas *c, ie_doc *d, SDL_FRect area);     /* over the picture, renderer pixels */
+void ai_ui_mask_options(ie_doc *d);                          /* for the tool panel */
+void ai_ui_draw(const canvas *c, ie_doc *d, SDL_FRect area); /* over the picture, renderer pixels */
 
 #endif

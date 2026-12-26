@@ -8,23 +8,23 @@
 /* A picture in tiles that nobody changes, so any thread can read it. What lies
  * outside [x0,x1) x [y0,y1) repeats the edge, or the picture if `wrap`. */
 typedef struct fx_source {
-    int64_t    x0, y0, x1, y1;
-    bool       wrap;
-    bool       mask;            /* A8, read as grey */
-    ie_format  fmt;
+    int64_t x0, y0, x1, y1;
+    bool wrap;
+    bool mask; /* A8, read as grey */
+    ie_format fmt;
     ie_channel ch;
-    int64_t    tx0, ty0;        /* tile of tiles[0] */
-    int        nx, ny;
-    ie_tile  **tiles;           /* nx * ny; NULL = empty */
+    int64_t tx0, ty0; /* tile of tiles[0] */
+    int nx, ny;
+    ie_tile **tiles; /* nx * ny; NULL = empty */
 } fx_source;
 
 typedef struct fx_plan {
     const fx_source *src;
-    ie_effect        e;         /* cleaned */
-    bool             plain;     /* works on stored numbers, not on linear light */
-    int64_t          reach;     /* how far a pixel looks, -1 = anywhere */
-    double           ax0, ay0, ax1, ay1;    /* the area that centres and sizes refer to */
-    bool             tileable;  /* the area is all of a picture whose edges join up */
+    ie_effect e;               /* cleaned */
+    bool plain;                /* works on stored numbers, not on linear light */
+    int64_t reach;             /* how far a pixel looks, -1 = anywhere */
+    double ax0, ay0, ax1, ay1; /* the area that centres and sizes refer to */
+    bool tileable;             /* the area is all of a picture whose edges join up */
 } fx_plan;
 
 void fx_plan_make(fx_plan *p, const fx_source *s, const ie_effect *e, const double area[4]);

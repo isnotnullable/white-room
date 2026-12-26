@@ -6,17 +6,29 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct huff { bool set; uint8_t len[65536]; uint8_t val[65536]; } huff;   /* by the next 16 bits */
-typedef struct reader { const uint8_t *d; size_t n, at; uint64_t acc; int have; } reader;
+typedef struct huff {
+    bool set;
+    uint8_t len[65536];
+    uint8_t val[65536];
+} huff; /* by the next 16 bits */
+typedef struct reader {
+    const uint8_t *d;
+    size_t n, at;
+    uint64_t acc;
+    int have;
+} reader;
 
 static void refill(reader *r) {
     while (r->have <= 48) {
-        uint8_t b = 0;                     /* zeros after the end and before markers */
+        uint8_t b = 0; /* zeros after the end and before markers */
         if (r->at < r->n) {
             b = r->d[r->at];
-            if (b != 0xFF) r->at++;
-            else if (r->at + 1 < r->n && r->d[r->at + 1] == 0) r->at += 2;
-            else b = 0;
+            if (b != 0xFF)
+                r->at++;
+            else if (r->at + 1 < r->n && r->d[r->at + 1] == 0)
+                r->at += 2;
+            else
+                b = 0;
         }
         r->acc = r->acc << 8 | b;
         r->have += 8;
@@ -47,7 +59,10 @@ static int difference(reader *r, const huff *h) {
     refill(r);
     const unsigned peek = (unsigned)(r->acc >> (r->have - 16)) & 0xFFFF;
     const int len = h->len[peek], s = h->val[peek];
-    if (!len) { r->have -= 16; return 0; }
+    if (!len) {
+        r->have -= 16;
+        return 0;
+    }
     r->have -= len;
     if (s == 0) return 0;
     if (s == 16) return 32768;
@@ -66,7 +81,10 @@ bool ljpeg_decode(const uint8_t *d, size_t n, uint16_t *out, size_t want) {
     for (size_t p = 2; tab && p + 4 <= n;) {
         if (d[p] != 0xFF) goto done;
         const uint8_t m = d[p + 1];
-        if (m == 0xFF) { p++; continue; }
+        if (m == 0xFF) {
+            p++;
+            continue;
+        }
         const size_t len = (size_t)d[p + 2] << 8 | d[p + 3];
         if (len < 2 || len > n - p - 2) goto done;
         const uint8_t *s = d + p + 4;
@@ -76,16 +94,20 @@ bool ljpeg_decode(const uint8_t *d, size_t n, uint16_t *out, size_t want) {
             for (size_t i = 0; i + 17 <= sn;) {
                 size_t total = 0;
                 for (int k = 0; k < 16; k++) total += s[i + 1 + (size_t)k];
-                if ((s[i] & 0xFC) || i + 17 + total > sn || !make_table(&tab[s[i]], s + i + 1, s + i + 17, total)) goto done;
+                if ((s[i] & 0xFC) || i + 17 + total > sn || !make_table(&tab[s[i]], s + i + 1, s + i + 17, total))
+                    goto done;
                 i += 17 + total;
             }
         } else if (m == 0xC3) {
             if (sn < 6) goto done;
-            prec = s[0]; h = (size_t)s[1] << 8 | s[2]; w = (size_t)s[3] << 8 | s[4]; comps = s[5];
+            prec = s[0];
+            h = (size_t)s[1] << 8 | s[2];
+            w = (size_t)s[3] << 8 | s[4];
+            comps = s[5];
             if (prec < 2 || prec > 16 || !w || !h || comps < 1 || comps > 4 || sn < 6 + (size_t)comps * 3) goto done;
             for (int c = 0; c < comps; c++) {
                 ids[c] = s[6 + c * 3];
-                if (s[7 + c * 3] != 0x11) goto done;           /* no subsampling here */
+                if (s[7 + c * 3] != 0x11) goto done; /* no subsampling here */
             }
         } else if (m == 0xDD) {
             if (sn >= 2) restart = s[0] << 8 | s[1];
@@ -105,21 +127,26 @@ bool ljpeg_decode(const uint8_t *d, size_t n, uint16_t *out, size_t want) {
             const int start = 1 << (prec - shift - 1);
             size_t k = 0;
             int left = restart;
-            bool fresh = true;             /* the first line, also after a restart */
+            bool fresh = true; /* the first line, also after a restart */
             for (size_t y = 0; y < h && k < want; y++) {
                 bool first = true;
                 for (size_t x = 0; x < w; x++) {
                     if (restart && left == 0) {
                         while (r.at + 1 < n && !(d[r.at] == 0xFF && d[r.at + 1] >= 0xD0 && d[r.at + 1] <= 0xD7)) r.at++;
-                        r.at += 2; r.have = 0; r.acc = 0;
-                        left = restart; fresh = first = true;
+                        r.at += 2;
+                        r.have = 0;
+                        r.acc = 0;
+                        left = restart;
+                        fresh = first = true;
                     }
                     left--;
                     for (size_t c = 0; c < C; c++) {
                         const size_t i = x * C + c;
                         int v;
-                        if (first) v = fresh ? start : up[i];
-                        else if (fresh || pred == 1) v = cur[i - C];
+                        if (first)
+                            v = fresh ? start : up[i];
+                        else if (fresh || pred == 1)
+                            v = cur[i - C];
                         else {
                             const int a = cur[i - C], b = up[i], q = up[i - C];
                             switch (pred) {
@@ -137,11 +164,14 @@ bool ljpeg_decode(const uint8_t *d, size_t n, uint16_t *out, size_t want) {
                 }
                 fresh = false;
                 for (size_t i = 0; i < row && k < want; i++) out[k++] = (uint16_t)(cur[i] << shift);
-                uint16_t *t = up; up = cur; cur = t;
+                uint16_t *t = up;
+                up = cur;
+                cur = t;
             }
             ok = k == want;
             goto done;
-        } else if (m == 0xD9 || (m >= 0xC0 && m <= 0xCF)) goto done;     /* another kind of JPEG */
+        } else if (m == 0xD9 || (m >= 0xC0 && m <= 0xCF))
+            goto done; /* another kind of JPEG */
     }
 done:
     free(above);

@@ -11,13 +11,9 @@
 #include <math.h>
 #include <string.h>
 
-float ie_srgb_to_linear(float v) {
-    return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f);
-}
+float ie_srgb_to_linear(float v) { return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f); }
 
-float ie_linear_to_srgb(float v) {
-    return v <= 0.0031308f ? v * 12.92f : 1.055f * powf(v, 1.0f / 2.4f) - 0.055f;
-}
+float ie_linear_to_srgb(float v) { return v <= 0.0031308f ? v * 12.92f : 1.055f * powf(v, 1.0f / 2.4f) - 0.055f; }
 
 static float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 
@@ -38,8 +34,7 @@ const uint8_t *ie_linear_to_srgb8_table(void) {
     static uint8_t lut[65536];
     static bool ready = false;
     if (!ready) {
-        for (int i = 0; i < 65536; i++)
-            lut[i] = (uint8_t)lrintf(ie_linear_to_srgb((float)i / 65535.0f) * 255.0f);
+        for (int i = 0; i < 65536; i++) lut[i] = (uint8_t)lrintf(ie_linear_to_srgb((float)i / 65535.0f) * 255.0f);
         ready = true;
     }
     return lut;
@@ -128,13 +123,16 @@ uint16_t ie_linear_to_srgb16(float v) {
     if (v >= 1.0f) return 65535;
     uint32_t bits;
     memcpy(&bits, &v, 4);
-    const uint32_t at = bits - (118u << 23);                 /* 118 is the exponent of 2^-9 */
+    const uint32_t at = bits - (118u << 23); /* 118 is the exponent of 2^-9 */
     const uint32_t i = at >> 15;
     return (uint16_t)(lut[i] + (lut[i + 1] - lut[i]) * ((float)(at & 0x7FFF) / 32768.0f));
 }
 
 void ie_rgba_convert(ie_format to, void *dst, ie_format from, const void *src, size_t npix) {
-    if (to == from) { memcpy(dst, src, npix * ie_format_bpp(to)); return; }
+    if (to == from) {
+        memcpy(dst, src, npix * ie_format_bpp(to));
+        return;
+    }
     if (to == IE_FMT_RGBA16) {
         const uint8_t *s = (const uint8_t *)src;
         uint16_t *o = (uint16_t *)dst;
@@ -148,38 +146,38 @@ void ie_rgba_convert(ie_format to, void *dst, ie_format from, const void *src, s
 
 void ie_rgba16_dither(uint8_t *dst, const uint16_t *src, size_t npix, int x, int y) {
     for (size_t i = 0; i < npix; i++, dst += 4, src += 4) {
-        const uint32_t r = (uint32_t)(ie_noise(x + (int)i, y) * 257.0f);      /* 0 to 256 */
+        const uint32_t r = (uint32_t)(ie_noise(x + (int)i, y) * 257.0f); /* 0 to 256 */
         for (int c = 0; c < 4; c++) dst[c] = (uint8_t)((src[c] + r) / 257u);
     }
 }
 
 static float blend_channel(ie_blend mode, float cb, float cs) {
     switch (mode) {
-    case IE_BLEND_MULTIPLY:     return cb * cs;
-    case IE_BLEND_SCREEN:       return cb + cs - cb * cs;
-    case IE_BLEND_OVERLAY:      return hard_light(cs, cb);
-    case IE_BLEND_DARKEN:       return cb < cs ? cb : cs;
-    case IE_BLEND_LIGHTEN:      return cb > cs ? cb : cs;
+    case IE_BLEND_MULTIPLY: return cb * cs;
+    case IE_BLEND_SCREEN: return cb + cs - cb * cs;
+    case IE_BLEND_OVERLAY: return hard_light(cs, cb);
+    case IE_BLEND_DARKEN: return cb < cs ? cb : cs;
+    case IE_BLEND_LIGHTEN: return cb > cs ? cb : cs;
     case IE_BLEND_COLOUR_DODGE: return dodge(cb, cs);
-    case IE_BLEND_COLOUR_BURN:  return burn(cb, cs);
-    case IE_BLEND_HARD_LIGHT:   return hard_light(cb, cs);
-    case IE_BLEND_SOFT_LIGHT:   return soft_light(cb, cs);
-    case IE_BLEND_DIFFERENCE:   return fabsf(cb - cs);
-    case IE_BLEND_EXCLUSION:    return cb + cs - 2.0f * cb * cs;
-    case IE_BLEND_LINEAR_BURN:  return clamp01(cb + cs - 1.0f);
-    case IE_BLEND_ADD:          return clamp01(cb + cs);
-    case IE_BLEND_VIVID_LIGHT:  return cs <= 0.5f ? burn(cb, 2.0f * cs) : dodge(cb, 2.0f * cs - 1.0f);
+    case IE_BLEND_COLOUR_BURN: return burn(cb, cs);
+    case IE_BLEND_HARD_LIGHT: return hard_light(cb, cs);
+    case IE_BLEND_SOFT_LIGHT: return soft_light(cb, cs);
+    case IE_BLEND_DIFFERENCE: return fabsf(cb - cs);
+    case IE_BLEND_EXCLUSION: return cb + cs - 2.0f * cb * cs;
+    case IE_BLEND_LINEAR_BURN: return clamp01(cb + cs - 1.0f);
+    case IE_BLEND_ADD: return clamp01(cb + cs);
+    case IE_BLEND_VIVID_LIGHT: return cs <= 0.5f ? burn(cb, 2.0f * cs) : dodge(cb, 2.0f * cs - 1.0f);
     case IE_BLEND_LINEAR_LIGHT: return clamp01(cb + 2.0f * cs - 1.0f);
-    case IE_BLEND_PIN_LIGHT:    return cs <= 0.5f ? fminf(cb, 2.0f * cs) : fmaxf(cb, 2.0f * cs - 1.0f);
-    case IE_BLEND_HARD_MIX:     return cb + cs >= 1.0f - 1e-5f ? 1.0f : 0.0f;
-    case IE_BLEND_SUBTRACT:     return clamp01(cb - cs);
-    case IE_BLEND_DIVIDE:       return cb <= 0.0f ? 0.0f : cb >= cs ? 1.0f : cb / cs;
-    case IE_BLEND_SOFT_DARKEN:  return clamp01(1.0f - soft_max(1.0f - cb, 1.0f - cs));
+    case IE_BLEND_PIN_LIGHT: return cs <= 0.5f ? fminf(cb, 2.0f * cs) : fmaxf(cb, 2.0f * cs - 1.0f);
+    case IE_BLEND_HARD_MIX: return cb + cs >= 1.0f - 1e-5f ? 1.0f : 0.0f;
+    case IE_BLEND_SUBTRACT: return clamp01(cb - cs);
+    case IE_BLEND_DIVIDE: return cb <= 0.0f ? 0.0f : cb >= cs ? 1.0f : cb / cs;
+    case IE_BLEND_SOFT_DARKEN: return clamp01(1.0f - soft_max(1.0f - cb, 1.0f - cs));
     case IE_BLEND_SOFT_LIGHTEN: return clamp01(soft_max(cb, cs));
-    case IE_BLEND_EXPOSURE:     return exposure(cb, cs);
-    case IE_BLEND_CONTRAST:     return contrast(cb, cs);
+    case IE_BLEND_EXPOSURE: return exposure(cb, cs);
+    case IE_BLEND_CONTRAST: return contrast(cb, cs);
     case IE_BLEND_NORMAL:
-    default:                    return cs;
+    default: return cs;
     }
 }
 
@@ -220,7 +218,9 @@ static void from_oklab(const float lab[3], float c[3]) {
     float l = lab[0] + 0.3963377774f * lab[1] + 0.2158037573f * lab[2];
     float m = lab[0] - 0.1055613458f * lab[1] - 0.0638541728f * lab[2];
     float s = lab[0] - 0.0894841775f * lab[1] - 1.2914855480f * lab[2];
-    l = l * l * l; m = m * m * m; s = s * s * s;
+    l = l * l * l;
+    m = m * m * m;
+    s = s * s * s;
     c[0] = 4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s;
     c[1] = -1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s;
     c[2] = -0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s;
@@ -232,13 +232,13 @@ static void perceptual(ie_blend mode, const float cb[3], const float cs[3], floa
     float b[3], s[3];
     to_oklab(cb, b);
     to_oklab(cs, s);
-    if (mode == IE_BLEND_SHADE) {          /* scaling all of Oklab is a plain factor in linear light */
+    if (mode == IE_BLEND_SHADE) { /* scaling all of Oklab is a plain factor in linear light */
         const float k = clamp01(s[0]);
         for (int i = 0; i < 3; i++) out[i] = cb[i] * k * k * k;
         return;
     }
-    const float mix[3] = { mode == IE_BLEND_TINT ? b[0] : s[0],
-                           mode == IE_BLEND_TINT ? s[1] : b[1], mode == IE_BLEND_TINT ? s[2] : b[2] };
+    const float mix[3] = { mode == IE_BLEND_TINT ? b[0] : s[0], mode == IE_BLEND_TINT ? s[1] : b[1],
+                           mode == IE_BLEND_TINT ? s[2] : b[2] };
     const float grey = clamp01(mix[0]);
     from_oklab(mix, out);
     into_range(out, grey * grey * grey);
@@ -248,18 +248,34 @@ static void blend_colour(ie_blend mode, bool encoded, const float cb[3], const f
     float t[3];
     switch (mode) {
     case IE_BLEND_HUE:
-        memcpy(out, cs, sizeof t); set_sat(out, sat(cb)); set_lum(out, lum(cb));
+        memcpy(out, cs, sizeof t);
+        set_sat(out, sat(cb));
+        set_lum(out, lum(cb));
         break;
     case IE_BLEND_SATURATION:
-        memcpy(out, cb, sizeof t); set_sat(out, sat(cs)); set_lum(out, lum(cb));
+        memcpy(out, cb, sizeof t);
+        set_sat(out, sat(cs));
+        set_lum(out, lum(cb));
         break;
-    case IE_BLEND_COLOUR:     memcpy(out, cs, sizeof t); set_lum(out, lum(cb)); break;
-    case IE_BLEND_LUMINOSITY: memcpy(out, cb, sizeof t); set_lum(out, lum(cs)); break;
-    case IE_BLEND_DARKER_COLOUR:  memcpy(out, lum(cs) < lum(cb) ? cs : cb, sizeof t); break;
+    case IE_BLEND_COLOUR:
+        memcpy(out, cs, sizeof t);
+        set_lum(out, lum(cb));
+        break;
+    case IE_BLEND_LUMINOSITY:
+        memcpy(out, cb, sizeof t);
+        set_lum(out, lum(cs));
+        break;
+    case IE_BLEND_DARKER_COLOUR: memcpy(out, lum(cs) < lum(cb) ? cs : cb, sizeof t); break;
     case IE_BLEND_LIGHTER_COLOUR: memcpy(out, lum(cs) > lum(cb) ? cs : cb, sizeof t); break;
     default:
-        if (!encoded) { perceptual(mode, cb, cs, out); break; }
-        for (int i = 0; i < 3; i++) { t[i] = ie_srgb_to_linear(cb[i]); out[i] = ie_srgb_to_linear(cs[i]); }
+        if (!encoded) {
+            perceptual(mode, cb, cs, out);
+            break;
+        }
+        for (int i = 0; i < 3; i++) {
+            t[i] = ie_srgb_to_linear(cb[i]);
+            out[i] = ie_srgb_to_linear(cs[i]);
+        }
         float r[3];
         perceptual(mode, t, out, r);
         for (int i = 0; i < 3; i++) out[i] = ie_linear_to_srgb(r[i]);
@@ -269,9 +285,15 @@ static void blend_colour(ie_blend mode, bool encoded, const float cb[3], const f
 
 static bool whole_colour(ie_blend mode) {
     switch (mode) {
-    case IE_BLEND_HUE: case IE_BLEND_SATURATION: case IE_BLEND_COLOUR: case IE_BLEND_LUMINOSITY:
-    case IE_BLEND_DARKER_COLOUR: case IE_BLEND_LIGHTER_COLOUR:
-    case IE_BLEND_SHADE: case IE_BLEND_TINT: case IE_BLEND_TONE: return true;
+    case IE_BLEND_HUE:
+    case IE_BLEND_SATURATION:
+    case IE_BLEND_COLOUR:
+    case IE_BLEND_LUMINOSITY:
+    case IE_BLEND_DARKER_COLOUR:
+    case IE_BLEND_LIGHTER_COLOUR:
+    case IE_BLEND_SHADE:
+    case IE_BLEND_TINT:
+    case IE_BLEND_TONE: return true;
     default: return false;
     }
 }
@@ -285,8 +307,7 @@ static float grain(uint32_t x, uint32_t y) {
     return (float)(h >> 8) / 16777216.0f;
 }
 
-void ie_composite_row(float *dst, const float *src, size_t npix,
-                      ie_blend mode, float opacity, bool encoded, int y) {
+void ie_composite_row(float *dst, const float *src, size_t npix, ie_blend mode, float opacity, bool encoded, int y) {
     const bool whole = whole_colour(mode);
     for (size_t i = 0; i < npix; i++) {
         float *d = dst + i * 4;
@@ -296,7 +317,7 @@ void ie_composite_row(float *dst, const float *src, size_t npix,
         if (mode == IE_BLEND_NORMAL) {
             const float k = 1.0f - as;
             for (int c = 0; c < 3; c++) d[c] = s[c] * opacity + d[c] * k;
-        } else if (mode == IE_BLEND_DISSOLVE) {      /* all of the pixel or nothing */
+        } else if (mode == IE_BLEND_DISSOLVE) { /* all of the pixel or nothing */
             if (as <= grain((uint32_t)i, (uint32_t)y)) continue;
             for (int c = 0; c < 3; c++) d[c] = s[c] / s[3];
             d[3] = 1.0f;
@@ -307,17 +328,17 @@ void ie_composite_row(float *dst, const float *src, size_t npix,
                 Cs[c] = clamp01(s[c] / s[3]);
                 Cb[c] = ab > 0.0f ? clamp01(d[c] / ab) : 0.0f;
             }
-            if (whole) blend_colour(mode, encoded, Cb, Cs, B);
-            else for (int c = 0; c < 3; c++) B[c] = blend_channel(mode, Cb[c], Cs[c]);
-            for (int c = 0; c < 3; c++)
-                d[c] = s[c] * opacity * (1.0f - ab) + d[c] * (1.0f - as) + as * ab * B[c];
+            if (whole)
+                blend_colour(mode, encoded, Cb, Cs, B);
+            else
+                for (int c = 0; c < 3; c++) B[c] = blend_channel(mode, Cb[c], Cs[c]);
+            for (int c = 0; c < 3; c++) d[c] = s[c] * opacity * (1.0f - ab) + d[c] * (1.0f - as) + as * ab * B[c];
         }
         d[3] = as + ab * (1.0f - as);
     }
 }
 
-void ie_composite_span(float *dst, const float *src, size_t npix,
-                       ie_blend mode, float opacity) {
+void ie_composite_span(float *dst, const float *src, size_t npix, ie_blend mode, float opacity) {
     ie_composite_row(dst, src, npix, mode, opacity, false, 0);
 }
 

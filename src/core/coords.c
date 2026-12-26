@@ -9,13 +9,19 @@ void ie_wpos_normalize(ie_wpos *p) {
         double f = floor((double)p->fx / T);
         p->tx += (int64_t)f;
         p->fx = (float)((double)p->fx - f * T);
-        if (p->fx >= T) { p->fx -= T; p->tx++; }   /* float rounding guard */
+        if (p->fx >= T) {
+            p->fx -= T;
+            p->tx++;
+        } /* float rounding guard */
     }
     if (p->fy < 0.0f || p->fy >= T) {
         double f = floor((double)p->fy / T);
         p->ty += (int64_t)f;
         p->fy = (float)((double)p->fy - f * T);
-        if (p->fy >= T) { p->fy -= T; p->ty++; }
+        if (p->fy >= T) {
+            p->fy -= T;
+            p->ty++;
+        }
     }
 }
 
@@ -36,8 +42,16 @@ static void coarser(int64_t *t, float *f) {
 
 ie_wpos ie_wpos_to_level(ie_wpos p, int32_t level) {
     ie_wpos_normalize(&p);
-    while (p.level < level) { finer(&p.tx, &p.fx);   finer(&p.ty, &p.fy);   p.level++; }
-    while (p.level > level) { coarser(&p.tx, &p.fx); coarser(&p.ty, &p.fy); p.level--; }
+    while (p.level < level) {
+        finer(&p.tx, &p.fx);
+        finer(&p.ty, &p.fy);
+        p.level++;
+    }
+    while (p.level > level) {
+        coarser(&p.tx, &p.fx);
+        coarser(&p.ty, &p.fy);
+        p.level--;
+    }
     return p;
 }
 

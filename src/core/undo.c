@@ -10,29 +10,36 @@ typedef enum { ENTRY_TILE, ENTRY_COMMAND } entry_kind;
 typedef struct entry {
     entry_kind kind;
     union {
-        struct { ie_tile_store *store; ie_tile_key key; ie_tile *tile; } t; /* tile = the other state */
-        struct { ie_undo_command cmd; void *data; } c;
+        struct {
+            ie_tile_store *store;
+            ie_tile_key key;
+            ie_tile *tile;
+        } t; /* tile = the other state */
+        struct {
+            ie_undo_command cmd;
+            void *data;
+        } c;
     } u;
 } entry;
 
 typedef struct txn {
-    char  *label;
+    char *label;
     entry *entries;
     size_t count, cap;
-    size_t bytes;      /* pixel memory held by tile entries, counted at commit */
-    uint64_t id;       /* unique per committed step */
+    size_t bytes; /* pixel memory held by tile entries, counted at commit */
+    uint64_t id;  /* unique per committed step */
 } txn;
 
 struct ie_undo {
-    txn   *steps;      /* [0, done) can be undone; [done, count) can be redone */
+    txn *steps; /* [0, done) can be undone; [done, count) can be redone */
     size_t count, done, cap, max_steps;
-    txn    open;
-    bool   in_txn;
-    size_t   max_bytes;    /* 0 = no limit */
-    uint64_t next_id;      /* ids handed out so far */
-    uint64_t base_id;      /* state before steps[0] */
+    txn open;
+    bool in_txn;
+    size_t max_bytes; /* 0 = no limit */
+    uint64_t next_id; /* ids handed out so far */
+    uint64_t base_id; /* state before steps[0] */
     ie_undo_tile_fn on_tile;
-    void    *on_tile_user;
+    void *on_tile_user;
 };
 
 static char *dup_str(const char *s) {
@@ -45,8 +52,10 @@ static char *dup_str(const char *s) {
 static void txn_free(txn *t) {
     for (size_t i = 0; i < t->count; i++) {
         entry *e = &t->entries[i];
-        if (e->kind == ENTRY_TILE) ie_tile_unref(e->u.t.tile);
-        else if (e->u.c.cmd.free) e->u.c.cmd.free(e->u.c.data);
+        if (e->kind == ENTRY_TILE)
+            ie_tile_unref(e->u.t.tile);
+        else if (e->u.c.cmd.free)
+            e->u.c.cmd.free(e->u.c.data);
     }
     free(t->entries);
     free(t->label);
@@ -58,7 +67,8 @@ static entry *txn_push(txn *t) {
         size_t cap = t->cap ? t->cap * 2 : 16;
         entry *e = (entry *)realloc(t->entries, cap * sizeof(entry));
         if (!e) return NULL;
-        t->entries = e; t->cap = cap;
+        t->entries = e;
+        t->cap = cap;
     }
     return &t->entries[t->count++];
 }
@@ -95,8 +105,10 @@ static void swap_tile(ie_undo *u, entry *e) {
 static void revert_txn(ie_undo *u, txn *t) {
     for (size_t i = t->count; i-- > 0;) {
         entry *e = &t->entries[i];
-        if (e->kind == ENTRY_TILE) swap_tile(u, e);
-        else e->u.c.cmd.revert(e->u.c.data);
+        if (e->kind == ENTRY_TILE)
+            swap_tile(u, e);
+        else
+            e->u.c.cmd.revert(e->u.c.data);
     }
 }
 
@@ -113,8 +125,7 @@ static void drop_oldest(ie_undo *u) {
 static size_t txn_bytes(const txn *t) {
     size_t n = 0;
     for (size_t i = 0; i < t->count; i++)
-        if (t->entries[i].kind == ENTRY_TILE && t->entries[i].u.t.tile)
-            n += ie_tile_bytes(t->entries[i].u.t.tile);
+        if (t->entries[i].kind == ENTRY_TILE && t->entries[i].u.t.tile) n += ie_tile_bytes(t->entries[i].u.t.tile);
     return n;
 }
 
@@ -133,7 +144,10 @@ static void trim(ie_undo *u) {
 static void end_with(ie_undo *u, uint64_t id) {
     assert(u->in_txn);
     u->in_txn = false;
-    if (u->open.count == 0) { txn_free(&u->open); return; }
+    if (u->open.count == 0) {
+        txn_free(&u->open);
+        return;
+    }
     /* A new edit discards the redo branch. */
     for (size_t i = u->done; i < u->count; i++) txn_free(&u->steps[i]);
     u->count = u->done;
@@ -141,9 +155,16 @@ static void end_with(ie_undo *u, uint64_t id) {
     if (u->count == u->cap) {
         size_t cap = u->cap ? u->cap * 2 : 32;
         txn *s = (txn *)realloc(u->steps, cap * sizeof(txn));
-        if (s) { u->steps = s; u->cap = cap; }
-        else if (u->count) drop_oldest(u);            /* reuse the oldest slot */
-        else { u->base_id = id; txn_free(&u->open); return; }
+        if (s) {
+            u->steps = s;
+            u->cap = cap;
+        } else if (u->count)
+            drop_oldest(u); /* reuse the oldest slot */
+        else {
+            u->base_id = id;
+            txn_free(&u->open);
+            return;
+        }
     }
     u->open.id = id;
     u->open.bytes = txn_bytes(&u->open);
@@ -153,7 +174,7 @@ static void end_with(ie_undo *u, uint64_t id) {
     trim(u);
 }
 
-void ie_undo_end(ie_undo *u)         { end_with(u, ++u->next_id); }
+void ie_undo_end(ie_undo *u) { end_with(u, ++u->next_id); }
 void ie_undo_end_neutral(ie_undo *u) { end_with(u, ie_undo_state_id(u)); }
 
 void ie_undo_set_budget(ie_undo *u, size_t max_bytes) {
@@ -173,9 +194,7 @@ void ie_undo_set_tile_listener(ie_undo *u, ie_undo_tile_fn fn, void *user) {
     u->on_tile_user = user;
 }
 
-uint64_t ie_undo_state_id(const ie_undo *u) {
-    return u->done ? u->steps[u->done - 1].id : u->base_id;
-}
+uint64_t ie_undo_state_id(const ie_undo *u) { return u->done ? u->steps[u->done - 1].id : u->base_id; }
 
 void *ie_undo_write_tile(ie_undo *u, ie_tile_store *s, ie_tile_key k) {
     if (u && u->in_txn) {
@@ -203,7 +222,10 @@ void *ie_undo_write_tile(ie_undo *u, ie_tile_store *s, ie_tile_key k) {
 bool ie_undo_record_command(ie_undo *u, const ie_undo_command *cmd, void *data) {
     assert(u->in_txn);
     entry *e = txn_push(&u->open);
-    if (!e) { if (cmd->free) cmd->free(data); return false; }
+    if (!e) {
+        if (cmd->free) cmd->free(data);
+        return false;
+    }
     e->kind = ENTRY_COMMAND;
     e->u.c.cmd = *cmd;
     e->u.c.data = data;
@@ -221,12 +243,14 @@ bool ie_undo_redo(ie_undo *u) {
     txn *t = &u->steps[u->done++];
     for (size_t i = 0; i < t->count; i++) {
         entry *e = &t->entries[i];
-        if (e->kind == ENTRY_TILE) swap_tile(u, e);
-        else e->u.c.cmd.apply(e->u.c.data);
+        if (e->kind == ENTRY_TILE)
+            swap_tile(u, e);
+        else
+            e->u.c.cmd.apply(e->u.c.data);
     }
     return true;
 }
 
-size_t ie_undo_depth(const ie_undo *u)      { return u->done; }
+size_t ie_undo_depth(const ie_undo *u) { return u->done; }
 size_t ie_undo_redo_depth(const ie_undo *u) { return u->count - u->done; }
 const char *ie_undo_label(const ie_undo *u) { return u->done ? u->steps[u->done - 1].label : NULL; }

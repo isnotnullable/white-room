@@ -7,22 +7,30 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_REPEAT 4             /* textures across one triangle */
-#define PADDING 8
+#define MAX_REPEAT 4 /* textures across one triangle */
+#define PADDING    8
 
-static float   unit(float v, float top) { v = v * 0.5f + 0.5f; return (v > 0 ? (v < 1 ? v : 1) : 0) * top + 0.5f; }
+static float unit(float v, float top) {
+    v = v * 0.5f + 0.5f;
+    return (v > 0 ? (v < 1 ? v : 1) : 0) * top + 0.5f;
+}
 static uint8_t unit_byte(float v) { return (uint8_t)unit(v, 255.0f); }
 
 static float height_at(ie_format fmt, const void *px, int w, int h, int x, int y, bool wrap) {
-    if (wrap) { x = (x + w) % w; y = (y + h) % h; }
-    else { x = x < 0 ? 0 : x >= w ? w - 1 : x; y = y < 0 ? 0 : y >= h ? h - 1 : y; }
+    if (wrap) {
+        x = (x + w) % w;
+        y = (y + h) % h;
+    } else {
+        x = x < 0 ? 0 : x >= w ? w - 1 : x;
+        y = y < 0 ? 0 : y >= h ? h - 1 : y;
+    }
     const size_t at = ((size_t)y * (size_t)w + (size_t)x) * 4;
     if (fmt == IE_FMT_RGBA16) {
         const uint16_t *p = (const uint16_t *)px + at;
         return (0.2126f * (float)p[0] + 0.7152f * (float)p[1] + 0.0722f * (float)p[2]) / 65535.0f;
     }
     const uint8_t *p = (const uint8_t *)px + at;
-    return (0.2126f * (float)p[0] + 0.7152f * (float)p[1] + 0.0722f * (float)p[2]) / 255.0f;     /* Rec. 709 */
+    return (0.2126f * (float)p[0] + 0.7152f * (float)p[1] + 0.0722f * (float)p[2]) / 255.0f; /* Rec. 709 */
 }
 
 void ie_bake_normal_from_height(const uint8_t *px, int w, int h, float strength, bool wrap, uint8_t *out) {
@@ -38,7 +46,7 @@ void ie_bake_normal_from_height_px(ie_format fmt, const void *px, int w, int h, 
             for (int k = 0; k < 9; k++) q[k] = height_at(fmt, px, w, h, x + k % 3 - 1, y + k / 3 - 1, wrap);
             const float dx = (q[2] + 2 * q[5] + q[8] - q[0] - 2 * q[3] - q[6]) / 8.0f * strength;
             const float dy = (q[6] + 2 * q[7] + q[8] - q[0] - 2 * q[1] - q[2]) / 8.0f * strength;
-            const vec3 n = v3norm(v3(-dx, dy, 1), v3(0, 0, 1));    /* y counts down in images */
+            const vec3 n = v3norm(v3(-dx, dy, 1), v3(0, 0, 1)); /* y counts down in images */
             const float v[3] = { n.x, n.y, n.z };
             if (fmt == IE_FMT_RGBA16) {
                 for (int c = 0; c < 3; c++) o16[c] = (uint16_t)unit(v[c], 65535.0f);
@@ -55,13 +63,15 @@ void ie_bake_normal_from_height_px(ie_format fmt, const void *px, int w, int h, 
 
 struct ie_bake {
     ie_bake_desc d;
-    uint32_t    *tri;          /* triangle + 1 that owns each pixel, 0 = none */
-    uint8_t     *px;
-    float       *curve;        /* per vertex of the surface that is measured */
-    float        size;         /* diagonal of the model */
+    uint32_t *tri; /* triangle + 1 that owns each pixel, 0 = none */
+    uint8_t *px;
+    float *curve; /* per vertex of the surface that is measured */
+    float size;   /* diagonal of the model */
 };
 
-typedef struct surf { vec3 p, n; } surf;
+typedef struct surf {
+    vec3 p, n;
+} surf;
 
 static surf at_surface(const ie_mesh *m, uint32_t tri, const float w[3]) {
     surf s = { { 0, 0, 0 }, { 0, 0, 0 } };
@@ -113,12 +123,22 @@ static float *curvature(const ie_mesh *m) {
             const float l2 = v3dot(e, e);
             if (l2 < 1e-20f) continue;
             const float c = v3dot(v3sub(nrm[a], nrm[b]), e) / l2;
-            sum[a] += c; sum[b] += c; cnt[a] += 1; cnt[b] += 1;
+            sum[a] += c;
+            sum[b] += c;
+            cnt[a] += 1;
+            cnt[b] += 1;
         }
-        for (size_t i = 0; i < n; i++) if (cnt[i] > 0) sum[i] /= cnt[i];
-        for (size_t i = 0; i < n; i++) sum[i] = sum[same[i]];     /* the first one comes first */
-    } else { free(sum); sum = NULL; }
-    free(table); free(same); free(cnt); free(nrm);
+        for (size_t i = 0; i < n; i++)
+            if (cnt[i] > 0) sum[i] /= cnt[i];
+        for (size_t i = 0; i < n; i++) sum[i] = sum[same[i]]; /* the first one comes first */
+    } else {
+        free(sum);
+        sum = NULL;
+    }
+    free(table);
+    free(same);
+    free(cnt);
+    free(nrm);
     return sum;
 }
 
@@ -135,17 +155,24 @@ ie_bake *ie_bake_new(const ie_bake_desc *desc) {
     b->px = (uint8_t *)calloc((size_t)w * (size_t)h, 4);
     const ie_mesh *surface = desc->high ? desc->high : desc->low, *m = desc->low;
     if (desc->kind == IE_BAKE_CURVATURE) b->curve = curvature(surface);
-    if (!b->tri || !b->px || (desc->kind == IE_BAKE_CURVATURE && !b->curve)) { ie_bake_free(b); return NULL; }
+    if (!b->tri || !b->px || (desc->kind == IE_BAKE_CURVATURE && !b->curve)) {
+        ie_bake_free(b);
+        return NULL;
+    }
     b->size = v3len(v3sub(v3p(m->hi), v3p(m->lo)));
     for (uint32_t t = 0; t < m->index_count / 3; t++) {
         float lo[2] = { 1e30f, 1e30f }, hi[2] = { -1e30f, -1e30f };
         for (int k = 0; k < 3; k++) {
             const float *uv = m->verts[m->indices[(size_t)t * 3 + (size_t)k]].uv;
-            for (int c = 0; c < 2; c++) { lo[c] = fminf(lo[c], uv[c]); hi[c] = fmaxf(hi[c], uv[c]); }
+            for (int c = 0; c < 2; c++) {
+                lo[c] = fminf(lo[c], uv[c]);
+                hi[c] = fmaxf(hi[c], uv[c]);
+            }
         }
         /* Textures repeat, so what lies outside the 0..1 square lands in it
          * too, but only where nothing else is: it is often a copy. */
-        if (!(fabsf(lo[0]) < 1000 && fabsf(lo[1]) < 1000 && hi[0] - lo[0] < MAX_REPEAT && hi[1] - lo[1] < MAX_REPEAT)) continue;
+        if (!(fabsf(lo[0]) < 1000 && fabsf(lo[1]) < 1000 && hi[0] - lo[0] < MAX_REPEAT && hi[1] - lo[1] < MAX_REPEAT))
+            continue;
         const bool inside = lo[0] >= 0 && lo[1] >= 0 && hi[0] <= 1 && hi[1] <= 1;
         const int x0 = (int)floorf(lo[0] * (float)w), x1 = (int)ceilf(hi[0] * (float)w);
         const int y0 = (int)floorf(lo[1] * (float)h), y1 = (int)ceilf(hi[1] * (float)h);
@@ -161,7 +188,7 @@ ie_bake *ie_bake_new(const ie_bake_desc *desc) {
     return b;
 }
 
-static float radical(uint32_t i) {       /* van der Corput sequence */
+static float radical(uint32_t i) { /* van der Corput sequence */
     i = i << 16 | i >> 16;
     i = (i & 0x55555555u) << 1 | (i & 0xAAAAAAAAu) >> 1;
     i = (i & 0x33333333u) << 2 | (i & 0xCCCCCCCCu) >> 2;
@@ -172,7 +199,9 @@ static float radical(uint32_t i) {       /* van der Corput sequence */
 
 static float occlusion(const ie_bake *b, const ie_bvh *bvh, surf s, uint32_t seed) {
     const vec3 t = v3side(s.n), u = v3cross(s.n, t);
-    seed = (seed ^ seed >> 15) * 0x2C1B3C6Du; seed = (seed ^ seed >> 12) * 0x297A2D39u; seed ^= seed >> 15;
+    seed = (seed ^ seed >> 15) * 0x2C1B3C6Du;
+    seed = (seed ^ seed >> 12) * 0x297A2D39u;
+    seed ^= seed >> 15;
     const float spin = (float)(seed & 0xFFFF) / 65536.0f, lift = (float)(seed >> 16) / 65536.0f;
     const float eps = b->size * 1e-4f, org[3] = { s.p.x + s.n.x * eps, s.p.y + s.n.y * eps, s.p.z + s.n.z * eps };
     int open = 0;
@@ -194,17 +223,23 @@ static bool find_weights(const ie_mesh *m, uint32_t t, float u, float v, float q
     float lo[2] = { 1e30f, 1e30f }, hi[2] = { -1e30f, -1e30f };
     for (int k = 0; k < 3; k++) {
         const float *uv = m->verts[m->indices[(size_t)t * 3 + (size_t)k]].uv;
-        for (int c = 0; c < 2; c++) { lo[c] = fminf(lo[c], uv[c]); hi[c] = fmaxf(hi[c], uv[c]); }
+        for (int c = 0; c < 2; c++) {
+            lo[c] = fminf(lo[c], uv[c]);
+            hi[c] = fmaxf(hi[c], uv[c]);
+        }
     }
     float best = -1e30f, r[3];
     for (float oy = floorf(lo[1]); oy <= hi[1]; oy++)
         for (float ox = floorf(lo[0]); ox <= hi[0]; ox++) {
             if (!uv_weights(m, t, u + ox, v + oy, r)) return false;
             const float least = fminf(r[0], fminf(r[1], r[2]));
-            if (least > best) { best = least; memcpy(q, r, sizeof r); }
+            if (least > best) {
+                best = least;
+                memcpy(q, r, sizeof r);
+            }
             if (least >= 0) return true;
         }
-    return best > -1e-3f;                /* rounding at the rim */
+    return best > -1e-3f; /* rounding at the rim */
 }
 
 void ie_bake_rows(ie_bake *b, int y0, int y1) {
@@ -231,25 +266,34 @@ void ie_bake_rows(ie_bake *b, int y0, int y1) {
                 ie_hit hit;
                 if (!ie_bvh_ray(b->d.high_bvh, org, dir, 0, reach * 2, &hit)) {
                     if (b->d.kind != IE_BAKE_NORMAL) continue;
-                    out[0] = out[1] = 128; out[2] = out[3] = 255;      /* the detailed model is not here */
+                    out[0] = out[1] = 128;
+                    out[2] = out[3] = 255; /* the detailed model is not here */
                     continue;
                 }
-                q[0] = 1 - hit.u - hit.v; q[1] = hit.u; q[2] = hit.v;
-                m = high; hit_tri = hit.tri;
+                q[0] = 1 - hit.u - hit.v;
+                q[1] = hit.u;
+                q[2] = hit.v;
+                m = high;
+                hit_tri = hit.tri;
                 s = at_surface(high, hit.tri, q);
             }
             out[3] = 255;
             if (b->d.kind == IE_BAKE_NORMAL) {
                 vec3 t = v3(0, 0, 0);
-                for (int k = 0; k < 3; k++) t = v3add(t, v3mul(v3p(low->verts[low->indices[(size_t)tri * 3 + (size_t)k]].tangent), r[k]));
+                for (int k = 0; k < 3; k++)
+                    t = v3add(t, v3mul(v3p(low->verts[low->indices[(size_t)tri * 3 + (size_t)k]].tangent), r[k]));
                 const float sign = low->verts[low->indices[(size_t)tri * 3]].tangent[3];
                 /* The same basis as the shader: not orthogonalised, bitangent from the cross product. */
                 const vec3 bt = v3mul(v3cross(base.n, t), sign);
                 const vec3 c0 = v3cross(bt, base.n), c1 = v3cross(base.n, t), c2 = v3cross(t, bt);
                 const float det = v3dot(t, c0);
                 const vec3 n = fabsf(det) < 1e-12f ? v3(0, 0, 1)
-                    : v3norm(v3mul(v3(v3dot(s.n, c0), v3dot(s.n, c1), v3dot(s.n, c2)), det > 0 ? 1.0f : -1.0f), v3(0, 0, 1));
-                out[0] = unit_byte(n.x); out[1] = unit_byte(n.y); out[2] = unit_byte(n.z);
+                                                   : v3norm(v3mul(v3(v3dot(s.n, c0), v3dot(s.n, c1), v3dot(s.n, c2)),
+                                                                  det > 0 ? 1.0f : -1.0f),
+                                                            v3(0, 0, 1));
+                out[0] = unit_byte(n.x);
+                out[1] = unit_byte(n.y);
+                out[2] = unit_byte(n.z);
             } else if (b->d.kind == IE_BAKE_AO) {
                 const float a = occlusion(b, high ? b->d.high_bvh : b->d.low_bvh, s, (uint32_t)i * 2654435761u);
                 out[0] = out[1] = out[2] = (uint8_t)(a * 255.0f + 0.5f);
@@ -298,5 +342,8 @@ const uint8_t *ie_bake_finish(ie_bake *b) {
 
 void ie_bake_free(ie_bake *b) {
     if (!b) return;
-    free(b->tri); free(b->px); free(b->curve); free(b);
+    free(b->tri);
+    free(b->px);
+    free(b->curve);
+    free(b);
 }

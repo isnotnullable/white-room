@@ -34,43 +34,49 @@ typedef enum ie_effect_type {
     IE_EFFECT_COUNT
 } ie_effect_type;
 
-typedef enum ie_effect_group { IE_EFFECTS_BLUR = 0, IE_EFFECTS_SHARPEN, IE_EFFECTS_NOISE, IE_EFFECTS_DISTORT, IE_EFFECTS_GROUPS } ie_effect_group;
+typedef enum ie_effect_group {
+    IE_EFFECTS_BLUR = 0,
+    IE_EFFECTS_SHARPEN,
+    IE_EFFECTS_NOISE,
+    IE_EFFECTS_DISTORT,
+    IE_EFFECTS_GROUPS
+} ie_effect_group;
 
 #define IE_EFFECT_PARAMS 6
 
 typedef enum ie_param_kind {
     IE_PARAM_NONE = 0,
     IE_PARAM_SLIDER,
-    IE_PARAM_LOG,         /* a slider with finer steps at the low end */
-    IE_PARAM_WHOLE,       /* whole numbers */
-    IE_PARAM_CHECK,       /* 0 or 1 */
-    IE_PARAM_CHOICE,      /* an index into choices */
-    IE_PARAM_CENTRE       /* 0..100 percent of the area; x, and the next one is y */
+    IE_PARAM_LOG,    /* a slider with finer steps at the low end */
+    IE_PARAM_WHOLE,  /* whole numbers */
+    IE_PARAM_CHECK,  /* 0 or 1 */
+    IE_PARAM_CHOICE, /* an index into choices */
+    IE_PARAM_CENTRE  /* 0..100 percent of the area; x, and the next one is y */
 } ie_param_kind;
 
 typedef struct ie_effect_param {
-    const char   *name;
+    const char *name;
     ie_param_kind kind;
-    float         min, max, start;
-    const char   *format;       /* printf style, for sliders */
-    const char   *choices;      /* each ends with \0, and so does the list */
+    float min, max, start;
+    const char *format;  /* printf style, for sliders */
+    const char *choices; /* each ends with \0, and so does the list */
 } ie_effect_param;
 
 typedef struct ie_effect_info {
-    const char     *name;       /* also the label of the undo step */
+    const char *name; /* also the label of the undo step */
     ie_effect_group group;
-    const char     *about;      /* one sentence */
+    const char *about; /* one sentence */
     ie_effect_param param[IE_EFFECT_PARAMS];
 } ie_effect_info;
 
 typedef struct ie_effect {
     int32_t type;
-    float   v[IE_EFFECT_PARAMS];    /* in the order and units of ie_effect_info.param */
+    float v[IE_EFFECT_PARAMS]; /* in the order and units of ie_effect_info.param */
 } ie_effect;
 
-const ie_effect_info *ie_effect_about(ie_effect_type type);     /* NULL when there is no such type */
-ie_effect             ie_effect_default(ie_effect_type type);
-ie_effect             ie_effect_clean(const ie_effect *e);      /* valid values in every field */
+const ie_effect_info *ie_effect_about(ie_effect_type type); /* NULL when there is no such type */
+ie_effect ie_effect_default(ie_effect_type type);
+ie_effect ie_effect_clean(const ie_effect *e); /* valid values in every field */
 
 /* ---- trying one out ----
  * A session shows a filter on the document before it is applied. Large layers
@@ -92,21 +98,21 @@ ie_effect             ie_effect_clean(const ie_effect *e);      /* valid values 
  * view, or on the selection, and shows up when all pieces are done. */
 typedef struct ie_fx ie_fx;
 
-ie_fx *ie_fx_begin(ie_doc *d);       /* NULL: nothing to work on, too large, or no memory */
-bool   ie_fx_live(const ie_fx *s);
+ie_fx *ie_fx_begin(ie_doc *d); /* NULL: nothing to work on, too large, or no memory */
+bool ie_fx_live(const ie_fx *s);
 /* The pieces nearest to (x, y) come first. */
-bool   ie_fx_start(ie_fx *s, const ie_effect *e, double x, double y);
-int    ie_fx_pieces(const ie_fx *s);
-bool   ie_fx_piece(ie_fx *s, int i);                 /* false when out of memory */
-bool   ie_fx_show(ie_fx *s, int i);
-void   ie_fx_compare(ie_fx *s, bool original);       /* show the layer as it was, or the result again */
+bool ie_fx_start(ie_fx *s, const ie_effect *e, double x, double y);
+int ie_fx_pieces(const ie_fx *s);
+bool ie_fx_piece(ie_fx *s, int i); /* false when out of memory */
+bool ie_fx_show(ie_fx *s, int i);
+void ie_fx_compare(ie_fx *s, bool original); /* show the layer as it was, or the result again */
 /* What centres count from: the selection's box, or the canvas. */
-void   ie_fx_area(const ie_fx *s, double *x0, double *y0, double *x1, double *y1);
-bool   ie_fx_apply(ie_fx *s);        /* one undo step; false and no change unless every piece was shown */
-void   ie_fx_cancel(ie_fx *s);       /* NULL is fine */
+void ie_fx_area(const ie_fx *s, double *x0, double *y0, double *x1, double *y1);
+bool ie_fx_apply(ie_fx *s);  /* one undo step; false and no change unless every piece was shown */
+void ie_fx_cancel(ie_fx *s); /* NULL is fine */
 
 /* All of it at once, on this thread. */
-bool   ie_doc_effect(ie_doc *d, const ie_effect *e);
+bool ie_doc_effect(ie_doc *d, const ie_effect *e);
 
 #ifdef __cplusplus
 }

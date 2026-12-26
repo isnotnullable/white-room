@@ -8,16 +8,24 @@
 #include "ie/ie_plugin_api.h"
 
 static int g_failed = 0, g_checks = 0;
-#define CHECK(cond) do { g_checks++; if (!(cond)) { g_failed++; \
-    fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        g_checks++;                                                                                                    \
+        if (!(cond)) {                                                                                                 \
+            g_failed++;                                                                                                \
+            fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond);                                   \
+        }                                                                                                              \
+    } while (0)
 
 static ai_job *upscale(int side) {
     char json[400];
     const size_t n = (size_t)side * (size_t)side * 4;
     uint8_t *px = (uint8_t *)SDL_malloc(n);
     for (size_t i = 0; i < n; i++) px[i] = i % 4 == 3 ? 255 : (uint8_t)(i / 64);
-    SDL_snprintf(json, sizeof json, "{\"plugin\":\"static:ie_builtin\",\"settings\":{},\"model\":\"classic-upscale\",\"task\":%d,"
-                 "\"w\":%d,\"h\":%d,\"scale\":2,\"seed\":1,\"prompt\":\"\",\"params\":{}}", (int)IE_TASK_UPSCALE, side, side);
+    SDL_snprintf(json, sizeof json,
+                 "{\"plugin\":\"static:ie_builtin\",\"settings\":{},\"model\":\"classic-upscale\",\"task\":%d,"
+                 "\"w\":%d,\"h\":%d,\"scale\":2,\"seed\":1,\"prompt\":\"\",\"params\":{}}",
+                 (int)IE_TASK_UPSCALE, side, side);
     return ai_job_run(json, px, n, NULL, 0, SDL_EVENT_USER);
 }
 
@@ -27,7 +35,8 @@ static ai_state wait_for(ai_job *j, ai_state least) {
 }
 
 int main(int argc, char **argv) {
-    (void)argc; (void)argv;
+    (void)argc;
+    (void)argv;
     CHECK(SDL_Init(SDL_INIT_EVENTS));
     ai_job *j = ai_job_list("{\"plugin\":\"static:ie_builtin\",\"settings\":{}}", SDL_EVENT_USER);
     CHECK(wait_for(j, AI_DONE) == AI_DONE && strstr(ai_job_text(j), "classic-upscale"));

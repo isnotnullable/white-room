@@ -12,23 +12,23 @@ extern "C" {
  * push whenever something changed. */
 
 typedef enum ai_state {
-    AI_STARTING,        /* loading, or no answer yet */
-    AI_ASKING,          /* the plan is known; waits for ai_job_accept */
+    AI_STARTING, /* loading, or no answer yet */
+    AI_ASKING,   /* the plan is known; waits for ai_job_accept */
     AI_RUNNING,
     AI_DONE,
     AI_FAILED
 } ai_state;
 
 typedef struct ai_plan {
-    int    calls, x, y, w, h;
-    bool   cost_known;
+    int calls, x, y, w, h;
+    bool cost_known;
     double cost;
-    char   currency[8];
+    char currency[8];
 } ai_plan;
 
 typedef struct ai_output {
-    char     name[64];
-    int      x, y;
+    char name[64];
+    int x, y;
     ie_image image;
 } ai_output;
 
@@ -37,23 +37,23 @@ typedef struct ai_job ai_job;
 
 /* Both take over rgba and mask (SDL_malloc'd; mask may be NULL). `json` is
  * the JOB message of src/infer/host.c. */
-ai_job  *ai_job_run(const char *json, uint8_t *rgba, size_t rgba_len, uint8_t *mask, size_t mask_len, Uint32 wake);
-ai_job  *ai_job_list(const char *json, Uint32 wake);           /* DONE: ai_job_text has the models */
+ai_job *ai_job_run(const char *json, uint8_t *rgba, size_t rgba_len, uint8_t *mask, size_t mask_len, Uint32 wake);
+ai_job *ai_job_list(const char *json, Uint32 wake); /* DONE: ai_job_text has the models */
 /* Saves to `path` only when the content has this SHA-256 (hex). */
-ai_job  *ai_job_download(const char *url, const char *path, const char *sha256, uint64_t bytes, Uint32 wake);
+ai_job *ai_job_download(const char *url, const char *path, const char *sha256, uint64_t bytes, Uint32 wake);
 
 ai_state ai_job_state(ai_job *j);
-float    ai_job_progress(ai_job *j);
+float ai_job_progress(ai_job *j);
 /* These are fixed once the state that goes with them is reached. */
 const ai_plan *ai_job_plan(const ai_job *j);
-void     ai_job_accept(ai_job *j);
-void     ai_job_stop(ai_job *j);                                 /* it ends as AI_FAILED, a moment later */
-int      ai_job_outputs(const ai_job *j, const ai_output **out);
-const char *ai_job_text(const ai_job *j);                       /* the models, or the error */
+void ai_job_accept(ai_job *j);
+void ai_job_stop(ai_job *j); /* it ends as AI_FAILED, a moment later */
+int ai_job_outputs(const ai_job *j, const ai_output **out);
+const char *ai_job_text(const ai_job *j); /* the models, or the error */
 /* Ends the work if it still runs, then frees everything. */
-void     ai_job_free(ai_job *j);
+void ai_job_free(ai_job *j);
 
-void     ai_sha256(const void *data, size_t n, char hex[65]);
+void ai_sha256(const void *data, size_t n, char hex[65]);
 
 #ifdef __cplusplus
 }

@@ -7,21 +7,21 @@
 
 #if defined(_MSC_VER)
 #  include <intrin.h>
-#  define IE_ATOMIC_INC32(p) ((uint32_t)_InterlockedIncrement((volatile long *)(p)))
-#  define IE_ATOMIC_DEC32(p) ((uint32_t)_InterlockedDecrement((volatile long *)(p)))
-#  define IE_ATOMIC_LOAD32(p) ((uint32_t)_InterlockedOr((volatile long *)(p), 0))
+#  define IE_ATOMIC_INC32(p)       ((uint32_t)_InterlockedIncrement((volatile long *)(p)))
+#  define IE_ATOMIC_DEC32(p)       ((uint32_t)_InterlockedDecrement((volatile long *)(p)))
+#  define IE_ATOMIC_LOAD32(p)      ((uint32_t)_InterlockedOr((volatile long *)(p), 0))
 #  define IE_ATOMIC_ADD_LIVE(p, v) _InterlockedExchangeAdd((volatile long *)(p), (v))
-typedef long live_count;     /* the 64-bit intrinsic is missing on 32-bit x86 */
+typedef long live_count; /* the 64-bit intrinsic is missing on 32-bit x86 */
 #else
 typedef int64_t live_count;
-#  define IE_ATOMIC_INC32(p) __atomic_add_fetch((p), 1u, __ATOMIC_RELAXED)
-#  define IE_ATOMIC_DEC32(p) __atomic_sub_fetch((p), 1u, __ATOMIC_ACQ_REL)
-#  define IE_ATOMIC_LOAD32(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#  define IE_ATOMIC_INC32(p)       __atomic_add_fetch((p), 1u, __ATOMIC_RELAXED)
+#  define IE_ATOMIC_DEC32(p)       __atomic_sub_fetch((p), 1u, __ATOMIC_ACQ_REL)
+#  define IE_ATOMIC_LOAD32(p)      __atomic_load_n((p), __ATOMIC_ACQUIRE)
 #  define IE_ATOMIC_ADD_LIVE(p, v) __atomic_fetch_add((p), (v), __ATOMIC_RELAXED)
 #endif
 
 struct ie_tile {
-    uint32_t  refcount;
+    uint32_t refcount;
     ie_format fmt;
     /* pixel data follows, 16-byte aligned by the allocation below */
 };
@@ -32,13 +32,13 @@ static live_count g_live_tiles = 0;
 
 size_t ie_format_bpp(ie_format fmt) {
     switch (fmt) {
-    case IE_FMT_RGBA8:   return 4;
-    case IE_FMT_RGBA16:  return 8;
+    case IE_FMT_RGBA8: return 4;
+    case IE_FMT_RGBA16: return 8;
     case IE_FMT_RGBA16F: return 8;
     case IE_FMT_RGBA32F: return 16;
-    case IE_FMT_A8:      return 1;
-    case IE_FMT_A16:     return 2;
-    default:             return 0;
+    case IE_FMT_A8: return 1;
+    case IE_FMT_A16: return 2;
+    default: return 0;
     }
 }
 
@@ -73,24 +73,24 @@ void ie_tile_unref(ie_tile *t) {
     }
 }
 
-uint32_t    ie_tile_refcount(const ie_tile *t) { return IE_ATOMIC_LOAD32((uint32_t *)&t->refcount); }
-ie_format   ie_tile_format(const ie_tile *t)   { return t->fmt; }
-const void *ie_tile_data(const ie_tile *t)     { return tile_pixels(t); }
-size_t      ie_tile_bytes(const ie_tile *t)    { return ie_format_bpp(t->fmt) * IE_TILE_PIXELS; }
-int64_t     ie_tile_live_count(void)           { return g_live_tiles; }
+uint32_t ie_tile_refcount(const ie_tile *t) { return IE_ATOMIC_LOAD32((uint32_t *)&t->refcount); }
+ie_format ie_tile_format(const ie_tile *t) { return t->fmt; }
+const void *ie_tile_data(const ie_tile *t) { return tile_pixels(t); }
+size_t ie_tile_bytes(const ie_tile *t) { return ie_format_bpp(t->fmt) * IE_TILE_PIXELS; }
+int64_t ie_tile_live_count(void) { return g_live_tiles; }
 
 /* ---- sparse store: open addressing, linear probing, backward-shift delete ---- */
 
 typedef struct slot {
     ie_tile_key key;
-    ie_tile    *tile;   /* NULL = empty slot */
+    ie_tile *tile; /* NULL = empty slot */
 } slot;
 
 struct ie_tile_store {
     ie_format fmt;
-    size_t    count;
-    size_t    cap;      /* power of two */
-    slot     *slots;
+    size_t count;
+    size_t cap; /* power of two */
+    slot *slots;
 };
 
 static uint64_t hash_key(ie_tile_key k) {
@@ -98,8 +98,10 @@ static uint64_t hash_key(ie_tile_key k) {
     uint64_t h = (uint64_t)k.tx * 0x9E3779B97F4A7C15ull;
     h ^= (uint64_t)k.ty + 0xC2B2AE3D27D4EB4Full + (h << 6) + (h >> 2);
     h ^= (uint64_t)(uint32_t)k.level * 0x165667B19E3779F9ull;
-    h ^= h >> 30; h *= 0xBF58476D1CE4E5B9ull;
-    h ^= h >> 27; h *= 0x94D049BB133111EBull;
+    h ^= h >> 30;
+    h *= 0xBF58476D1CE4E5B9ull;
+    h ^= h >> 27;
+    h *= 0x94D049BB133111EBull;
     h ^= h >> 31;
     return h;
 }
@@ -110,7 +112,10 @@ ie_tile_store *ie_tile_store_new(ie_format fmt) {
     s->fmt = fmt;
     s->cap = 64;
     s->slots = (slot *)calloc(s->cap, sizeof(slot));
-    if (!s->slots) { free(s); return NULL; }
+    if (!s->slots) {
+        free(s);
+        return NULL;
+    }
     return s;
 }
 
@@ -122,7 +127,7 @@ void ie_tile_store_free(ie_tile_store *s) {
 }
 
 ie_format ie_tile_store_format(const ie_tile_store *s) { return s->fmt; }
-size_t    ie_tile_store_count(const ie_tile_store *s)  { return s->count; }
+size_t ie_tile_store_count(const ie_tile_store *s) { return s->count; }
 
 static size_t find_slot(const ie_tile_store *s, ie_tile_key k) {
     size_t mask = s->cap - 1, i = (size_t)hash_key(k) & mask;
@@ -135,7 +140,11 @@ static bool grow(ie_tile_store *s) {
     slot *old = s->slots;
     s->cap = old_cap * 2;
     s->slots = (slot *)calloc(s->cap, sizeof(slot));
-    if (!s->slots) { s->slots = old; s->cap = old_cap; return false; }
+    if (!s->slots) {
+        s->slots = old;
+        s->cap = old_cap;
+        return false;
+    }
     for (size_t i = 0; i < old_cap; i++) {
         if (old[i].tile) s->slots[find_slot(s, old[i].key)] = old[i];
     }
@@ -143,9 +152,7 @@ static bool grow(ie_tile_store *s) {
     return true;
 }
 
-const ie_tile *ie_tile_store_get(const ie_tile_store *s, ie_tile_key k) {
-    return s->slots[find_slot(s, k)].tile;
-}
+const ie_tile *ie_tile_store_get(const ie_tile_store *s, ie_tile_key k) { return s->slots[find_slot(s, k)].tile; }
 
 static void remove_at(ie_tile_store *s, size_t i) {
     size_t mask = s->cap - 1;
@@ -171,15 +178,20 @@ ie_tile *ie_tile_store_swap(ie_tile_store *s, ie_tile_key k, ie_tile *t) {
     size_t i = find_slot(s, k);
     ie_tile *prev = s->slots[i].tile;
     if (prev) {
-        if (t) s->slots[i].tile = t;
-        else   remove_at(s, i);
+        if (t)
+            s->slots[i].tile = t;
+        else
+            remove_at(s, i);
         return prev;
     }
     if (!t) return NULL;
     if ((s->count + 1) * 10 > s->cap * 7) {
         /* If growing fails, carry on in the current table as long as one slot
          * stays empty, which lookups need to terminate. */
-        if (!grow(s) && s->count + 2 > s->cap) { ie_tile_unref(t); return NULL; }
+        if (!grow(s) && s->count + 2 > s->cap) {
+            ie_tile_unref(t);
+            return NULL;
+        }
         i = find_slot(s, k);
     }
     s->slots[i].key = k;
@@ -197,7 +209,7 @@ void *ie_tile_store_write(ie_tile_store *s, ie_tile_key k) {
         ie_tile_store_swap(s, k, t);
         return ie_tile_store_get(s, k) ? tile_pixels(t) : NULL;
     }
-    if (ie_tile_refcount(t) > 1) {           /* shared: copy on write */
+    if (ie_tile_refcount(t) > 1) { /* shared: copy on write */
         ie_tile *c = ie_tile_clone(t);
         if (!c) return NULL;
         s->slots[i].tile = c;
@@ -219,9 +231,7 @@ bool ie_tile_store_build_parent(ie_tile_store *s, ie_tile_key parent) {
     const ie_tile *kids[4];
     bool any = false;
     for (int q = 0; q < 4; q++) {
-        kids[q] = ie_tile_store_get(s, ie_key(parent.level + 1,
-                                              parent.tx * 2 + (q & 1),
-                                              parent.ty * 2 + (q >> 1)));
+        kids[q] = ie_tile_store_get(s, ie_key(parent.level + 1, parent.tx * 2 + (q & 1), parent.ty * 2 + (q >> 1)));
         any |= kids[q] != NULL;
     }
     if (!any) {
@@ -233,13 +243,13 @@ bool ie_tile_store_build_parent(ie_tile_store *s, ie_tile_key parent) {
     ie_tile *out = ie_tile_new(s->fmt);
     if (!out) return false;
     for (int q = 0; q < 4; q++) {
-        if (!kids[q]) continue;                    /* transparent quadrant */
+        if (!kids[q]) continue; /* transparent quadrant */
         const int ox = (q & 1) * half, oy = (q >> 1) * half;
         for (int y = 0; y < half; y++) {
             for (int x = 0; x < half; x++) {
                 const size_t sx = (size_t)x * 2, sy = (size_t)y * 2;
                 const size_t i00 = sy * IE_TILE_SIZE + sx, i10 = i00 + 1;
-                const size_t i01 = i00 + IE_TILE_SIZE,  i11 = i01 + 1;
+                const size_t i01 = i00 + IE_TILE_SIZE, i11 = i01 + 1;
                 const size_t o = (size_t)(oy + y) * IE_TILE_SIZE + (size_t)(ox + x);
                 if (s->fmt == IE_FMT_RGBA32F) {
                     const float *p = (const float *)ie_tile_data(kids[q]);

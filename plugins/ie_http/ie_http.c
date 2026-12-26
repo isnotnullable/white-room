@@ -8,14 +8,23 @@
 
 #include "ie/ie_platform.h"
 
-static const struct { const char *name; uint32_t bit; } TASKS[] = {
-    { "inpaint", IE_TASK_INPAINT }, { "outpaint", IE_TASK_OUTPAINT }, { "upscale", IE_TASK_UPSCALE }, { "seamless", IE_TASK_SEAMLESS },
-    { "pbr_maps", IE_TASK_PBR_MAPS }, { "background_removal", IE_TASK_BG_REMOVE }, { "depth", IE_TASK_DEPTH },
-    { "text_to_image", IE_TASK_TEXT_TO_IMAGE }, { "edit", IE_TASK_FILTER } };
+static const struct {
+    const char *name;
+    uint32_t bit;
+} TASKS[] = { { "inpaint", IE_TASK_INPAINT },   { "outpaint", IE_TASK_OUTPAINT },
+              { "upscale", IE_TASK_UPSCALE },   { "seamless", IE_TASK_SEAMLESS },
+              { "pbr_maps", IE_TASK_PBR_MAPS }, { "background_removal", IE_TASK_BG_REMOVE },
+              { "depth", IE_TASK_DEPTH },       { "text_to_image", IE_TASK_TEXT_TO_IMAGE },
+              { "edit", IE_TASK_FILTER } };
 static const char *const CHANNELS[] = { "height", "normal", "roughness", "metallic", "ambient_occlusion", "albedo" };
 
 enum { MAX_MODELS = 64 };
-static struct { char id[128], name[160], license[160], version[64]; uint32_t tasks, caps; int max, scale; double price; } g_models[MAX_MODELS];
+static struct {
+    char id[128], name[160], license[160], version[64];
+    uint32_t tasks, caps;
+    int max, scale;
+    double price;
+} g_models[MAX_MODELS];
 static uint32_t g_count;
 static char g_host[256];
 static bool g_local;
@@ -31,7 +40,10 @@ static bool configure(char *err, size_t errlen) {
     char auth[600];
     ie_buf a;
     g_count = 0;
-    if (!ie_url_host(base(), g_host, sizeof g_host)) { snprintf(err, errlen, "The server address is not valid."); return false; }
+    if (!ie_url_host(base(), g_host, sizeof g_host)) {
+        snprintf(err, errlen, "The server address is not valid.");
+        return false;
+    }
     g_local = ie_url_is_local(base());
     if (!ip_get(base(), "/ie/v1/models", ip_bearer(auth, sizeof auth), 20, &a, err, errlen)) return false;
     yyjson_doc *d = yyjson_read((const char *)a.data, a.len, 0);
@@ -44,10 +56,13 @@ static bool configure(char *err, size_t errlen) {
         copy(g_models[g_count].license, sizeof g_models[0].license, m, "license", "not stated by the server");
         copy(g_models[g_count].version, sizeof g_models[0].version, m, "version", "");
         g_models[g_count].tasks = 0;
-        yyjson_arr_foreach(yyjson_obj_get(m, "tasks"), j, jmax, t)
-            for (size_t k = 0; k < sizeof TASKS / sizeof TASKS[0]; k++) if (yyjson_equals_str(t, TASKS[k].name)) g_models[g_count].tasks |= TASKS[k].bit;
+        yyjson_arr_foreach(yyjson_obj_get(m, "tasks"), j, jmax,
+                           t) for (size_t k = 0; k < sizeof TASKS / sizeof TASKS[0];
+                                   k++) if (yyjson_equals_str(t, TASKS[k].name)) g_models[g_count]
+            .tasks |= TASKS[k].bit;
         g_models[g_count].caps = (yyjson_get_bool(yyjson_obj_get(m, "prompt")) ? (uint32_t)IE_CAP_PROMPT : 0u) |
-            (yyjson_get_bool(yyjson_obj_get(m, "seed")) ? (uint32_t)IE_CAP_SEED : 0u) | (yyjson_get_bool(yyjson_obj_get(m, "wrap")) ? (uint32_t)IE_CAP_WRAP : 0u);
+                                 (yyjson_get_bool(yyjson_obj_get(m, "seed")) ? (uint32_t)IE_CAP_SEED : 0u) |
+                                 (yyjson_get_bool(yyjson_obj_get(m, "wrap")) ? (uint32_t)IE_CAP_WRAP : 0u);
         g_models[g_count].max = yyjson_get_int(yyjson_obj_get(m, "max_size"));
         g_models[g_count].scale = yyjson_get_int(yyjson_obj_get(m, "scale"));
         yyjson_val *p = yyjson_obj_get(m, "price_usd");
@@ -79,7 +94,11 @@ static bool model_info(uint32_t i, ie_model_info *m) {
     return true;
 }
 
-static int find(const char *id) { for (uint32_t i = 0; i < g_count; i++) if (strcmp(g_models[i].id, id) == 0) return (int)i; return -1; }
+static int find(const char *id) {
+    for (uint32_t i = 0; i < g_count; i++)
+        if (strcmp(g_models[i].id, id) == 0) return (int)i;
+    return -1;
+}
 
 static bool estimate(const char *model, const ie_infer_request *q, ie_cost_estimate *out) {
     (void)q;
@@ -95,7 +114,8 @@ static bool read_outputs(yyjson_val *list, ip_output *out) {
         yyjson_val *png = yyjson_obj_get(o, "png");
         if (!ip_image_from_base64(yyjson_get_str(png), yyjson_get_len(png), &out->image[out->count])) return false;
         out->channel[out->count] = out->count;
-        for (uint32_t c = 0; c < 6; c++) if (yyjson_equals_str(yyjson_obj_get(o, "channel"), CHANNELS[c])) out->channel[out->count] = c;
+        for (uint32_t c = 0; c < 6; c++)
+            if (yyjson_equals_str(yyjson_obj_get(o, "channel"), CHANNELS[c])) out->channel[out->count] = c;
         out->count++;
     }
     return out->count > 0;
@@ -109,8 +129,10 @@ static bool run(const char *model, void *state, const ie_infer_request *q, ip_ou
     ip_form f;
     ie_buf png;
     bool ok = true;
-    memset(&f, 0, sizeof f); memset(&png, 0, sizeof png);
-    for (size_t k = 0; k < sizeof TASKS / sizeof TASKS[0]; k++) if ((uint32_t)q->task == TASKS[k].bit) task = TASKS[k].name;
+    memset(&f, 0, sizeof f);
+    memset(&png, 0, sizeof png);
+    for (size_t k = 0; k < sizeof TASKS / sizeof TASKS[0]; k++)
+        if ((uint32_t)q->task == TASKS[k].bit) task = TASKS[k].name;
     ip_form_text(&f, "model", model);
     ip_form_text(&f, "task", task);
     if (q->prompt) ip_form_text(&f, "prompt", q->prompt);
@@ -130,10 +152,15 @@ static bool run(const char *model, void *state, const ie_infer_request *q, ip_ou
         ie_buf_free(&png);
     }
     if (ok && q->mask.data) {
-        if ((ok = ip_mask_png((const uint8_t *)q->mask.data, in.w, in.h, &png))) ip_form_file(&f, "mask", "mask.png", "image/png", png.data, png.len);
+        if ((ok = ip_mask_png((const uint8_t *)q->mask.data, in.w, in.h, &png)))
+            ip_form_file(&f, "mask", "mask.png", "image/png", png.data, png.len);
         ie_buf_free(&png);
     }
-    if (!ok) { ie_buf_free(&f.b); snprintf(err, errlen, "Out of memory."); return false; }
+    if (!ok) {
+        ie_buf_free(&f.b);
+        snprintf(err, errlen, "Out of memory.");
+        return false;
+    }
     ie_buf a;
     if (!ip_post_form(base(), "/ie/v1/jobs", key, "application/json", &f, &a, err, errlen)) return false;
     /* A slow server may answer with a job number first. */
@@ -141,14 +168,22 @@ static bool run(const char *model, void *state, const ie_infer_request *q, ip_ou
         yyjson_doc *d = yyjson_read((const char *)a.data, a.len, 0);
         yyjson_val *root = yyjson_doc_get_root(d), *outputs = yyjson_obj_get(root, "outputs");
         char path[200];
-        const char *id = yyjson_get_str(yyjson_obj_get(root, "id")), *failed = yyjson_get_str(yyjson_obj_get(root, "error"));
+        const char *id = yyjson_get_str(yyjson_obj_get(root, "id")),
+                   *failed = yyjson_get_str(yyjson_obj_get(root, "error"));
         bool more = false;
-        if (outputs) { if (!(ok = read_outputs(outputs, out))) snprintf(err, errlen, "The server's answer holds no image."); }
-        else if (failed) { ok = false; snprintf(err, errlen, "The server reported an error: %.300s", failed); }
-        else if (id && id[0] && strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") == strlen(id)) {
+        if (outputs) {
+            if (!(ok = read_outputs(outputs, out))) snprintf(err, errlen, "The server's answer holds no image.");
+        } else if (failed) {
+            ok = false;
+            snprintf(err, errlen, "The server reported an error: %.300s", failed);
+        } else if (id && id[0] &&
+                   strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") == strlen(id)) {
             more = true;
             snprintf(path, sizeof path, "/ie/v1/jobs/%.150s", id);
-        } else { ok = false; snprintf(err, errlen, "The server's answer was not understood."); }
+        } else {
+            ok = false;
+            snprintf(err, errlen, "The server's answer was not understood.");
+        }
         yyjson_doc_free(d);
         ie_buf_free(&a);
         if (!more) return ok;

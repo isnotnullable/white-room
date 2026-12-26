@@ -7,36 +7,44 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "ie/ie_doc.h"          /* size limits */
+#include "ie/ie_doc.h" /* size limits */
 #include "ie/ie_platform.h"
 
 typedef struct runner {
-    const ie_provider    *p;
-    void                 *session;
-    const ie_model_info  *m;
+    const ie_provider *p;
+    void *session;
+    const ie_model_info *m;
     const ie_run_request *r;
-    ie_run_progress_fn    progress;
-    void                 *user;
-    int                   call, calls;
-    char                 *err;
-    size_t                errlen;
+    ie_run_progress_fn progress;
+    void *user;
+    int call, calls;
+    char *err;
+    size_t errlen;
 } runner;
 
 typedef struct outputs {
     ie_image im[IE_RUN_MAX_OUTPUTS];
     uint32_t channel[IE_RUN_MAX_OUTPUTS];
-    int      count;
+    int count;
 } outputs;
 
-typedef struct window { int x, y, w, h, sw, sh; } window;   /* place in the image, size sent */
+typedef struct window {
+    int x, y, w, h, sw, sh;
+} window; /* place in the image, size sent */
 
 static int mini(int a, int b) { return a < b ? a : b; }
 static int maxi(int a, int b) { return a > b ? a : b; }
 
-static bool fail(runner *k, const char *text) { snprintf(k->err, k->errlen, "%s", text); return false; }
+static bool fail(runner *k, const char *text) {
+    snprintf(k->err, k->errlen, "%s", text);
+    return false;
+}
 static bool no_memory(runner *k) { return fail(k, "Out of memory."); }
 
-static void outputs_free(outputs *o) { for (int i = 0; i < o->count; i++) ie_image_free(&o->im[i]); o->count = 0; }
+static void outputs_free(outputs *o) {
+    for (int i = 0; i < o->count; i++) ie_image_free(&o->im[i]);
+    o->count = 0;
+}
 
 bool ie_run_supports(const ie_model_info *m, ie_task task) {
     if (m->task_mask & (uint32_t)task) return true;
@@ -53,26 +61,38 @@ static bool tell(runner *k, float part) {
 static bool take_view(ie_image *dst, const ie_image_view *v) {
     if (!v->data || (v->format != IE_FMT_RGBA8 && v->format != IE_FMT_A8)) return false;
     const int bpp = v->format == IE_FMT_A8 ? 1 : 4;
-    if (v->width < 1 || v->height < 1 || v->stride / bpp < v->width || !ie_image_alloc(dst, v->width, v->height)) return false;
+    if (v->width < 1 || v->height < 1 || v->stride / bpp < v->width || !ie_image_alloc(dst, v->width, v->height))
+        return false;
     for (int y = 0; y < v->height; y++) {
         const uint8_t *s = (const uint8_t *)v->data + (size_t)y * (size_t)v->stride;
         uint8_t *d = dst->px + (size_t)y * (size_t)v->width * 4;
-        if (bpp == 4) { memcpy(d, s, (size_t)v->width * 4); continue; }
-        for (int x = 0; x < v->width; x++) { d[x * 4] = d[x * 4 + 1] = d[x * 4 + 2] = s[x]; d[x * 4 + 3] = 255; }
+        if (bpp == 4) {
+            memcpy(d, s, (size_t)v->width * 4);
+            continue;
+        }
+        for (int x = 0; x < v->width; x++) {
+            d[x * 4] = d[x * 4 + 1] = d[x * 4 + 2] = s[x];
+            d[x * 4 + 3] = 255;
+        }
     }
     return true;
 }
 
-static void make_request(const runner *k, ie_task task, const ie_image *in, const uint8_t *mask, bool wrap, int scale, ie_infer_request *q) {
+static void make_request(const runner *k, ie_task task, const ie_image *in, const uint8_t *mask, bool wrap, int scale,
+                         ie_infer_request *q) {
     memset(q, 0, sizeof *q);
     q->struct_size = sizeof *q;
     q->task = task;
-    q->input.width = in->w; q->input.height = in->h;
-    q->input.stride = in->w * 4; q->input.format = IE_FMT_RGBA8;
+    q->input.width = in->w;
+    q->input.height = in->h;
+    q->input.stride = in->w * 4;
+    q->input.format = IE_FMT_RGBA8;
     q->input.data = in->px;
     if (mask) {
-        q->mask.width = in->w; q->mask.height = in->h;
-        q->mask.stride = in->w; q->mask.format = IE_FMT_A8;
+        q->mask.width = in->w;
+        q->mask.height = in->h;
+        q->mask.stride = in->w;
+        q->mask.format = IE_FMT_A8;
         q->mask.data = (void *)(uintptr_t)mask;
     }
     q->prompt = k->r->prompt;
@@ -83,7 +103,8 @@ static void make_request(const runner *k, ie_task task, const ie_image *in, cons
     q->param_count = k->r->param_count;
 }
 
-static bool invoke(runner *k, ie_task task, const ie_image *in, const uint8_t *mask, bool wrap, int scale, outputs *out) {
+static bool invoke(runner *k, ie_task task, const ie_image *in, const uint8_t *mask, bool wrap, int scale,
+                   outputs *out) {
     ie_infer_request q;
     const ie_provider_vtbl *v = k->p->vtbl;
     memset(out, 0, sizeof *out);
@@ -96,9 +117,18 @@ static bool invoke(runner *k, ie_task task, const ie_image *in, const uint8_t *m
         ie_job_status st;
         memset(&st, 0, sizeof st);
         st.struct_size = sizeof st;
-        if (!v->poll(k->session, id, &st)) { fail(k, "The model lost track of the job."); break; }
-        if (st.state == IE_JOB_FAILED) { fail(k, st.error && st.error[0] ? st.error : "The model reported an unknown problem."); break; }
-        if (st.state == IE_JOB_CANCELLED) { fail(k, "Cancelled."); break; }
+        if (!v->poll(k->session, id, &st)) {
+            fail(k, "The model lost track of the job.");
+            break;
+        }
+        if (st.state == IE_JOB_FAILED) {
+            fail(k, st.error && st.error[0] ? st.error : "The model reported an unknown problem.");
+            break;
+        }
+        if (st.state == IE_JOB_CANCELLED) {
+            fail(k, "Cancelled.");
+            break;
+        }
         if (st.state == IE_JOB_DONE) {
             ok = st.output_count > 0;
             for (uint32_t i = 0; ok && i < st.output_count && i < IE_RUN_MAX_OUTPUTS; i++) {
@@ -109,11 +139,18 @@ static bool invoke(runner *k, ie_task task, const ie_image *in, const uint8_t *m
             if (!ok) fail(k, "The model returned no usable image.");
             break;
         }
-        if (!tell(k, st.progress)) { v->cancel(k->session, id); fail(k, "Cancelled."); break; }
+        if (!tell(k, st.progress)) {
+            v->cancel(k->session, id);
+            fail(k, "Cancelled.");
+            break;
+        }
         ie_sleep_ms(wait);
     }
     v->release(k->session, id);
-    if (!ok) { outputs_free(out); return false; }
+    if (!ok) {
+        outputs_free(out);
+        return false;
+    }
     k->call++;
     return tell(k, 0.0f) || (outputs_free(out), fail(k, "Cancelled."));
 }
@@ -121,7 +158,8 @@ static bool invoke(runner *k, ie_task task, const ie_image *in, const uint8_t *m
 /* ---- geometry ---- */
 
 static void fit_size(int w, int h, int most, int *sw, int *sh) {
-    *sw = w; *sh = h;
+    *sw = w;
+    *sh = h;
     if (most <= 0 || (w <= most && h <= most)) return;
     const double f = (double)most / maxi(w, h);
     *sw = maxi(1, mini(most, (int)(w * f + 0.5)));
@@ -129,7 +167,9 @@ static void fit_size(int w, int h, int most, int *sw, int *sh) {
 }
 
 static bool mask_bounds(const uint8_t *m, int w, int h, int box[4]) {
-    box[0] = w; box[1] = h; box[2] = box[3] = -1;
+    box[0] = w;
+    box[1] = h;
+    box[2] = box[3] = -1;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
             if (m[(size_t)y * (size_t)w + (size_t)x]) {
@@ -146,11 +186,21 @@ static void widen(int lo, int hi, int size, bool wrap, int *pos, int *len) {
     const int n = hi - lo + 1, pad = maxi(64, mini(512, n / 2)), want = maxi(512, n + 2 * pad);
     int a = lo - (want - n) / 2, b = a + want;
     if (!wrap) {
-        if (a < 0) { b -= a; a = 0; }
-        if (b > size) { a -= b - size; b = size; }
+        if (a < 0) {
+            b -= a;
+            a = 0;
+        }
+        if (b > size) {
+            a -= b - size;
+            b = size;
+        }
         if (a < 0) a = 0;
-    } else if (want > size + 2 * pad) { a = lo - pad; b = mini(hi + 1 + pad, a + size + 2 * pad); }
-    *pos = a; *len = b - a;
+    } else if (want > size + 2 * pad) {
+        a = lo - pad;
+        b = mini(hi + 1 + pad, a + size + 2 * pad);
+    }
+    *pos = a;
+    *len = b - a;
 }
 
 static window find_window(const ie_model_info *m, const int box[4], int w, int h, bool wrap) {
@@ -169,7 +219,8 @@ static bool inpaint(runner *k, ie_task task, const ie_image *src, const uint8_t 
     const window v = find_window(k->m, box, src->w, src->h, wrap);
     const size_t wn = (size_t)v.w * (size_t)v.h;
     ie_image win = { 0, 0, NULL }, sent = { 0, 0, NULL }, back = { 0, 0, NULL };
-    uint8_t *wmask = (uint8_t *)malloc(wn), *soft = (uint8_t *)malloc(wn), *smask = (uint8_t *)malloc((size_t)v.sw * (size_t)v.sh);
+    uint8_t *wmask = (uint8_t *)malloc(wn), *soft = (uint8_t *)malloc(wn),
+            *smask = (uint8_t *)malloc((size_t)v.sw * (size_t)v.sh);
     bool *was_clear = (bool *)calloc(wn, sizeof(bool));
     outputs o;
     memset(&o, 0, sizeof o);
@@ -200,16 +251,24 @@ static bool inpaint(runner *k, ie_task task, const ie_image *src, const uint8_t 
                 const size_t i = (size_t)(box[1] - v.y + y) * (size_t)v.w + (size_t)(box[0] - v.x + x);
                 uint8_t *d = out->image.px + ((size_t)y * (size_t)bw + (size_t)x) * 4;
                 const uint8_t a = was_clear[i] ? wmask[i] : soft[i];
-                if (!a) continue;       /* outside the mask nothing changes */
+                if (!a) continue; /* outside the mask nothing changes */
                 memcpy(d, back.px + i * 4, 3);
                 d[3] = a;
             }
-        out->x = box[0]; out->y = box[1];
-        out->name = task == IE_TASK_OUTPAINT ? "Filled area" : task == IE_TASK_FILTER ? "Restyled area" : "Inpainted area";
+        out->x = box[0];
+        out->y = box[1];
+        out->name = task == IE_TASK_OUTPAINT ? "Filled area"
+                    : task == IE_TASK_FILTER ? "Restyled area"
+                                             : "Inpainted area";
     }
     outputs_free(&o);
-    ie_image_free(&win); ie_image_free(&sent); ie_image_free(&back);
-    free(wmask); free(soft); free(smask); free(was_clear);
+    ie_image_free(&win);
+    ie_image_free(&sent);
+    ie_image_free(&back);
+    free(wmask);
+    free(soft);
+    free(smask);
+    free(was_clear);
     return ok;
 }
 
@@ -240,17 +299,26 @@ static bool seamless(runner *k, ie_run_output *out) {
     for (int pass = 0; ok && pass < 3; pass++) {
         /* Seams now cross at (cx, cy); pass 1 looks at the gap of the upright
          * arm, pass 2 at the gap of the level one. */
-        if (!(ok = ie_image_roll(&next, &cur, shift[pass][0], shift[pass][1]))) { no_memory(k); break; }
-        ie_image_free(&cur); cur = next; memset(&next, 0, sizeof next);
-        sx = (sx + shift[pass][0]) % w; sy = (sy + shift[pass][1]) % h;
+        if (!(ok = ie_image_roll(&next, &cur, shift[pass][0], shift[pass][1]))) {
+            no_memory(k);
+            break;
+        }
+        ie_image_free(&cur);
+        cur = next;
+        memset(&next, 0, sizeof next);
+        sx = (sx + shift[pass][0]) % w;
+        sy = (sy + shift[pass][1]) % h;
         const int cx = pass == 2 ? w / 2 : sx, cy = pass == 0 ? sy : pass == 1 ? h / 2 : sy;
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {
                 const int dx = abs(x - cx), dy = abs(y - cy);
                 bool on;
-                if (pass == 0) on = (dx < band && y >= gap && y < h - gap) || (dy < band && x >= gap && x < w - gap);
-                else if (pass == 1) on = dx < band && dy < gap + band / 2;
-                else on = dy < band && dx < gap + band / 2;
+                if (pass == 0)
+                    on = (dx < band && y >= gap && y < h - gap) || (dy < band && x >= gap && x < w - gap);
+                else if (pass == 1)
+                    on = dx < band && dy < gap + band / 2;
+                else
+                    on = dy < band && dx < gap + band / 2;
                 mask[(size_t)y * (size_t)w + (size_t)x] = on ? 255 : 0;
             }
         ie_run_output patch;
@@ -286,7 +354,11 @@ static bool upscale(runner *k, ie_run_output *out) {
     bool ok = ie_image_copy(&flat, in) && ie_image_fill_holes(&flat, NULL);
     if (!ok) no_memory(k);
     if (ok && in_one_piece(k->m, w, h, wrap)) {
-        if ((ok = invoke(k, IE_TASK_UPSCALE, &flat, NULL, wrap, native, &o))) { big = o.im[0]; memset(&o.im[0], 0, sizeof o.im[0]); outputs_free(&o); }
+        if ((ok = invoke(k, IE_TASK_UPSCALE, &flat, NULL, wrap, native, &o))) {
+            big = o.im[0];
+            memset(&o.im[0], 0, sizeof o.im[0]);
+            outputs_free(&o);
+        }
     } else if (ok) {
         const int core = k->m->max_input_size > 0 ? tile_core(k->m) : whole_core(w, h);
         const int ov = k->m->max_input_size > 0 ? (k->m->max_input_size - core) / 2 : OVERLAP;
@@ -295,13 +367,22 @@ static bool upscale(runner *k, ie_run_output *out) {
             for (int tx = 0; ok && tx < w; tx += core) {
                 /* The tile and a border it shares with its neighbours. */
                 int x0 = tx - ov, y0 = ty - ov, x1 = mini(tx + core, w) + ov, y1 = mini(ty + core, h) + ov;
-                if (!wrap) { x0 = maxi(x0, 0); y0 = maxi(y0, 0); x1 = mini(x1, w); y1 = mini(y1, h); }
+                if (!wrap) {
+                    x0 = maxi(x0, 0);
+                    y0 = maxi(y0, 0);
+                    x1 = mini(x1, w);
+                    y1 = mini(y1, h);
+                }
                 ie_image tile, part = { 0, 0, NULL };
-                if (!(ok = ie_image_window(&tile, &flat, x0, y0, x1 - x0, y1 - y0, wrap))) { no_memory(k); break; }
+                if (!(ok = ie_image_window(&tile, &flat, x0, y0, x1 - x0, y1 - y0, wrap))) {
+                    no_memory(k);
+                    break;
+                }
                 ok = invoke(k, IE_TASK_UPSCALE, &tile, NULL, false, native, &o);
                 ie_image_free(&tile);
                 if (!ok) break;
-                if (!(ok = ie_image_resize(&part, &o.im[0], (x1 - x0) * native, (y1 - y0) * native, false))) no_memory(k);
+                if (!(ok = ie_image_resize(&part, &o.im[0], (x1 - x0) * native, (y1 - y0) * native, false)))
+                    no_memory(k);
                 outputs_free(&o);
                 const int ramp = 2 * ov * native;
                 for (int y = 0; ok && y < part.h; y++) {
@@ -314,36 +395,44 @@ static bool upscale(runner *k, ie_run_output *out) {
                         const float a = ay * (tx > 0 && x < ramp ? ((float)x + 0.5f) / (float)ramp : 1.0f);
                         const uint8_t *s = part.px + ((size_t)y * (size_t)part.w + (size_t)x) * 4;
                         uint8_t *d = big.px + ((size_t)gy * (size_t)big.w + (size_t)gx) * 4;
-                        for (int c = 0; c < 4; c++) d[c] = (uint8_t)((float)d[c] + ((float)s[c] - (float)d[c]) * a + 0.5f);
+                        for (int c = 0; c < 4; c++)
+                            d[c] = (uint8_t)((float)d[c] + ((float)s[c] - (float)d[c]) * a + 0.5f);
                     }
                 }
                 ie_image_free(&part);
             }
     }
     if (ok && !(ok = ie_image_resize(&out->image, &big, w * want, h * want, wrap))) no_memory(k);
-    if (ok && clear) {          /* models see no transparency, so scale that apart */
+    if (ok && clear) { /* models see no transparency, so scale that apart */
         ie_image al;
         if ((ok = ie_image_resize(&al, in, w * want, h * want, wrap))) {
             for (size_t i = 0; i < (size_t)al.w * (size_t)al.h; i++) out->image.px[i * 4 + 3] = al.px[i * 4 + 3];
             ie_image_free(&al);
-        } else no_memory(k);
+        } else
+            no_memory(k);
     }
     out->name = "Upscaled";
-    ie_image_free(&flat); ie_image_free(&big);
+    ie_image_free(&flat);
+    ie_image_free(&big);
     return ok;
 }
 
 /* Tasks where the model sees the whole image, shrunk if it has to be. */
 static bool whole(runner *k, ie_run_result *res) {
-    static const char *const MAPS[] = { "Height map", "Normal map", "Roughness map", "Metallic map", "Ambient occlusion map", "Albedo map" };
+    static const char *const MAPS[] = {
+        "Height map", "Normal map", "Roughness map", "Metallic map", "Ambient occlusion map", "Albedo map"
+    };
     const ie_run_request *r = k->r;
     const ie_image *in = &r->input;
     ie_image flat = { 0, 0, NULL }, sent = { 0, 0, NULL };
     outputs o;
     int sw, sh;
     fit_size(in->w, in->h, k->m->max_input_size, &sw, &sh);
-    if (r->task == IE_TASK_TEXT_TO_IMAGE) { sent.w = sw; sent.h = sh; }
-    else if (!ie_image_copy(&flat, in) || !ie_image_fill_holes(&flat, NULL) || !ie_image_resize(&sent, &flat, sw, sh, r->wrap)) {
+    if (r->task == IE_TASK_TEXT_TO_IMAGE) {
+        sent.w = sw;
+        sent.h = sh;
+    } else if (!ie_image_copy(&flat, in) || !ie_image_fill_holes(&flat, NULL) ||
+               !ie_image_resize(&sent, &flat, sw, sh, r->wrap)) {
         ie_image_free(&flat);
         return no_memory(k);
     }
@@ -352,14 +441,21 @@ static bool whole(runner *k, ie_run_result *res) {
     for (int i = 0; ok && i < o.count; i++) {
         ie_run_output *t = &res->out[res->count];
         ie_image *g = &o.im[i];
-        if (r->task == IE_TASK_TEXT_TO_IMAGE) {     /* keep its proportions and cover the canvas */
+        if (r->task == IE_TASK_TEXT_TO_IMAGE) { /* keep its proportions and cover the canvas */
             const double f = (double)in->w / g->w > (double)in->h / g->h ? (double)in->w / g->w : (double)in->h / g->h;
             const int gw = maxi(in->w, (int)(g->w * f + 0.5)), gh = maxi(in->h, (int)(g->h * f + 0.5));
             ie_image full;
             ok = ie_image_resize(&full, g, gw, gh, r->wrap);
-            if (ok) { ok = ie_image_window(&t->image, &full, (gw - in->w) / 2, (gh - in->h) / 2, in->w, in->h, false); ie_image_free(&full); }
-        } else ok = ie_image_resize(&t->image, g, in->w, in->h, r->wrap);
-        if (!ok) { no_memory(k); break; }
+            if (ok) {
+                ok = ie_image_window(&t->image, &full, (gw - in->w) / 2, (gh - in->h) / 2, in->w, in->h, false);
+                ie_image_free(&full);
+            }
+        } else
+            ok = ie_image_resize(&t->image, g, in->w, in->h, r->wrap);
+        if (!ok) {
+            no_memory(k);
+            break;
+        }
         res->count++;
         const size_t n = (size_t)in->w * (size_t)in->h;
         switch (r->task) {
@@ -378,9 +474,10 @@ static bool whole(runner *k, ie_run_result *res) {
         case IE_TASK_SEAMLESS: t->name = "Seamless texture"; break;
         default: t->name = "Restyled image"; break;
         }
-        if (r->task == IE_TASK_FILTER)              /* what was transparent stays so */
-            for (size_t p = 0; p < n; p++) if (in->px[p * 4 + 3] < t->image.px[p * 4 + 3]) t->image.px[p * 4 + 3] = in->px[p * 4 + 3];
-        if (r->task != IE_TASK_PBR_MAPS) break;     /* one picture is enough */
+        if (r->task == IE_TASK_FILTER) /* what was transparent stays so */
+            for (size_t p = 0; p < n; p++)
+                if (in->px[p * 4 + 3] < t->image.px[p * 4 + 3]) t->image.px[p * 4 + 3] = in->px[p * 4 + 3];
+        if (r->task != IE_TASK_PBR_MAPS) break; /* one picture is enough */
     }
     ie_image_free(&flat);
     outputs_free(&o);
@@ -391,15 +488,20 @@ static bool whole(runner *k, ie_run_result *res) {
 
 static bool check(const ie_model_info *m, const ie_run_request *r, char *err, size_t errlen) {
     const char *why = NULL;
-    if (!ie_run_supports(m, r->task)) why = "This model cannot do that.";
-    else if (r->task == IE_TASK_TEXT_TO_IMAGE ? !ie_doc_size_ok(r->input.w, r->input.h) : !r->input.px) why = "There is no image to work on.";
-    else if (r->task == IE_TASK_UPSCALE && (r->scale < 2 || r->scale > 8)) why = "The scale has to be between 2 and 8.";
-    else if (r->task == IE_TASK_UPSCALE && !ie_doc_size_ok((int64_t)r->input.w * r->scale, (int64_t)r->input.h * r->scale))
+    if (!ie_run_supports(m, r->task))
+        why = "This model cannot do that.";
+    else if (r->task == IE_TASK_TEXT_TO_IMAGE ? !ie_doc_size_ok(r->input.w, r->input.h) : !r->input.px)
+        why = "There is no image to work on.";
+    else if (r->task == IE_TASK_UPSCALE && (r->scale < 2 || r->scale > 8))
+        why = "The scale has to be between 2 and 8.";
+    else if (r->task == IE_TASK_UPSCALE &&
+             !ie_doc_size_ok((int64_t)r->input.w * r->scale, (int64_t)r->input.h * r->scale))
         why = "The result would be larger than an image can be. Choose a smaller scale.";
     else if (r->task == IE_TASK_UPSCALE && m->native_scale > r->scale &&
              (int64_t)r->input.w * m->native_scale * r->input.h * m->native_scale > (int64_t)IE_DOC_MAX_PIXELS * 2)
         why = "The image is too large for this model.";
-    else if ((r->task == IE_TASK_INPAINT) && !r->mask) why = "Paint a mask over the area to change first.";
+    else if ((r->task == IE_TASK_INPAINT) && !r->mask)
+        why = "Paint a mask over the area to change first.";
     if (why) snprintf(err, errlen, "%s", why);
     return !why;
 }
@@ -419,29 +521,40 @@ bool ie_run_make_plan(const ie_provider *p, void *session, const ie_model_info *
     memset(plan, 0, sizeof *plan);
     if (!check(m, r, err, errlen)) return false;
     const int w = r->input.w, h = r->input.h;
-    ie_image one = { w, h, NULL };          /* size of one request */
+    ie_image one = { w, h, NULL }; /* size of one request */
     ie_task task = r->task;
     int scale = 0;
     plan->calls = 1;
-    plan->w = plan->out_w = w; plan->h = plan->out_h = h;
+    plan->w = plan->out_w = w;
+    plan->h = plan->out_h = h;
     if (task == IE_TASK_OUTPAINT || (r->mask && (task == IE_TASK_INPAINT || task == IE_TASK_FILTER))) {
         uint8_t *made = task == IE_TASK_OUTPAINT ? outpaint_mask(r) : NULL;
         int box[4];
-        if (task == IE_TASK_OUTPAINT && !made) { snprintf(err, errlen, "Out of memory."); return false; }
+        if (task == IE_TASK_OUTPAINT && !made) {
+            snprintf(err, errlen, "Out of memory.");
+            return false;
+        }
         const bool any = mask_bounds(made ? made : r->mask, w, h, box);
         free(made);
         if (!any) {
-            snprintf(err, errlen, "%s", task == IE_TASK_OUTPAINT ? "There are no transparent areas to fill." : "The mask is empty.");
+            snprintf(err, errlen, "%s",
+                     task == IE_TASK_OUTPAINT ? "There are no transparent areas to fill." : "The mask is empty.");
             return false;
         }
         const window v = find_window(m, box, w, h, r->wrap);
-        plan->x = v.x; plan->y = v.y; plan->w = v.w; plan->h = v.h;
-        plan->out_w = box[2] - box[0] + 1; plan->out_h = box[3] - box[1] + 1;
-        one.w = v.sw; one.h = v.sh;
+        plan->x = v.x;
+        plan->y = v.y;
+        plan->w = v.w;
+        plan->h = v.h;
+        plan->out_w = box[2] - box[0] + 1;
+        plan->out_h = box[3] - box[1] + 1;
+        one.w = v.sw;
+        one.h = v.sh;
         if (!(m->task_mask & (uint32_t)task)) task = IE_TASK_INPAINT;
     } else if (task == IE_TASK_UPSCALE) {
         scale = m->native_scale > 0 ? m->native_scale : r->scale;
-        plan->out_w = w * r->scale; plan->out_h = h * r->scale;
+        plan->out_w = w * r->scale;
+        plan->out_h = h * r->scale;
         if (!in_one_piece(m, w, h, r->wrap)) {
             const int core = m->max_input_size > 0 ? tile_core(m) : whole_core(w, h);
             plan->calls = tiles_along(w, core) * tiles_along(h, core);
@@ -449,7 +562,10 @@ bool ie_run_make_plan(const ie_provider *p, void *session, const ie_model_info *
             one.h = mini(h, m->max_input_size > 0 ? m->max_input_size : h);
         }
     } else {
-        if (task == IE_TASK_SEAMLESS && !(m->task_mask & IE_TASK_SEAMLESS)) { task = IE_TASK_INPAINT; plan->calls = 3; }
+        if (task == IE_TASK_SEAMLESS && !(m->task_mask & IE_TASK_SEAMLESS)) {
+            task = IE_TASK_INPAINT;
+            plan->calls = 3;
+        }
         fit_size(w, h, m->max_input_size, &one.w, &one.h);
     }
     runner k = { p, session, m, r, NULL, NULL, 0, 1, err, errlen };

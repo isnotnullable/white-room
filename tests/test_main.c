@@ -13,8 +13,14 @@
 #include <string.h>
 
 static int g_failed = 0, g_checks = 0;
-#define CHECK(cond) do { g_checks++; if (!(cond)) { g_failed++; \
-    fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        g_checks++;                                                                                                    \
+        if (!(cond)) {                                                                                                 \
+            g_failed++;                                                                                                \
+            fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond);                                   \
+        }                                                                                                              \
+    } while (0)
 #define NEAR(a, b, eps) (fabs((double)(a) - (double)(b)) <= (eps))
 
 static void test_store_basic(void) {
@@ -51,7 +57,7 @@ static void test_copy_on_write(void) {
     ie_tile *snap = ie_tile_ref((ie_tile *)ie_tile_store_get(s, ie_key(0, 1, 1)));
     CHECK(ie_tile_refcount(snap) == 2);
     uint8_t *q = (uint8_t *)ie_tile_store_write(s, ie_key(0, 1, 1));
-    CHECK(q != p);                                  /* cloned */
+    CHECK(q != p); /* cloned */
     q[5] = 20;
     CHECK(((const uint8_t *)ie_tile_data(snap))[5] == 10);
     CHECK(ie_tile_refcount(snap) == 1);
@@ -61,12 +67,23 @@ static void test_copy_on_write(void) {
 
 static void fill_rgba8(ie_tile_store *s, ie_tile_key k, uint8_t r, uint8_t g, uint8_t b, uint8_t a, ie_undo *u) {
     uint8_t *p = (uint8_t *)ie_undo_write_tile(u, s, k);
-    for (size_t i = 0; i < IE_TILE_PIXELS; i++) { p[i*4] = r; p[i*4+1] = g; p[i*4+2] = b; p[i*4+3] = a; }
+    for (size_t i = 0; i < IE_TILE_PIXELS; i++) {
+        p[i * 4] = r;
+        p[i * 4 + 1] = g;
+        p[i * 4 + 2] = b;
+        p[i * 4 + 3] = a;
+    }
 }
 
 static int g_layer_count = 0;
-static void cmd_add(void *d)    { (void)d; g_layer_count++; }
-static void cmd_remove(void *d) { (void)d; g_layer_count--; }
+static void cmd_add(void *d) {
+    (void)d;
+    g_layer_count++;
+}
+static void cmd_remove(void *d) {
+    (void)d;
+    g_layer_count--;
+}
 
 static void test_undo(void) {
     ie_tile_store *s = ie_tile_store_new(IE_FMT_RGBA8);
@@ -79,14 +96,14 @@ static void test_undo(void) {
 
     ie_undo_begin(u, "Fill green + new tile + add layer");
     fill_rgba8(s, k, 0, 255, 0, 255, u);
-    fill_rgba8(s, k, 0, 254, 0, 255, u);           /* same key twice: one entry */
+    fill_rgba8(s, k, 0, 254, 0, 255, u); /* same key twice: one entry */
     fill_rgba8(s, k2, 1, 2, 3, 4, u);
     static const ie_undo_command add = { cmd_add, cmd_remove, NULL };
     cmd_add(NULL);
     ie_undo_record_command(u, &add, NULL);
     ie_undo_end(u);
 
-    ie_undo_begin(u, "Nothing");                   /* empty: dropped */
+    ie_undo_begin(u, "Nothing"); /* empty: dropped */
     ie_undo_end(u);
 
     CHECK(ie_undo_depth(u) == 2);
@@ -129,7 +146,7 @@ static void test_lod(void) {
     for (size_t i = 0; i < IE_TILE_PIXELS * 4; i++) p[i] = 1.0f;
     CHECK(ie_tile_store_build_parent(s, ie_key(0, 1, 1)));
     const float *q = (const float *)ie_tile_data(ie_tile_store_get(s, ie_key(0, 1, 1)));
-    CHECK(q[3] == 1.0f);                                         /* top-left quadrant */
+    CHECK(q[3] == 1.0f); /* top-left quadrant */
     CHECK(q[((size_t)(IE_TILE_SIZE - 1) * IE_TILE_SIZE + (IE_TILE_SIZE - 1)) * 4 + 3] == 0.0f);
     /* Children gone -> parent removed. */
     ie_tile_unref(ie_tile_store_swap(s, ie_key(1, 2, 2), NULL));
@@ -144,7 +161,7 @@ static void test_composite(void) {
         CHECK(NEAR(ie_linear_to_srgb(ie_srgb_to_linear(v)), v, 1e-5));
     }
     float dst[4] = { 0.2f, 0.2f, 0.2f, 1.0f };
-    const float src[4] = { 0.4f, 0.0f, 0.0f, 0.5f };      /* premultiplied */
+    const float src[4] = { 0.4f, 0.0f, 0.0f, 0.5f }; /* premultiplied */
     ie_composite_span(dst, src, 1, IE_BLEND_NORMAL, 1.0f);
     CHECK(NEAR(dst[0], 0.5f, 1e-6) && NEAR(dst[1], 0.1f, 1e-6) && NEAR(dst[3], 1.0f, 1e-6));
 
@@ -163,7 +180,8 @@ static void test_composite(void) {
     }
 
     const uint8_t px[8] = { 255, 128, 0, 255, 10, 20, 30, 0 };
-    float f[8]; uint8_t back[8];
+    float f[8];
+    uint8_t back[8];
     ie_rgba8_to_f32(f, px, 2);
     ie_f32_to_rgba8(back, f, 2);
     CHECK(memcmp(back, px, 4) == 0);
@@ -200,13 +218,18 @@ static void test_coords(void) {
 static void test_plugin(const char *path) {
     ie_dynlib *lib = ie_dynlib_open(path);
     CHECK(lib != NULL);
-    if (!lib) { fprintf(stderr, "dlopen %s: %s\n", path, ie_dynlib_error()); return; }
+    if (!lib) {
+        fprintf(stderr, "dlopen %s: %s\n", path, ie_dynlib_error());
+        return;
+    }
     ie_plugin_entry_fn entry = (ie_plugin_entry_fn)(uintptr_t)ie_dynlib_symbol(lib, IE_PLUGIN_ENTRY_SYMBOL);
     CHECK(entry != NULL);
     ie_provider prov;
     CHECK(entry && entry(IE_PLUGIN_API_VERSION, &prov));
     CHECK(prov.vtbl->model_count(prov.self) == 1);
-    ie_model_info info; memset(&info, 0, sizeof info); info.struct_size = sizeof info;
+    ie_model_info info;
+    memset(&info, 0, sizeof info);
+    info.struct_size = sizeof info;
     CHECK(prov.vtbl->model_info(prov.self, 0, &info));
     CHECK(info.task_mask & IE_TASK_PBR_MAPS);
     CHECK(info.kind == IE_KIND_LOCAL_OPEN);
@@ -220,28 +243,42 @@ static void test_plugin(const char *path) {
 
     enum { W = 8, Hh = 8 };
     uint8_t img[W * Hh * 4];
-    for (int i = 0; i < W * Hh; i++) { img[i*4] = img[i*4+1] = img[i*4+2] = 100; img[i*4+3] = 255; }
+    for (int i = 0; i < W * Hh; i++) {
+        img[i * 4] = img[i * 4 + 1] = img[i * 4 + 2] = 100;
+        img[i * 4 + 3] = 255;
+    }
     /* A bright column at x = 4 creates slopes on either side. */
-    for (int y = 0; y < Hh; y++) { uint8_t *q = img + (y * W + 4) * 4; q[0] = q[1] = q[2] = 255; }
+    for (int y = 0; y < Hh; y++) {
+        uint8_t *q = img + (y * W + 4) * 4;
+        q[0] = q[1] = q[2] = 255;
+    }
 
-    ie_infer_request req; memset(&req, 0, sizeof req);
+    ie_infer_request req;
+    memset(&req, 0, sizeof req);
     req.struct_size = sizeof req;
     req.task = IE_TASK_PBR_MAPS;
-    req.input.width = W; req.input.height = Hh; req.input.stride = W * 4;
-    req.input.format = IE_FMT_RGBA8; req.input.data = img;
+    req.input.width = W;
+    req.input.height = Hh;
+    req.input.stride = W * 4;
+    req.input.format = IE_FMT_RGBA8;
+    req.input.data = img;
     req.wrap_edges = 1;
-    ie_cost_estimate cost; memset(&cost, 0, sizeof cost); cost.struct_size = sizeof cost;
+    ie_cost_estimate cost;
+    memset(&cost, 0, sizeof cost);
+    cost.struct_size = sizeof cost;
     CHECK(prov.vtbl->estimate(sess, &req, &cost) && cost.amount == 0.0 && cost.currency == NULL);
     ie_job_id job = prov.vtbl->submit(sess, &req);
     CHECK(job != 0);
-    ie_job_status st; memset(&st, 0, sizeof st); st.struct_size = sizeof st;
+    ie_job_status st;
+    memset(&st, 0, sizeof st);
+    st.struct_size = sizeof st;
     CHECK(prov.vtbl->poll(sess, job, &st));
     CHECK(st.state == IE_JOB_DONE && st.output_count == 2);
     if (st.state == IE_JOB_DONE) {
         const uint8_t *n = (const uint8_t *)st.outputs[1].data;
-        const uint8_t *flat = n + (0 * W + 1) * 4;        /* x=1: far from the ridge */
+        const uint8_t *flat = n + (0 * W + 1) * 4; /* x=1: far from the ridge */
         CHECK(flat[0] == 128 && flat[1] == 128 && flat[2] == 255);
-        const uint8_t *left = n + (0 * W + 3) * 4;        /* rising toward +x: normal tilts to -x */
+        const uint8_t *left = n + (0 * W + 3) * 4; /* rising toward +x: normal tilts to -x */
         const uint8_t *right = n + (0 * W + 5) * 4;
         CHECK(left[0] < 128 && right[0] > 128);
     }
@@ -287,7 +324,7 @@ int main(int argc, char **argv) {
     test_coords();
     test_16bit();
     if (argc > 1) test_plugin(argv[1]);
-    CHECK(ie_tile_live_count() == 0);                 /* no leaked tiles */
+    CHECK(ie_tile_live_count() == 0); /* no leaked tiles */
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

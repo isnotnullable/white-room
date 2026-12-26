@@ -11,11 +11,11 @@ extern "C" {
 #endif
 
 typedef struct ie_image {
-    int      w, h;
-    uint8_t *px;                /* malloc'd, w * h * 4 bytes */
+    int w, h;
+    uint8_t *px; /* malloc'd, w * h * 4 bytes */
 } ie_image;
 
-bool ie_image_alloc(ie_image *im, int w, int h);            /* zero-filled; false on bad size or memory */
+bool ie_image_alloc(ie_image *im, int w, int h); /* zero-filled; false on bad size or memory */
 void ie_image_free(ie_image *im);
 bool ie_image_copy(ie_image *dst, const ie_image *src);
 

@@ -14,55 +14,67 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct before {         /* one per document tile and painted layer */
-    ie_tile *base;              /* pixels before the stroke, NULL = empty */
-    bool     used;              /* recorded in the undo transaction */
+typedef struct before { /* one per document tile and painted layer */
+    ie_tile *base;      /* pixels before the stroke, NULL = empty */
+    bool used;          /* recorded in the undo transaction */
 } before;
 
-typedef struct painted {        /* a layer the stroke paints on */
+typedef struct painted { /* a layer the stroke paints on */
     ie_tile_store *store;
-    ie_channel     channel;
-    uint8_t        rgb[3];
-    before        *tiles;       /* NULL in infinite documents */
+    ie_channel channel;
+    uint8_t rgb[3];
+    before *tiles; /* NULL in infinite documents */
 } painted;
 
-typedef struct touched {        /* one per document tile */
-    ie_tile *cover;             /* A16 coverage */
-    ie_tile *work;              /* for retouch.c, or NULL */
-    int      x0, y0, x1, y1;    /* dirty rectangle in the tile; x0 >= x1 = clean */
+typedef struct touched { /* one per document tile */
+    ie_tile *cover;      /* A16 coverage */
+    ie_tile *work;       /* for retouch.c, or NULL */
+    int x0, y0, x1, y1;  /* dirty rectangle in the tile; x0 >= x1 = clean */
 } touched;
 
-typedef struct pt { double x, y; float p; } pt;
+typedef struct pt {
+    double x, y;
+    float p;
+} pt;
 
 struct stroke {
-    ie_brush       brush;
-    painted        on[IE_CH_COUNT + 1];     /* the active layer comes first */
-    int            count;       /* layers in on[] */
-    bool           covered;     /* the caller supplies the coverage */
-    bool           mask;        /* on[0].store is a mask: A8, how much is hidden */
-    touched       *tiles;
-    pt             prev, mid;   /* last input point, end of the drawn curve */
-    pt             last_dab;
-    double         carry;       /* distance travelled since the last dab */
-    int            points;
-    double         sx, sy;      /* added to every input point */
-    double         x0, y0, x1, y1;   /* input is held inside this */
-    space_paint   *space;       /* infinite documents, instead of tiles */
-    ie_brush_mode  mode;        /* brush.mode, but known from the start of a heal */
-    float          opacity;     /* heal: brush.opacity is that of the preview until the end */
-    smudge        *finger;
-    bool           down;        /* the finger has a patch */
-    double         bx0, by0, bx1, by1;   /* heal: around all dabs */
+    ie_brush brush;
+    painted on[IE_CH_COUNT + 1]; /* the active layer comes first */
+    int count;                   /* layers in on[] */
+    bool covered;                /* the caller supplies the coverage */
+    bool mask;                   /* on[0].store is a mask: A8, how much is hidden */
+    touched *tiles;
+    pt prev, mid; /* last input point, end of the drawn curve */
+    pt last_dab;
+    double carry; /* distance travelled since the last dab */
+    int points;
+    double sx, sy;         /* added to every input point */
+    double x0, y0, x1, y1; /* input is held inside this */
+    space_paint *space;    /* infinite documents, instead of tiles */
+    ie_brush_mode mode;    /* brush.mode, but known from the start of a heal */
+    float opacity;         /* heal: brush.opacity is that of the preview until the end */
+    smudge *finger;
+    bool down;                 /* the finger has a patch */
+    double bx0, by0, bx1, by1; /* heal: around all dabs */
 };
 
-typedef struct paint_ref { ie_doc *d; stroke *s; } paint_ref;
+typedef struct paint_ref {
+    ie_doc *d;
+    stroke *s;
+} paint_ref;
 
 static float clamp01(float v) { return v >= 0.0f ? (v > 1.0f ? 1.0f : v) : 0.0f; }
 
 bool ie_doc_in_stroke(const ie_doc *d) { return d->stroke != NULL; }
 
 static void grow(touched *t, int x0, int y0, int x1, int y1) {
-    if (t->x0 >= t->x1) { t->x0 = x0; t->y0 = y0; t->x1 = x1; t->y1 = y1; return; }
+    if (t->x0 >= t->x1) {
+        t->x0 = x0;
+        t->y0 = y0;
+        t->x1 = x1;
+        t->y1 = y1;
+        return;
+    }
     if (x0 < t->x0) t->x0 = x0;
     if (y0 < t->y0) t->y0 = y0;
     if (x1 > t->x1) t->x1 = x1;
@@ -80,7 +92,7 @@ static void dab_tile(uint16_t *cov, const dab *b, double ox, double oy, int ax, 
             if (q >= b->outer2) continue;
             uint16_t v = b->top;
             if (q > b->inner2) {
-                float k = (b->outer - sqrtf(q)) * b->band;            /* 0 at the rim */
+                float k = (b->outer - sqrtf(q)) * b->band; /* 0 at the rim */
                 k = k * k * (3.0f - 2.0f * k);
                 v = (uint16_t)(k * b->peak * 65535.0f + 0.5f);
             }
@@ -148,14 +160,21 @@ static void stamp(ie_doc *d, stroke *s, pt c) {
     const float pr = clamp01(c.p);
     float size = s->brush.size * (s->brush.pressure_size ? pr : 1.0f);
     float peak = s->brush.pressure_opacity ? pr : 1.0f;
-    if (size < 1.0f) { peak *= size * size; size = 1.0f; }   /* thinner than a pixel = fainter */
-    if (s->finger) { c.x = floor(c.x) + 0.5; c.y = floor(c.y) + 0.5; }     /* whole steps do not blur */
+    if (size < 1.0f) {
+        peak *= size * size;
+        size = 1.0f;
+    } /* thinner than a pixel = fainter */
+    if (s->finger) {
+        c.x = floor(c.x) + 0.5;
+        c.y = floor(c.y) + 0.5;
+    } /* whole steps do not blur */
     const float r = size * 0.5f;
     const float outer = r + 0.5f;
     float inner = r * s->brush.hardness;
-    if (inner > r - 0.5f) inner = r - 0.5f;                  /* always one antialiased pixel */
-    const dab b = { c.x, c.y, inner * inner, outer, outer * outer, 1.0f / (outer - inner), peak,
-                    (uint16_t)lrintf(peak * 65535.0f) };
+    if (inner > r - 0.5f) inner = r - 0.5f; /* always one antialiased pixel */
+    const dab b = {
+        c.x, c.y, inner * inner, outer, outer * outer, 1.0f / (outer - inner), peak, (uint16_t)lrintf(peak * 65535.0f)
+    };
     if (b.top == 0) return;
     if (s->mode == IE_BRUSH_HEAL) {
         if (b.x - outer < s->bx0) s->bx0 = b.x - outer;
@@ -168,11 +187,14 @@ static void stamp(ie_doc *d, stroke *s, pt c) {
         const retouch_host h = host_for(&ref);
         const bool first = !s->down;
         s->down = smudge_dab(&h, s->finger, &b) || s->down;
-        if (first) return;                               /* so far it only touches the picture */
+        if (first) return; /* so far it only touches the picture */
     }
-    if (s->space) dab_infinite(s, &b);
-    else if (d->wrap) dab_wrap(d, s, &b);
-    else dab_bounded(d, s, &b);
+    if (s->space)
+        dab_infinite(s, &b);
+    else if (d->wrap)
+        dab_wrap(d, s, &b);
+    else
+        dab_bounded(d, s, &b);
 }
 
 /* How much is hidden where paint of this colour ends up: light shows, dark hides. */
@@ -197,7 +219,10 @@ static void erase16(uint8_t *o, const uint8_t *b, float a) {
 
 void paint_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0, int y0, int x1, int y1) {
     const ie_brush *br = in->brush;
-    if (br->mode) { retouch_blend(in, out, base, x0, y0, x1, y1); return; }
+    if (br->mode) {
+        retouch_blend(in, out, base, x0, y0, x1, y1);
+        return;
+    }
     const float *lin = ie_srgb8_to_linear_table();
     const uint8_t *enc = ie_linear_to_srgb8_table();
     float cr = lin[br->rgb[0]], cg = lin[br->rgb[1]], cb = lin[br->rgb[2]];
@@ -215,30 +240,48 @@ void paint_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0, 
             if (deep) {
                 uint8_t *o = out + i * 8;
                 const uint8_t *b = base + i * 8;
-                if (in->colour) ie_channel_load(IE_CH_COLOUR, IE_FMT_RGBA16, ink, in->colour + (in->own_colour ? i : c) * 8, 1);
-                if (br->erase) erase16(o, b, a);
-                else if (a * ink[3] == 0.0f) memcpy(o, b, 8);
-                else mix16(IE_CH_COLOUR, o, b, ink, a);
+                if (in->colour)
+                    ie_channel_load(IE_CH_COLOUR, IE_FMT_RGBA16, ink, in->colour + (in->own_colour ? i : c) * 8, 1);
+                if (br->erase)
+                    erase16(o, b, a);
+                else if (a * ink[3] == 0.0f)
+                    memcpy(o, b, 8);
+                else
+                    mix16(IE_CH_COLOUR, o, b, ink, a);
                 continue;
             }
             if (in->colour) {
                 const uint8_t *p = in->colour + (in->own_colour ? i : c) * 4;
                 a *= (float)p[3] / 255.0f;
-                if (in->mask) to_hide = hides(p);
-                else { cr = lin[p[0]]; cg = lin[p[1]]; cb = lin[p[2]]; }
+                if (in->mask)
+                    to_hide = hides(p);
+                else {
+                    cr = lin[p[0]];
+                    cg = lin[p[1]];
+                    cb = lin[p[2]];
+                }
             }
-            if (in->mask) { out[i] = (uint8_t)lrintf((float)base[i] + (to_hide - (float)base[i]) * a); continue; }
+            if (in->mask) {
+                out[i] = (uint8_t)lrintf((float)base[i] + (to_hide - (float)base[i]) * a);
+                continue;
+            }
             uint8_t *o = out + i * 4;
             const uint8_t *b = base + i * 4;
             const float ab = (float)b[3] / 255.0f;
             if (br->erase) {
                 o[3] = (uint8_t)lrintf((float)b[3] * (1.0f - a));
-                if (o[3]) memcpy(o, b, 3); else memset(o, 0, 3);
+                if (o[3])
+                    memcpy(o, b, 3);
+                else
+                    memset(o, 0, 3);
                 continue;
             }
             const float kb = ab * (1.0f - a), ao = a + kb;
             const uint8_t oa = (uint8_t)lrintf(ao * 255.0f);
-            if (oa == 0 || a == 0.0f) { memcpy(o, b, 4); continue; }
+            if (oa == 0 || a == 0.0f) {
+                memcpy(o, b, 4);
+                continue;
+            }
             const float inv = 65535.0f / ao;
             o[0] = enc[(int)fminf((cr * a + lin[b[0]] * kb) * inv + 0.5f, 65535.0f)];
             o[1] = enc[(int)fminf((cg * a + lin[b[1]] * kb) * inv + 0.5f, 65535.0f)];
@@ -251,15 +294,21 @@ void paint_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0, 
 /* The pixels before the stroke, wherever they are now. */
 static const uint8_t *before_tile(const ie_doc *d, const painted *on, int64_t tx, int64_t ty) {
     const ie_tile *t;
-    if (tx >= 0 && ty >= 0 && tx < d->nx && ty < d->ny && on->tiles[ty * d->nx + tx].used) t = on->tiles[ty * d->nx + tx].base;
-    else t = ie_tile_store_get(on->store, ie_key(0, tx, ty));
+    if (tx >= 0 && ty >= 0 && tx < d->nx && ty < d->ny && on->tiles[ty * d->nx + tx].used)
+        t = on->tiles[ty * d->nx + tx].base;
+    else
+        t = ie_tile_store_get(on->store, ie_key(0, tx, ty));
     return t ? (const uint8_t *)ie_tile_data(t) : NULL;
 }
 
 /* ---- what retouch.c needs ---- */
 
 void doc_grey_out(uint8_t *px) {
-    for (size_t i = IE_TILE_PIXELS; i-- > 0;) { const uint8_t v = px[i]; px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = v; px[i * 4 + 3] = 255; }
+    for (size_t i = IE_TILE_PIXELS; i-- > 0;) {
+        const uint8_t v = px[i];
+        px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = v;
+        px[i * 4 + 3] = 255;
+    }
 }
 
 static uint8_t *work_tile(void *user, int64_t tx, int64_t ty) {
@@ -272,7 +321,10 @@ static uint8_t *work_tile(void *user, int64_t tx, int64_t ty) {
         uint8_t *o = (uint8_t *)(uintptr_t)ie_tile_data(t->work);
         const uint8_t *was = before_tile(r->d, &r->s->on[0], tx, ty);
         const size_t n = IE_TILE_PIXELS * (r->s->mask ? 1 : ie_format_bpp(fmt));
-        if (was) memcpy(o, was, n); else memset(o, 0, n);
+        if (was)
+            memcpy(o, was, n);
+        else
+            memset(o, 0, n);
         if (r->s->mask) doc_grey_out(o);
     }
     return (uint8_t *)(uintptr_t)ie_tile_data(t->work);
@@ -285,7 +337,10 @@ static const uint8_t *source_tile(void *user, int64_t tx, int64_t ty, uint8_t *b
 
 static void covered_tile(void *user, int64_t tx, int64_t ty, uint8_t *in) {
     const paint_ref *r = (const paint_ref *)user;
-    if (r->s->space) { space_paint_covered(r->s->space, tx, ty, in); return; }
+    if (r->s->space) {
+        space_paint_covered(r->s->space, tx, ty, in);
+        return;
+    }
     const touched *t = &r->s->tiles[ty * r->d->nx + tx];
     const uint8_t *sel = r->d->sel ? doc_sel_tile(r->d, tx, ty) : NULL;
     if (!t->cover || (r->d->sel && !sel)) return;
@@ -295,23 +350,29 @@ static void covered_tile(void *user, int64_t tx, int64_t ty, uint8_t *in) {
 
 static retouch_host host_for(paint_ref *r) {
     const stroke *s = r->s;
-    const retouch_host h = { r, r->d->space ? 0 : r->d->w, r->d->space ? 0 : r->d->h, r->d->wrap,
+    const retouch_host h = { r,
+                             r->d->space ? 0 : r->d->w,
+                             r->d->space ? 0 : r->d->h,
+                             r->d->wrap,
                              s->mask ? IE_FMT_RGBA8 : ie_tile_store_format(s->on[0].store),
-                             s->mask ? IE_CH_TEXTURE1 : s->on[0].channel,      /* a mask holds plain numbers */
-                             work_tile, source_tile, covered_tile };
+                             s->mask ? IE_CH_TEXTURE1 : s->on[0].channel, /* a mask holds plain numbers */
+                             work_tile,
+                             source_tile,
+                             covered_tile };
     return h;
 }
 
 static bool only_tones(ie_brush_mode m) { return m == IE_BRUSH_DODGE || m == IE_BRUSH_BURN; }
 
 /* Recompute one layer inside a dirty rectangle of one tile. */
-static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched *t, const uint8_t *sel, int tx, int ty) {
+static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched *t, const uint8_t *sel, int tx,
+                         int ty) {
     const float *lin = ie_channel_decode_table(on->channel);
     const uint8_t *enc = ie_channel_encode_table(on->channel);
     const float cr = lin[on->rgb[0]], cg = lin[on->rgb[1]], cb = lin[on->rgb[2]];
     const float scale = s->brush.opacity / 65535.0f;
     const float to_hide = s->brush.erase ? 255.0f : hides(on->rgb);
-    const bool clone = s->brush.clone && on == &s->on[0];      /* the others get their own colour */
+    const bool clone = s->brush.clone && on == &s->on[0]; /* the others get their own colour */
     const ie_tile_key k = ie_key(0, tx, ty);
     const uint16_t *cov = (const uint16_t *)ie_tile_data(t->cover);
     before *was = &on->tiles[(size_t)ty * (size_t)d->nx + (size_t)tx];
@@ -320,10 +381,13 @@ static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched 
         bool any = false;
         for (int y = t->y0; y < t->y1 && !any; y++)
             for (int x = t->x0; x < t->x1 && !any; x++) any = cov[y * IE_TILE_SIZE + x] != 0;
-        const bool needs = s->brush.erase || only_tones(s->brush.mode);       /* something to work on */
-        if (!any || (!cur && needs && !s->mask)) return;      /* nothing changes here */
+        const bool needs = s->brush.erase || only_tones(s->brush.mode); /* something to work on */
+        if (!any || (!cur && needs && !s->mask)) return;                /* nothing changes here */
         ie_tile *base = ie_tile_ref((ie_tile *)(uintptr_t)cur);
-        if (!ie_undo_write_tile(d->undo, on->store, k)) { ie_tile_unref(base); return; }
+        if (!ie_undo_write_tile(d->undo, on->store, k)) {
+            ie_tile_unref(base);
+            return;
+        }
         was->base = base;
         was->used = true;
     }
@@ -332,12 +396,22 @@ static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched 
     const uint8_t *base = was->base ? (const uint8_t *)ie_tile_data(was->base) : NULL;
     if (s->brush.mode) {
         static const uint16_t EMPTY[IE_TILE_PIXELS * 4];
-        const paint_in in = { &s->brush, s->mask, cov, 0, 0, 0, t->work ? (const uint8_t *)ie_tile_data(t->work) : NULL, false, sel,
-                              s->mask ? IE_FMT_RGBA8 : ie_tile_store_format(on->store), on->channel };
-        if (only_tones(s->brush.mode) || in.colour) retouch_blend(&in, out, base ? base : (const uint8_t *)EMPTY, t->x0, t->y0, t->x1, t->y1);
+        const paint_in in = { &s->brush,
+                              s->mask,
+                              cov,
+                              0,
+                              0,
+                              0,
+                              t->work ? (const uint8_t *)ie_tile_data(t->work) : NULL,
+                              false,
+                              sel,
+                              s->mask ? IE_FMT_RGBA8 : ie_tile_store_format(on->store),
+                              on->channel };
+        if (only_tones(s->brush.mode) || in.colour)
+            retouch_blend(&in, out, base ? base : (const uint8_t *)EMPTY, t->x0, t->y0, t->x1, t->y1);
         return;
     }
-    int64_t from_tx = INT64_MIN, from_ty = 0;                  /* clone: the tile `from` belongs to */
+    int64_t from_tx = INT64_MIN, from_ty = 0; /* clone: the tile `from` belongs to */
     const uint8_t *from = NULL;
     const bool deep = ie_tile_store_format(on->store) == IE_FMT_RGBA16;
     const size_t bpp = deep ? 8 : 4;
@@ -354,29 +428,48 @@ static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched 
             }
             uint8_t *o = out + i * bpp;
             const uint8_t *b = base ? base + i * bpp : clear;
-            if (deep && s->brush.erase) { erase16(o, b, a); continue; }
+            if (deep && s->brush.erase) {
+                erase16(o, b, a);
+                continue;
+            }
             const float ab = (float)b[3] / 255.0f;
             if (s->brush.erase) {
                 o[3] = (uint8_t)lrintf((float)b[3] * (1.0f - a));
-                if (o[3]) memcpy(o, b, 3); else memset(o, 0, 3);
+                if (o[3])
+                    memcpy(o, b, 3);
+                else
+                    memset(o, 0, 3);
                 continue;
             }
             float pr = cr, pg = cg, pb = cb, pa = a;
             if (clone) {
                 int64_t sx = (int64_t)tx * IE_TILE_SIZE + x + s->brush.clone_dx;
                 int64_t sy = (int64_t)ty * IE_TILE_SIZE + y + s->brush.clone_dy;
-                if (d->wrap) { sx = ie_floormod(sx, d->w); sy = ie_floormod(sy, d->h); }
+                if (d->wrap) {
+                    sx = ie_floormod(sx, d->w);
+                    sy = ie_floormod(sy, d->h);
+                }
                 const int64_t qx = ie_floordiv(sx, IE_TILE_SIZE), qy = ie_floordiv(sy, IE_TILE_SIZE);
-                if (qx != from_tx || qy != from_ty) { from = before_tile(d, on, qx, qy); from_tx = qx; from_ty = qy; }
-                const uint8_t *c = from ? from + ((sy - qy * IE_TILE_SIZE) * IE_TILE_SIZE + (sx - qx * IE_TILE_SIZE)) * bpp : NULL;
-                if (!c || !px_filled(c, bpp)) { memcpy(o, b, bpp); continue; }
+                if (qx != from_tx || qy != from_ty) {
+                    from = before_tile(d, on, qx, qy);
+                    from_tx = qx;
+                    from_ty = qy;
+                }
+                const uint8_t *c =
+                    from ? from + ((sy - qy * IE_TILE_SIZE) * IE_TILE_SIZE + (sx - qx * IE_TILE_SIZE)) * bpp : NULL;
+                if (!c || !px_filled(c, bpp)) {
+                    memcpy(o, b, bpp);
+                    continue;
+                }
                 if (deep) {
                     float ink[4];
                     ie_channel_load(on->channel, IE_FMT_RGBA16, ink, c, 1);
                     mix16(on->channel, o, b, ink, a);
                     continue;
                 }
-                pr = lin[c[0]]; pg = lin[c[1]]; pb = lin[c[2]];
+                pr = lin[c[0]];
+                pg = lin[c[1]];
+                pb = lin[c[2]];
                 pa = a * (float)c[3] / 255.0f;
             }
             if (deep) {
@@ -386,7 +479,10 @@ static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched 
             }
             const float kb = ab * (1.0f - pa), ao = pa + kb;
             const uint8_t oa = (uint8_t)lrintf(ao * 255.0f);
-            if (oa == 0) { memcpy(o, b, 4); continue; }
+            if (oa == 0) {
+                memcpy(o, b, 4);
+                continue;
+            }
             const float inv = 65535.0f / ao;
             o[0] = enc[(int)fminf((pr * pa + lin[b[0]] * kb) * inv + 0.5f, 65535.0f)];
             o[1] = enc[(int)fminf((pg * pa + lin[b[1]] * kb) * inv + 0.5f, 65535.0f)];
@@ -398,13 +494,16 @@ static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched 
 
 /* Recompute every painted layer inside each dirty rectangle. */
 static void resolve(ie_doc *d, stroke *s) {
-    if (s->space) { space_paint_resolve(s->space, &s->brush); return; }
+    if (s->space) {
+        space_paint_resolve(s->space, &s->brush);
+        return;
+    }
     for (int ty = 0; ty < d->ny; ty++) {
         for (int tx = 0; tx < d->nx; tx++) {
             touched *t = &s->tiles[(size_t)ty * (size_t)d->nx + (size_t)tx];
             if (t->x0 >= t->x1) continue;
             const uint8_t *sel = d->sel ? doc_sel_tile(d, tx, ty) : NULL;
-            if (!d->sel || sel) {                              /* else nothing is selected here */
+            if (!d->sel || sel) { /* else nothing is selected here */
                 for (int i = 0; i < s->count; i++) resolve_tile(d, s, &s->on[i], t, sel, tx, ty);
                 doc_invalidate_tile(d, tx, ty);
             }
@@ -416,7 +515,10 @@ static void resolve(ie_doc *d, stroke *s) {
 static double dab_spacing(const stroke *s, float p) {
     double size = s->brush.size * (s->brush.pressure_size ? clamp01(p) : 1.0f);
     double gap = size * 0.05;
-    if (s->finger) { gap = size / 32.0; if (gap < 1.0) gap = 1.0; }
+    if (s->finger) {
+        gap = size / 32.0;
+        if (gap < 1.0) gap = 1.0;
+    }
     return gap > 0.5 ? gap : 0.5;
 }
 
@@ -446,8 +548,7 @@ static void curve(ie_doc *d, stroke *s, pt a, pt ctrl, pt b) {
     pt prev = a;
     for (int i = 1; i <= n; i++) {
         const double t = (double)i / n, u = 1.0 - t;
-        pt q = { u * u * a.x + 2 * u * t * ctrl.x + t * t * b.x,
-                 u * u * a.y + 2 * u * t * ctrl.y + t * t * b.y,
+        pt q = { u * u * a.x + 2 * u * t * ctrl.x + t * t * b.x, u * u * a.y + 2 * u * t * ctrl.y + t * t * b.y,
                  (float)(u * u * a.p + 2 * u * t * ctrl.p + t * t * b.p) };
         walk(d, s, prev, q);
         prev = q;
@@ -458,23 +559,28 @@ static void curve(ie_doc *d, stroke *s, pt a, pt ctrl, pt b) {
 static void set_limits(const ie_doc *d, stroke *s, double x, double y) {
     const double m = 2.0 * s->brush.size + 4096.0;
     s->x0 = s->y0 = -m;
-    s->x1 = d->w + m; s->y1 = d->h + m;
+    s->x1 = d->w + m;
+    s->y1 = d->h + m;
     if (!d->wrap && !d->space) return;
     /* No outside here, so stay within reach of the first point. In a wrapped
      * canvas start in the repeat that begins at 0, 0. */
     if (!(fabs(x) < 1e9)) x = 0.0;
     if (!(fabs(y) < 1e9)) y = 0.0;
     if (d->wrap) {
-        s->sx = -floor(x / d->w) * d->w; s->sy = -floor(y / d->h) * d->h;
-        x += s->sx; y += s->sy;
+        s->sx = -floor(x / d->w) * d->w;
+        s->sy = -floor(y / d->h) * d->h;
+        x += s->sx;
+        y += s->sy;
     }
-    s->x0 = x - 65536.0; s->y0 = y - 65536.0;
-    s->x1 = x + 65536.0; s->y1 = y + 65536.0;
+    s->x0 = x - 65536.0;
+    s->y0 = y - 65536.0;
+    s->x1 = x + 65536.0;
+    s->y1 = y + 65536.0;
 }
 
 static pt limit(const stroke *s, double x, double y, float p) {
     pt c = { x + s->sx, y + s->sy, p };
-    if (!(c.x > s->x0)) c.x = s->x0;       /* also catches NaN */
+    if (!(c.x > s->x0)) c.x = s->x0; /* also catches NaN */
     if (!(c.y > s->y0)) c.y = s->y0;
     if (c.x > s->x1) c.x = s->x1;
     if (c.y > s->y1) c.y = s->y1;
@@ -487,7 +593,10 @@ static void free_stroke(ie_doc *d, stroke *s) {
         for (size_t i = 0; s->on[l].tiles && i < n; i++) ie_tile_unref(s->on[l].tiles[i].base);
         free(s->on[l].tiles);
     }
-    for (size_t i = 0; s->tiles && i < n; i++) { ie_tile_unref(s->tiles[i].cover); ie_tile_unref(s->tiles[i].work); }
+    for (size_t i = 0; s->tiles && i < n; i++) {
+        ie_tile_unref(s->tiles[i].cover);
+        ie_tile_unref(s->tiles[i].work);
+    }
     free(s->tiles);
     space_paint_free(s->space);
     smudge_free(s->finger);
@@ -495,7 +604,8 @@ static void free_stroke(ie_doc *d, stroke *s) {
 }
 
 static bool add_target(ie_doc *d, stroke *s, int layer, ie_tile_store *store, const uint8_t rgb[3]) {
-    for (int i = 0; i < s->count; i++) if (s->on[i].store == store) return true;
+    for (int i = 0; i < s->count; i++)
+        if (s->on[i].store == store) return true;
     painted *on = &s->on[s->count];
     if (!d->space && !(on->tiles = (before *)calloc((size_t)d->nx * (size_t)d->ny, sizeof(before)))) return false;
     on->store = store;
@@ -522,21 +632,27 @@ static bool open_stroke(ie_doc *d, const ie_brush *b, double x, double y, const 
     s->brush.opacity = clamp01(b->opacity);
     s->mode = b->mode;
     s->opacity = s->brush.opacity;
-    s->bx0 = s->by0 = INFINITY; s->bx1 = s->by1 = -INFINITY;
+    s->bx0 = s->by0 = INFINITY;
+    s->bx1 = s->by1 = -INFINITY;
     if (b->mode) s->brush.erase = false;
     if (b->mode && !heal) s->brush.clone = false;
-    if (heal) {                                                /* a copy or a mark, until the stroke ends */
+    if (heal) { /* a copy or a mark, until the stroke ends */
         s->brush.mode = IE_BRUSH_PAINT;
         if (!b->clone) s->brush.opacity = 0.45f;
     }
     if (b->mode == IE_BRUSH_SMUDGE) {
         if (s->brush.size > SMUDGE_MAX_SIZE) s->brush.size = SMUDGE_MAX_SIZE;
-        if (!(s->finger = smudge_new(s->brush.size, s->brush.opacity))) { free(s); return false; }
+        if (!(s->finger = smudge_new(s->brush.size, s->brush.opacity))) {
+            free(s);
+            return false;
+        }
     }
     if (s->brush.erase) s->brush.clone = false;
     s->mask = what == IE_TARGET_MASK;
-    if (d->space) s->space = space_paint_new(d, px, s->brush.clone || heal || s->finger);
-    else s->tiles = (touched *)calloc((size_t)d->nx * (size_t)d->ny, sizeof(touched));
+    if (d->space)
+        s->space = space_paint_new(d, px, s->brush.clone || heal || s->finger);
+    else
+        s->tiles = (touched *)calloc((size_t)d->nx * (size_t)d->ny, sizeof(touched));
     bool ok = (s->tiles || s->space) && add_target(d, s, d->list.active, px->store, b->rgb);
     if (s->space && s->finger) space_paint_works(s->space);
     for (int i = 0; ok && i < also && !s->mode && !s->mask && !d->space; i++) {
@@ -544,11 +660,19 @@ static bool open_stroke(ie_doc *d, const ie_brush *b, double x, double y, const 
         if (l >= 0 && l < d->list.count && d->list.items[l].kind == IE_LAYER_RASTER)
             ok = add_target(d, s, l, d->list.items[l].px->store, d->also[i].rgb);
     }
-    if (!ok) { free_stroke(d, s); return false; }
+    if (!ok) {
+        free_stroke(d, s);
+        return false;
+    }
     set_limits(d, s, x, y);
     d->stroke = s;
     static const char *const NAMES[] = { NULL, "Dodge", "Burn", "Smudge", "Heal" };
-    ie_undo_begin(d->undo, s->mode ? NAMES[s->mode] : s->mask ? "Paint mask" : label ? label : b->erase ? "Erase" : s->brush.clone ? "Clone" : "Brush stroke");
+    ie_undo_begin(d->undo, s->mode          ? NAMES[s->mode]
+                           : s->mask        ? "Paint mask"
+                           : label          ? label
+                           : b->erase       ? "Erase"
+                           : s->brush.clone ? "Clone"
+                                            : "Brush stroke");
     return true;
 }
 
@@ -578,7 +702,11 @@ bool ie_doc_cover_begin(ie_doc *d, const ie_brush *b, const char *label) {
 void ie_doc_cover_span(ie_doc *d, int x, int y, int n, const uint16_t *cover) {
     stroke *s = d->stroke;
     if (!s || !s->covered || y < 0 || y >= d->h) return;
-    if (x < 0) { cover -= x; n += x; x = 0; }
+    if (x < 0) {
+        cover -= x;
+        n += x;
+        x = 0;
+    }
     if (n > d->w - x) n = d->w - x;
     while (n > 0) {
         const int tx = x / IE_TILE_SIZE, ty = y / IE_TILE_SIZE, lx = x % IE_TILE_SIZE, ly = y % IE_TILE_SIZE;
@@ -586,14 +714,19 @@ void ie_doc_cover_span(ie_doc *d, int x, int y, int n, const uint16_t *cover) {
         touched *t = &s->tiles[(size_t)ty * (size_t)d->nx + (size_t)tx];
         if (t->cover || (t->cover = ie_tile_new(IE_FMT_A16))) {
             uint16_t *row = (uint16_t *)(uintptr_t)ie_tile_data(t->cover) + (size_t)ly * IE_TILE_SIZE + (size_t)lx;
-            for (int i = 0; i < run; i++) if (cover[i] > row[i]) row[i] = cover[i];
+            for (int i = 0; i < run; i++)
+                if (cover[i] > row[i]) row[i] = cover[i];
             grow(t, lx, ly, lx + run, ly + 1);
         }
-        x += run; cover += run; n -= run;
+        x += run;
+        cover += run;
+        n -= run;
     }
 }
 
-void ie_doc_cover_flush(ie_doc *d) { if (d->stroke && d->stroke->covered) resolve(d, d->stroke); }
+void ie_doc_cover_flush(ie_doc *d) {
+    if (d->stroke && d->stroke->covered) resolve(d, d->stroke);
+}
 
 void ie_doc_stroke_to(ie_doc *d, double x, double y, float pressure) {
     stroke *s = d->stroke;
@@ -620,7 +753,8 @@ static bool heal(ie_doc *d, stroke *s) {
     if (s->space) space_paint_works(s->space);
     const retouch_host h = host_for(&r);
     if (!heal_area(&h, (int)floor(s->bx0), (int)floor(s->by0), (int)ceil(s->bx1), (int)ceil(s->by1), s->brush.size,
-                   s->brush.clone, s->brush.clone_dx, s->brush.clone_dy)) return false;
+                   s->brush.clone, s->brush.clone_dx, s->brush.clone_dy))
+        return false;
     s->brush.mode = IE_BRUSH_HEAL;
     s->brush.opacity = s->opacity;
     for (size_t i = 0; !s->space && i < (size_t)d->nx * (size_t)d->ny; i++) {
@@ -642,7 +776,10 @@ bool ie_doc_stroke_end(ie_doc *d) {
         stamp(d, s, s->prev);
         resolve(d, s);
     }
-    if (s->mode == IE_BRUSH_HEAL && !heal(d, s)) { ie_doc_stroke_cancel(d); return false; }
+    if (s->mode == IE_BRUSH_HEAL && !heal(d, s)) {
+        ie_doc_stroke_cancel(d);
+        return false;
+    }
     doc_stroke_free(d);
     ie_undo_end(d->undo);
     return true;
@@ -656,22 +793,33 @@ void ie_doc_stroke_cancel(ie_doc *d) {
 
 /* ---- flood fill ---- */
 
-typedef struct span { int x0, x1, y; } span;     /* [x0, x1) */
-typedef struct span_stack { span *v; size_t n, cap; bool failed; } span_stack;
+typedef struct span {
+    int x0, x1, y;
+} span; /* [x0, x1) */
+typedef struct span_stack {
+    span *v;
+    size_t n, cap;
+    bool failed;
+} span_stack;
 
 static void push(span_stack *st, int x0, int x1, int y) {
     if (st->n == st->cap) {
         size_t cap = st->cap ? st->cap * 2 : 1024;
         span *v = (span *)realloc(st->v, cap * sizeof *v);
-        if (!v) { st->failed = true; return; }
-        st->v = v; st->cap = cap;
+        if (!v) {
+            st->failed = true;
+            return;
+        }
+        st->v = v;
+        st->cap = cap;
     }
     st->v[st->n++] = (span){ x0, x1, y };
 }
 
 bool doc_similar(const uint8_t *a, const uint8_t *b, int tol) {
-    if (a[3] == 0 && b[3] == 0) return true;     /* colour of clear pixels is meaningless */
-    for (int c = 0; c < 4; c++) if (abs((int)a[c] - (int)b[c]) > tol) return false;
+    if (a[3] == 0 && b[3] == 0) return true; /* colour of clear pixels is meaningless */
+    for (int c = 0; c < 4; c++)
+        if (abs((int)a[c] - (int)b[c]) > tol) return false;
     return true;
 }
 
@@ -681,25 +829,32 @@ bool doc_flood(int w, int h, const uint8_t *img, int x, int y, int tolerance, bo
     memset(&st, 0, sizeof st);
     uint8_t seed[4];
     memcpy(seed, img + ((size_t)y * W + (size_t)x) * 4, 4);
-#define OPEN(px, py) (!hit[(size_t)(py) * W + (size_t)(px)] && \
-                      doc_similar(img + ((size_t)(py) * W + (size_t)(px)) * 4, seed, tolerance))
+#define OPEN(px, py)                                                                                                   \
+    (!hit[(size_t)(py) * W + (size_t)(px)] && doc_similar(img + ((size_t)(py) * W + (size_t)(px)) * 4, seed, tolerance))
     /* Scanline fill: each popped range is searched for unfilled runs, each
      * run is extended both ways and its neighbours above and below queued. */
     push(&st, x, x + 1, y);
     while (st.n && !st.failed) {
         const span s = st.v[--st.n];
         for (int i = s.x0; i < s.x1;) {
-            if (!OPEN(i, s.y)) { i++; continue; }
+            if (!OPEN(i, s.y)) {
+                i++;
+                continue;
+            }
             int a = i, b = i + 1;
             while (a > 0 && OPEN(a - 1, s.y)) a--;
             while (b < w && OPEN(b, s.y)) b++;
             memset(hit + (size_t)s.y * W + (size_t)a, 1, (size_t)(b - a));
-            if (s.y > 0)          push(&st, a, b, s.y - 1);
-            else if (wrap)        push(&st, a, b, h - 1);
-            if (s.y + 1 < h)      push(&st, a, b, s.y + 1);
-            else if (wrap)        push(&st, a, b, 0);
-            if (wrap && a == 0)   push(&st, w - 1, w, s.y);
-            if (wrap && b == w)   push(&st, 0, 1, s.y);
+            if (s.y > 0)
+                push(&st, a, b, s.y - 1);
+            else if (wrap)
+                push(&st, a, b, h - 1);
+            if (s.y + 1 < h)
+                push(&st, a, b, s.y + 1);
+            else if (wrap)
+                push(&st, a, b, 0);
+            if (wrap && a == 0) push(&st, w - 1, w, s.y);
+            if (wrap && b == w) push(&st, 0, 1, s.y);
             i = b;
         }
     }
@@ -717,7 +872,7 @@ bool doc_paint(ie_doc *d, const char *label, const uint8_t *cover, doc_shade_fn 
     layer_px *px = doc_target_px(d, &target);
     if (!px) return false;
     const size_t bpp = ie_format_bpp(ie_tile_store_format(px->store));
-    const ie_format fmt = target == IE_TARGET_MASK ? IE_FMT_RGBA8 : d->fmt;      /* of the colours */
+    const ie_format fmt = target == IE_TARGET_MASK ? IE_FMT_RGBA8 : d->fmt; /* of the colours */
     const size_t cb = ie_format_bpp(fmt);
     const ie_channel ch = ie_doc_layer_channel(d, d->list.active);
     bool ok = true;
@@ -737,7 +892,10 @@ bool doc_paint(ie_doc *d, const char *label, const uint8_t *cover, doc_shade_fn 
                 while (a < b && ((cv && !cv[a]) || (sl && !sl[a]))) a++;
                 while (b > a && ((cv && !cv[b - 1]) || (sl && !sl[b - 1]))) b--;
                 if (a == b) continue;
-                if (!out && !(out = (uint8_t *)ie_undo_write_tile(d->undo, px->store, ie_key(0, tx, ty)))) { ok = false; break; }
+                if (!out && !(out = (uint8_t *)ie_undo_write_tile(d->undo, px->store, ie_key(0, tx, ty)))) {
+                    ok = false;
+                    break;
+                }
                 shade(user, ox + a, oy + y, b - a, fmt, line);
                 for (int x = a; x < b; x++) {
                     const uint8_t *c = line + (size_t)(x - a) * cb;
@@ -746,7 +904,8 @@ bool doc_paint(ie_doc *d, const char *label, const uint8_t *cover, doc_shade_fn 
                     if (k <= 0.0f || !px_filled(c, cb)) continue;
                     if (target == IE_TARGET_MASK)
                         *o = (uint8_t)lrintf((float)*o + (hides(c) - (float)*o) * k * (float)c[3] / 255.0f);
-                    else if (k >= 1.0f && px_opaque(c, cb)) memcpy(o, c, cb);
+                    else if (k >= 1.0f && px_opaque(c, cb))
+                        memcpy(o, c, cb);
                     else {
                         float dst[4], src[4];
                         ie_channel_load(ch, fmt, dst, o, 1);
@@ -759,13 +918,17 @@ bool doc_paint(ie_doc *d, const char *label, const uint8_t *cover, doc_shade_fn 
             if (out) doc_invalidate_tile(d, tx, ty);
         }
     }
-    if (ok) ie_undo_end(d->undo); else ie_undo_cancel(d->undo);
+    if (ok)
+        ie_undo_end(d->undo);
+    else
+        ie_undo_cancel(d->undo);
     return ok;
 }
 
 /* The same on an infinite canvas, for the rectangle that cover[] describes;
  * NULL means all of it. */
-static bool paint_rect(ie_doc *d, const char *label, int x0, int y0, int w, int h, const uint8_t *cover, doc_shade_fn shade, void *user) {
+static bool paint_rect(ie_doc *d, const char *label, int x0, int y0, int w, int h, const uint8_t *cover,
+                       doc_shade_fn shade, void *user) {
     layer_px *px = doc_target_px(d, NULL);
     space_paint *p = px ? space_paint_new(d, px, false) : NULL;
     bool ok = p != NULL;
@@ -776,10 +939,14 @@ static bool paint_rect(ie_doc *d, const char *label, int x0, int y0, int w, int 
             const int bx = x0 + w - ox < IE_TILE_SIZE ? x0 + w - ox : IE_TILE_SIZE;
             const int by = y0 + h - oy < IE_TILE_SIZE ? y0 + h - oy : IE_TILE_SIZE;
             uint16_t *cov = space_paint_cover(p, tx, ty, ax, ay, bx, by);
-            if (!cov) { ok = false; break; }
+            if (!cov) {
+                ok = false;
+                break;
+            }
             for (int r = ay; r < by; r++)
                 for (int c = ax; c < bx; c++)
-                    if (!cover || cover[(size_t)(oy + r - y0) * (size_t)w + (size_t)(ox + c - x0)]) cov[r * IE_TILE_SIZE + c] = 65535;
+                    if (!cover || cover[(size_t)(oy + r - y0) * (size_t)w + (size_t)(ox + c - x0)])
+                        cov[r * IE_TILE_SIZE + c] = 65535;
         }
     }
     if (ok) {
@@ -796,7 +963,8 @@ static bool paint_rect(ie_doc *d, const char *label, int x0, int y0, int w, int 
 }
 
 static void shade_solid(void *user, int x, int y, int n, ie_format fmt, void *out) {
-    (void)x; (void)y;
+    (void)x;
+    (void)y;
     const size_t bpp = ie_format_bpp(fmt);
     uint8_t one[8];
     ie_rgba_convert(fmt, one, IE_FMT_RGBA8, user, 1);
@@ -811,9 +979,14 @@ static bool fill_view(ie_doc *d, int x, int y, uint8_t rgba[4], int tolerance) {
     const layer_px *px = doc_target_px(d, &target);
     const size_t n = (size_t)w * (size_t)h;
     uint8_t *img = (uint8_t *)malloc(n * 4), *hit = (uint8_t *)calloc(n, 1);
-    bool ok = img && hit && space_read(d, px, d->cam.node, x0, y0, w, h, target == IE_TARGET_MASK ? IE_FMT_A8 : IE_FMT_RGBA8, img);
+    bool ok = img && hit &&
+              space_read(d, px, d->cam.node, x0, y0, w, h, target == IE_TARGET_MASK ? IE_FMT_A8 : IE_FMT_RGBA8, img);
     if (ok && target == IE_TARGET_MASK)
-        for (size_t i = n; i-- > 0;) { const uint8_t v = img[i]; img[i * 4] = img[i * 4 + 1] = img[i * 4 + 2] = v; img[i * 4 + 3] = 255; }
+        for (size_t i = n; i-- > 0;) {
+            const uint8_t v = img[i];
+            img[i * 4] = img[i * 4 + 1] = img[i * 4 + 2] = v;
+            img[i * 4 + 3] = 255;
+        }
     ok = ok && doc_flood(w, h, img, x - x0, y - y0, tolerance, false, hit) &&
          paint_rect(d, "Fill", x0, y0, w, h, hit, shade_solid, rgba);
     free(img);
@@ -823,36 +996,50 @@ static bool fill_view(ie_doc *d, int x, int y, uint8_t rgba[4], int tolerance) {
 
 bool ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) {
     if (doc_busy(d)) return false;
-    if (d->wrap) { x = (int)ie_floormod(x, d->w); y = (int)ie_floormod(y, d->h); }
+    if (d->wrap) {
+        x = (int)ie_floormod(x, d->w);
+        y = (int)ie_floormod(y, d->h);
+    }
     if (!d->space && (x < 0 || y < 0 || x >= d->w || y >= d->h)) return false;
     ie_doc_commit_preview(d, NULL);
     ie_target target;
     layer_px *px = doc_target_px(d, &target);
     if (!px) return false;
     if (rgba[3] == 0) return true;
-    if (d->space) { uint8_t c[4]; memcpy(c, rgba, 4); return fill_view(d, x, y, c, tolerance); }
+    if (d->space) {
+        uint8_t c[4];
+        memcpy(c, rgba, 4);
+        return fill_view(d, x, y, c, tolerance);
+    }
     const size_t W = (size_t)d->w, H = (size_t)d->h;
     uint8_t *img = (uint8_t *)malloc(W * H * 4);
     uint8_t *hit = (uint8_t *)calloc(W, H);
-    if (!img || !hit) { free(img); free(hit); return false; }
+    if (!img || !hit) {
+        free(img);
+        free(hit);
+        return false;
+    }
     if (target == IE_TARGET_PIXELS) {
         for (int ty = 0; ty < d->ny; ty++)
             for (int tx = 0; tx < d->nx; tx++)
                 doc_copy_tile_out(d, ie_tile_store_get(px->store, ie_key(0, tx, ty)), tx, ty, IE_FMT_RGBA8, img);
     } else {
-        for (int py = 0; py < d->h; py++) for (int qx = 0; qx < d->w; qx += IE_TILE_SIZE) {
-            const ie_tile *t = ie_tile_store_get(px->store, ie_key(0, qx / IE_TILE_SIZE, py / IE_TILE_SIZE));
-            const uint8_t *m = t ? (const uint8_t *)ie_tile_data(t) + (size_t)(py % IE_TILE_SIZE) * IE_TILE_SIZE : NULL;
-            for (int i = 0; i < IE_TILE_SIZE && qx + i < d->w; i++) {
-                uint8_t *o = img + ((size_t)py * W + (size_t)(qx + i)) * 4;
-                o[0] = o[1] = o[2] = m ? m[i] : 0;
-                o[3] = 255;
+        for (int py = 0; py < d->h; py++)
+            for (int qx = 0; qx < d->w; qx += IE_TILE_SIZE) {
+                const ie_tile *t = ie_tile_store_get(px->store, ie_key(0, qx / IE_TILE_SIZE, py / IE_TILE_SIZE));
+                const uint8_t *m = t ? (const uint8_t *)ie_tile_data(t) + (size_t)(py % IE_TILE_SIZE) * IE_TILE_SIZE
+                                     : NULL;
+                for (int i = 0; i < IE_TILE_SIZE && qx + i < d->w; i++) {
+                    uint8_t *o = img + ((size_t)py * W + (size_t)(qx + i)) * 4;
+                    o[0] = o[1] = o[2] = m ? m[i] : 0;
+                    o[3] = 255;
+                }
             }
-        }
     }
     bool ok = doc_flood(d->w, d->h, img, x, y, tolerance, d->wrap, hit);
     free(img);
-    for (size_t i = 0; ok && i < W * H; i++) if (hit[i]) hit[i] = 255;
+    for (size_t i = 0; ok && i < W * H; i++)
+        if (hit[i]) hit[i] = 255;
     uint8_t c[4];
     memcpy(c, rgba, 4);
     ok = ok && doc_paint(d, "Fill", hit, shade_solid, c);
@@ -862,7 +1049,10 @@ bool ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) 
 
 /* ---- gradient ---- */
 
-typedef struct grad { ie_gradient g; double dx, dy, inv; } grad;
+typedef struct grad {
+    ie_gradient g;
+    double dx, dy, inv;
+} grad;
 
 static void shade_gradient(void *user, int x, int y, int n, ie_format fmt, void *out) {
     const grad *q = (const grad *)user;
@@ -874,7 +1064,8 @@ static void shade_gradient(void *user, int x, int y, int n, ie_format fmt, void 
     const float af = (float)g->from[3] * g->opacity, at = (float)g->to[3] * g->opacity;
     for (int i = 0; i < n; i++) {
         const double px = x + i + 0.5 - g->x0, py = y + 0.5 - g->y0;
-        double t = g->shape == IE_GRADIENT_RADIAL ? sqrt((px * px + py * py) * q->inv) : (px * q->dx + py * q->dy) * q->inv;
+        double t = g->shape == IE_GRADIENT_RADIAL ? sqrt((px * px + py * py) * q->inv)
+                                                  : (px * q->dx + py * q->dy) * q->inv;
         if (g->shape == IE_GRADIENT_MIRROR) t = fabs(t);
         const float k = clamp01((float)t), a = af + (at - af) * k;
         /* Less than one step of noise hides the bands of 8-bit colour. */
@@ -886,8 +1077,10 @@ static void shade_gradient(void *user, int x, int y, int n, ie_format fmt, void 
         }
         p[3] = fminf(a * unit + noise, most);
         for (int c = 0; c < 4; c++) {
-            if (deep) ((uint16_t *)out)[i * 4 + c] = (uint16_t)p[c];
-            else ((uint8_t *)out)[i * 4 + c] = (uint8_t)p[c];
+            if (deep)
+                ((uint16_t *)out)[i * 4 + c] = (uint16_t)p[c];
+            else
+                ((uint8_t *)out)[i * 4 + c] = (uint8_t)p[c];
         }
     }
 }
@@ -896,7 +1089,8 @@ bool ie_doc_gradient(ie_doc *d, const ie_gradient *g) {
     grad q;
     q.g = *g;
     q.g.opacity = clamp01(g->opacity);
-    q.dx = g->x1 - g->x0; q.dy = g->y1 - g->y0;
+    q.dx = g->x1 - g->x0;
+    q.dy = g->y1 - g->y0;
     const double len2 = q.dx * q.dx + q.dy * q.dy;
     if (!(len2 >= 1e-6 && len2 < 1e18)) return false;
     q.inv = 1.0 / len2;
@@ -905,9 +1099,13 @@ bool ie_doc_gradient(ie_doc *d, const ie_gradient *g) {
     if (doc_busy(d)) return false;
     ie_doc_commit_preview(d, NULL);
     int x, y, w, h, b[4];
-    if (d->sel && ie_doc_selection_bounds(d, &b[0], &b[1], &b[2], &b[3]) &&
-        ie_doc_size_ok(b[2] - b[0], b[3] - b[1]) && (int64_t)(b[2] - b[0]) * (b[3] - b[1]) <= 32 * 1024 * 1024) {
-        x = b[0]; y = b[1]; w = b[2] - b[0]; h = b[3] - b[1];
-    } else if (!space_view_rect(d, &x, &y, &w, &h)) return false;
+    if (d->sel && ie_doc_selection_bounds(d, &b[0], &b[1], &b[2], &b[3]) && ie_doc_size_ok(b[2] - b[0], b[3] - b[1]) &&
+        (int64_t)(b[2] - b[0]) * (b[3] - b[1]) <= 32 * 1024 * 1024) {
+        x = b[0];
+        y = b[1];
+        w = b[2] - b[0];
+        h = b[3] - b[1];
+    } else if (!space_view_rect(d, &x, &y, &w, &h))
+        return false;
     return paint_rect(d, "Gradient", x, y, w, h, NULL, shade_gradient, &q);
 }

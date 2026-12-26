@@ -5,10 +5,10 @@
 
 #include <math.h>
 
-static float clamp01(float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }   /* NaN becomes 0 */
+static float clamp01(float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; } /* NaN becomes 0 */
 static float min3(const float c[3]) { return fminf(c[0], fminf(c[1], c[2])); }
 static float max3(const float c[3]) { return fmaxf(c[0], fmaxf(c[1], c[2])); }
-static int   byte_of(float v) { return (int)(clamp01(v) * 255.0f + 0.5f); }
+static int byte_of(float v) { return (int)(clamp01(v) * 255.0f + 0.5f); }
 
 /* Differences below this are rounding, not colour. */
 #define TINY 1e-4f
@@ -31,7 +31,9 @@ static void update_sat(ie_wheel *w) {
 }
 
 void ie_wheel_sync(ie_wheel *w, const float rgb[3]) {
-    if (byte_of(rgb[0]) == byte_of(w->rgb[0]) && byte_of(rgb[1]) == byte_of(w->rgb[1]) && byte_of(rgb[2]) == byte_of(w->rgb[2])) return;
+    if (byte_of(rgb[0]) == byte_of(w->rgb[0]) && byte_of(rgb[1]) == byte_of(w->rgb[1]) &&
+        byte_of(rgb[2]) == byte_of(w->rgb[2]))
+        return;
     for (int i = 0; i < 3; i++) w->rgb[i] = clamp01(rgb[i]);
     const float *c = w->rgb, hi = max3(c), d = hi - min3(c);
     if (d > TINY) {
@@ -75,7 +77,7 @@ void ie_wheel_tone_at(float x, float y, float *pure, float *white) {
     part[0] = (0.5f - y) / 1.5f;
     part[1] = (1.0f - part[0] - x / IE_WHEEL_COS30) * 0.5f;
     part[2] = 1.0f - part[0] - part[1];
-    if (part[0] < 0 || part[1] < 0 || part[2] < 0) {      /* outside: the nearest point of the three edges */
+    if (part[0] < 0 || part[1] < 0 || part[2] < 0) { /* outside: the nearest point of the three edges */
         float best = INFINITY;
         for (int i = 0; i < 3; i++) {
             const int j = (i + 1) % 3;
@@ -84,7 +86,9 @@ void ie_wheel_tone_at(float x, float y, float *pure, float *white) {
             const float dx = P[i][0] + ex * t - x, dy = P[i][1] + ey * t - y, dist = dx * dx + dy * dy;
             if (dist < best) {
                 best = dist;
-                part[i] = 1.0f - t; part[j] = t; part[(i + 2) % 3] = 0.0f;
+                part[i] = 1.0f - t;
+                part[j] = t;
+                part[(i + 2) % 3] = 0.0f;
             }
         }
     }
@@ -104,7 +108,10 @@ void ie_wheel_hue_pos(float hue, float *x, float *y) {
 }
 
 static int hex_digit(char c) {
-    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+    return c >= '0' && c <= '9'   ? c - '0'
+           : c >= 'a' && c <= 'f' ? c - 'a' + 10
+           : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                  : -1;
 }
 
 bool ie_colour_from_hex(const char *s, float rgb[3]) {

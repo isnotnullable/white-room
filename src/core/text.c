@@ -17,10 +17,15 @@ bool ie_font_ok(const uint8_t *font, size_t len, int index) {
     return ok;
 }
 
-typedef struct glyph { int id; double x, y; } glyph;
+typedef struct glyph {
+    int id;
+    double x, y;
+} glyph;
 
 layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font, size_t len, int index) {
-    if (!(t->size >= 1 && t->size <= 4096) || !(t->line > 0 && t->line <= 10) || !(fabs(t->x) < 1e6 && fabs(t->y) < 1e6)) return NULL;
+    if (!(t->size >= 1 && t->size <= 4096) || !(t->line > 0 && t->line <= 10) ||
+        !(fabs(t->x) < 1e6 && fabs(t->y) < 1e6))
+        return NULL;
     tt_font *f = tt_open(font, len, index);
     layer_px *px = f ? doc_px_new(d->fmt) : NULL;
     glyph *g = px ? (glyph *)malloc(IE_TEXT_MAX * sizeof *g) : NULL;
@@ -32,7 +37,7 @@ layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font
         tt_metrics(f, t->size, &asc, &desc, &line);
         double y = t->y;
         const char *p = t->text;
-        for (;;) {                                    /* one line per turn */
+        for (;;) { /* one line per turn */
             const int first = n;
             double x = 0;
             while (*p && *p != '\n') {
@@ -43,7 +48,9 @@ layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font
                 if (c == '\t') c = ' ';
                 const int id = tt_glyph(f, c);
                 const uint32_t nc = *q && *q != '\n' ? tt_next_char(&q) : 0;
-                g[n].id = id; g[n].x = x; g[n].y = y;
+                g[n].id = id;
+                g[n].x = x;
+                g[n].y = y;
                 n++;
                 x += tt_advance(f, t->size, id, nc ? tt_glyph(f, nc) : 0);
             }
@@ -84,17 +91,24 @@ layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font
                 const int gw = c - a, gh = e - b;
                 memset(one, 0, (size_t)gw * (size_t)gh);
                 tt_draw(f, t->size, g[i].id, fx, fy, one, gw, gh, gw);
-                for (int y2 = 0; y2 < gh; y2++) {     /* neighbours may overlap: keep the stronger */
+                for (int y2 = 0; y2 < gh; y2++) { /* neighbours may overlap: keep the stronger */
                     uint8_t *o = cov + (size_t)(by + b + y2 - y0) * (size_t)w + (size_t)(bx + a - x0);
                     const uint8_t *s = one + (size_t)y2 * (size_t)gw;
-                    for (int x2 = 0; x2 < gw; x2++) if (s[x2] > o[x2]) o[x2] = s[x2];
+                    for (int x2 = 0; x2 < gw; x2++)
+                        if (s[x2] > o[x2]) o[x2] = s[x2];
                 }
             }
-            for (size_t i = 0; ok && i < (size_t)w * (size_t)h; i++) { memcpy(rgba + i * 4, t->rgb, 3); rgba[i * 4 + 3] = cov[i]; }
+            for (size_t i = 0; ok && i < (size_t)w * (size_t)h; i++) {
+                memcpy(rgba + i * 4, t->rgb, 3);
+                rgba[i * 4 + 3] = cov[i];
+            }
             ok = ok && doc_px_fill(d, px, x0, y0, (int)w, (int)h, IE_FMT_RGBA8, rgba);
         }
     }
-    free(cov); free(one); free(rgba); free(g);
+    free(cov);
+    free(one);
+    free(rgba);
+    free(g);
     tt_close(f);
     if (ok) return px;
     doc_px_unref(px);

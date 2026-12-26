@@ -7,8 +7,14 @@
 #include <string.h>
 
 static int g_failed = 0, g_checks = 0;
-#define CHECK(cond) do { g_checks++; if (!(cond)) { g_failed++; \
-    fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        g_checks++;                                                                                                    \
+        if (!(cond)) {                                                                                                 \
+            g_failed++;                                                                                                \
+            fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond);                                   \
+        }                                                                                                              \
+    } while (0)
 
 static bool near(float a, float b, float tol) { return fabsf(a - b) <= tol; }
 static bool rgb_is(const float c[3], float r, float g, float b) {
@@ -65,11 +71,12 @@ static void test_places(void) {
     CHECK(p == 0 && q == 1);
     ie_wheel_tone_at(5, 3, &p, &q);
     CHECK(p == 0 && q == 0);
-    ie_wheel_tone_at(0, 9, &p, &q);                      /* below the middle of the grey edge */
+    ie_wheel_tone_at(0, 9, &p, &q); /* below the middle of the grey edge */
     CHECK(near(p, 0, 1e-5f) && near(q, 0.5f, 1e-5f));
     ie_wheel_tone_at(0, 0, &p, &q);
     CHECK(near(p, 1.0f / 3, 1e-5f) && near(q, 1.0f / 3, 1e-5f));
-    CHECK(near(ie_wheel_hue_at(0, -2), 0, 1e-3f) && near(ie_wheel_hue_at(2, 0), 90, 1e-3f) && near(ie_wheel_hue_at(-2, 0), 270, 1e-3f));
+    CHECK(near(ie_wheel_hue_at(0, -2), 0, 1e-3f) && near(ie_wheel_hue_at(2, 0), 90, 1e-3f) &&
+          near(ie_wheel_hue_at(-2, 0), 270, 1e-3f));
     ie_wheel_hue_pos(180, &x, &y);
     CHECK(near(x, 0, 1e-5f) && near(y, 1, 1e-5f));
 }

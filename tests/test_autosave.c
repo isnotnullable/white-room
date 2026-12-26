@@ -14,10 +14,16 @@
 #include <string.h>
 
 static int g_failed = 0, g_checks = 0;
-#define CHECK(cond) do { g_checks++; if (!(cond)) { g_failed++; \
-    fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        g_checks++;                                                                                                    \
+        if (!(cond)) {                                                                                                 \
+            g_failed++;                                                                                                \
+            fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond);                                   \
+        }                                                                                                              \
+    } while (0)
 
-static char g_dir[1024];           /* ends with a separator */
+static char g_dir[1024]; /* ends with a separator */
 
 static const char *in_dir(const char *name) {
     static char p[4][1200];
@@ -36,7 +42,10 @@ static int count(const char *folder, const char *pattern) {
 static void clear(const char *folder) {
     int n = 0;
     char **f = SDL_GlobDirectory(folder, NULL, 0, &n), p[1400];
-    for (int i = n - 1; f && i >= 0; i--) { SDL_snprintf(p, sizeof p, "%s%s", folder, f[i]); SDL_RemovePath(p); }
+    for (int i = n - 1; f && i >= 0; i--) {
+        SDL_snprintf(p, sizeof p, "%s%s", folder, f[i]);
+        SDL_RemovePath(p);
+    }
     SDL_free(f);
 }
 
@@ -76,20 +85,21 @@ static const char *run(ie_doc *d, const char *path, bool whole) {
 static void test_settings(void) {
     settings_open(g_dir);
     CHECK(settings()->autosave && settings()->autosave_minutes == 2 && !settings()->autosave_file);
-    static const char text[] = "{ \"autosave\": false, \"autosave.minutes\": 5000, \"autosave.keep_days\": \"x\", \"later\": [1, 2] }";
+    static const char text[] =
+        "{ \"autosave\": false, \"autosave.minutes\": 5000, \"autosave.keep_days\": \"x\", \"later\": [1, 2] }";
     CHECK(SDL_SaveFile(in_dir("settings.json"), text, sizeof text - 1));
     settings_open(g_dir);
     CHECK(!settings()->autosave && settings()->autosave_minutes == 60 && settings()->autosave_keep_days == 30);
     SDL_strlcpy(settings()->autosave_folder, "/some/where", sizeof settings()->autosave_folder);
     CHECK(settings_save());
     char *now = (char *)SDL_LoadFile(in_dir("settings.json"), NULL);
-    CHECK(now && SDL_strstr(now, "\"later\""));          /* from a newer version */
+    CHECK(now && SDL_strstr(now, "\"later\"")); /* from a newer version */
     SDL_free(now);
     settings_reset();
     settings_open(g_dir);
     CHECK(!settings()->autosave && !SDL_strcmp(settings()->autosave_folder, "/some/where"));
     settings_reset();
-    CHECK(settings_save());                              /* for the second program */
+    CHECK(settings_save()); /* for the second program */
 }
 
 static void test_copies(void) {
@@ -101,14 +111,15 @@ static void test_copies(void) {
     CHECK(autosave_found_count() == 0);
     ie_doc *d = picture();
     run(d, NULL, false);
-    CHECK(count(folder, "*") == 0);                      /* nothing to lose */
+    CHECK(count(folder, "*") == 0); /* nothing to lose */
     paint(d, 200);
     CHECK(run(d, NULL, false)[0] == 0);
-    CHECK(count(folder, "whiteroom-*.ora") == 1 && count(folder, "whiteroom-*.json") == 1 && count(folder, "*.tmp") == 0);
-    CHECK(ie_doc_modified(d));                           /* a copy is not a save */
+    CHECK(count(folder, "whiteroom-*.ora") == 1 && count(folder, "whiteroom-*.json") == 1 &&
+          count(folder, "*.tmp") == 0);
+    CHECK(ie_doc_modified(d)); /* a copy is not a save */
     CHECK(ie_doc_undo(d));
     run(d, NULL, false);
-    CHECK(count(folder, "*") == 0);                      /* back at the start */
+    CHECK(count(folder, "*") == 0); /* back at the start */
     paint(d, 201);
     run(d, NULL, false);
     autosave_forget();
@@ -125,7 +136,7 @@ static void test_copies(void) {
     autosave_forget();
     SDL_strlcpy(settings()->autosave_folder, in_dir("file"), sizeof settings()->autosave_folder);
     CHECK(SDL_strstr(run(d, NULL, false), "cannot be used") != NULL);
-    CHECK(count(folder, "*.ora") == 1);                  /* the usual one instead */
+    CHECK(count(folder, "*.ora") == 1); /* the usual one instead */
     settings_reset();
 
     /* Left behind, as after a crash; the user's own files are not ours. */
@@ -144,7 +155,7 @@ static void test_copies(void) {
         CHECK(autosave_found_count() == 0 && count(folder, "whiteroom-*.ora") == 1);
         paint(d, 203);
         run(d, NULL, false);
-        CHECK(count(folder, "whiteroom-*.ora") == 1);    /* the same one, newer */
+        CHECK(count(folder, "whiteroom-*.ora") == 1); /* the same one, newer */
         ie_doc_free(d);
     }
     autosave_end();
@@ -172,7 +183,10 @@ static void test_own_file(void) {
     autosave_hurry();
     autosave_tick(d, path, true, false);
     paint(d, 92);
-    while (autosave_busy()) { autosave_tick(d, path, true, false); SDL_Delay(5); }
+    while (autosave_busy()) {
+        autosave_tick(d, path, true, false);
+        SDL_Delay(5);
+    }
     CHECK(ie_doc_modified(d));
     /* Another program changes the file. */
     CHECK(SDL_SaveFile(path, "theirs", 6));
@@ -181,14 +195,14 @@ static void test_own_file(void) {
     paint(d, 93);
     autosave_file_is(NULL);
     autosave_file_is(path);
-    SDL_Delay(1100);                                     /* some file systems count in seconds */
+    SDL_Delay(1100); /* some file systems count in seconds */
     CHECK(SDL_SaveFile(path, "theirs", 6));
     CHECK(SDL_strstr(run(d, path, true), "another program") != NULL);
     size_t n = 0;
     void *data = SDL_LoadFile(path, &n);
     CHECK(data && n == 6);
     SDL_free(data);
-    CHECK(count(in_dir("recovery/"), "whiteroom-*.ora") == 1);   /* safe in a copy */
+    CHECK(count(in_dir("recovery/"), "whiteroom-*.ora") == 1); /* safe in a copy */
     autosave_forget();
     ie_doc_free(d);
     autosave_end();
@@ -215,14 +229,19 @@ static void test_killed(const char *self) {
     CHECK(p != NULL);
     for (int i = 0; i < 4000 && !SDL_GetPathInfo(in_dir("ready"), NULL); i++) SDL_Delay(5);
     autosave_start(g_dir);
-    CHECK(autosave_found_count() == 0);                  /* it is still running */
+    CHECK(autosave_found_count() == 0); /* it is still running */
     CHECK(count(in_dir("recovery/"), "whiteroom-*.ora") == 1);
     autosave_end();
-    if (p) { SDL_KillProcess(p, true); SDL_WaitProcess(p, true, NULL); SDL_DestroyProcess(p); }
+    if (p) {
+        SDL_KillProcess(p, true);
+        SDL_WaitProcess(p, true, NULL);
+        SDL_DestroyProcess(p);
+    }
     autosave_start(g_dir);
     CHECK(autosave_found_count() == 1);
     if (autosave_found_count() == 1) {
-        CHECK(!SDL_strcmp(autosave_found_at(0)->name, "cat.png") && !SDL_strcmp(autosave_found_at(0)->path, "/pictures/cat.png"));
+        CHECK(!SDL_strcmp(autosave_found_at(0)->name, "cat.png") &&
+              !SDL_strcmp(autosave_found_at(0)->path, "/pictures/cat.png"));
         ie_doc *d = autosave_load(0, err, sizeof err);
         CHECK(shows(d, 77));
         ie_doc_free(d);

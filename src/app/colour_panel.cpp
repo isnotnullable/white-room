@@ -4,7 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include "imgui.h"
-#include "imgui_internal.h"     /* RenderColorRectWithAlphaCheckerboard */
+#include "imgui_internal.h" /* RenderColorRectWithAlphaCheckerboard */
 
 enum { GRAB_NONE, GRAB_RING, GRAB_TONE };
 
@@ -18,7 +18,9 @@ static ImU32 contrast(const float c[3], float alpha) {
 }
 static void vtx(ImDrawList *dl, ImVec2 p, ImU32 c) { dl->PrimWriteVtx(p, ImGui::GetFontTexUvWhitePixel(), c); }
 static void tri(ImDrawList *dl, unsigned a, unsigned b, unsigned c) {
-    dl->PrimWriteIdx((ImDrawIdx)a); dl->PrimWriteIdx((ImDrawIdx)b); dl->PrimWriteIdx((ImDrawIdx)c);
+    dl->PrimWriteIdx((ImDrawIdx)a);
+    dl->PrimWriteIdx((ImDrawIdx)b);
+    dl->PrimWriteIdx((ImDrawIdx)c);
 }
 
 /* ---- the wheel ---- */
@@ -36,7 +38,8 @@ static void draw_ring(ImDrawList *dl, ImVec2 mid, float r0, float r1) {
         float x, y, c[3];
         ie_wheel_hue_pos(hue, &x, &y);
         ie_wheel_mix(hue, 1, 0, c);
-        for (int k = 0; k < 4; k++) vtx(dl, ImVec2(mid.x + x * r[k], mid.y + y * r[k]), rgba(c, k == 0 || k == 3 ? 0.0f : 1.0f));
+        for (int k = 0; k < 4; k++)
+            vtx(dl, ImVec2(mid.x + x * r[k], mid.y + y * r[k]), rgba(c, k == 0 || k == 3 ? 0.0f : 1.0f));
         for (unsigned k = 0; k < 3 && i < STEPS; k++) {
             const unsigned v = base + (unsigned)i * 4 + k;
             tri(dl, v, v + 1, v + 5);
@@ -50,7 +53,7 @@ static void draw_ring(ImDrawList *dl, ImVec2 mid, float r0, float r1) {
  * of the triangle still has its place. */
 static void draw_tones(ImDrawList *dl, ImVec2 mid, float r, float round, float hue) {
     enum { ARC = 8, N = 3 * (ARC + 1) };
-    static const float PART[3][2] = { { 1, 0 }, { 0, 0 }, { 0, 1 } };     /* pure, white: clockwise from the top */
+    static const float PART[3][2] = { { 1, 0 }, { 0, 0 }, { 0, 1 } }; /* pure, white: clockwise from the top */
     dl->PrimReserve(3 + N * 12, 3 + N * 2);
     const unsigned base = dl->_VtxCurrentIdx, rim = base + 3;
     ImVec2 at[3];
@@ -72,7 +75,7 @@ static void draw_tones(ImDrawList *dl, ImVec2 mid, float r, float round, float h
             const unsigned n = (unsigned)(k * (ARC + 1) + i), v = rim + n * 2, w = rim + (n + 1) % N * 2;
             const unsigned own = base + (unsigned)k, next = base + (unsigned)(i == ARC ? (k + 1) % 3 : k);
             tri(dl, own, v, w);
-            tri(dl, own, w, next);              /* empty but for the straight sides */
+            tri(dl, own, w, next); /* empty but for the straight sides */
             tri(dl, v, v + 1, w + 1);
             tri(dl, v, w + 1, w);
         }
@@ -84,14 +87,14 @@ static bool wheel(ColourPanel *p, float size) {
     const float em = ImGui::GetFontSize();
     const ImVec2 o = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##wheel", ImVec2(size, size));
-    const float grow = em * 0.18f;                                          /* the hue handle sticks out this far */
+    const float grow = em * 0.18f; /* the hue handle sticks out this far */
     const float outer = size * 0.5f - grow - 1, inner = outer * 0.84f, round = em * 0.35f;
-    const float reach = inner - em * 0.3f - round;                          /* corners of the triangle */
+    const float reach = inner - em * 0.3f - round; /* corners of the triangle */
     const ImVec2 mid(o.x + size * 0.5f, o.y + size * 0.5f), mouse = ImGui::GetIO().MousePos;
     const float mx = mouse.x - mid.x, my = mouse.y - mid.y, dist = SDL_sqrtf(mx * mx + my * my);
 
     bool changed = false;
-    if (ImGui::IsItemActivated())                                           /* the space outside the ring does nothing */
+    if (ImGui::IsItemActivated()) /* the space outside the ring does nothing */
         p->grabbed = dist > outer + grow ? GRAB_NONE : dist > (inner + reach + round) * 0.5f ? GRAB_RING : GRAB_TONE;
     if (!ImGui::IsItemActive()) p->grabbed = GRAB_NONE;
     if (p->grabbed == GRAB_RING && dist > 1) {
@@ -116,7 +119,10 @@ static bool wheel(ColourPanel *p, float size) {
     const float half = em * 0.36f, edge = SDL_max(1.5f, em * 0.13f);
     const ImVec2 a(mid.x + x * (inner - grow + half), mid.y + y * (inner - grow + half));
     const ImVec2 b(mid.x + x * (outer + grow - half), mid.y + y * (outer + grow - half));
-    const struct { float r; ImU32 c; } bars[3] = { { half + 1, shade }, { half, white }, { half - edge, rgba(pure_rgb, 1) } };
+    const struct {
+        float r;
+        ImU32 c;
+    } bars[3] = { { half + 1, shade }, { half, white }, { half - edge, rgba(pure_rgb, 1) } };
     for (int i = 0; i < 3; i++) {
         const float turn = SDL_atan2f(y, x);
         dl->PathArcTo(b, bars[i].r, turn - PI / 2, turn + PI / 2);
@@ -124,7 +130,8 @@ static bool wheel(ColourPanel *p, float size) {
         dl->PathFillConvex(bars[i].c);
     }
     /* Tone handle: a ring filled with the colour itself. */
-    const float lo = SDL_min(w->rgb[0], SDL_min(w->rgb[1], w->rgb[2])), hi = SDL_max(w->rgb[0], SDL_max(w->rgb[1], w->rgb[2]));
+    const float lo = SDL_min(w->rgb[0], SDL_min(w->rgb[1], w->rgb[2])),
+                hi = SDL_max(w->rgb[0], SDL_max(w->rgb[1], w->rgb[2]));
     ie_wheel_tone_pos(hi - lo, lo, &x, &y);
     const ImVec2 t(mid.x + x * reach, mid.y + y * reach);
     const float tr = p->grabbed == GRAB_TONE ? em * 0.62f : em * 0.48f;
@@ -175,15 +182,15 @@ static void swap_icon(ImVec2 m, float u, float line) {
 static void dropper_icon(ImVec2 m, float u, float line) {
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const ImU32 c = ImGui::GetColorU32(ImGuiCol_Text);
-    /* Along the diagonal: s runs from the tip to the bulb, d across. */
-    #define AT(s, d) ImVec2(m.x + ((s) - (d)) * u * 0.7071f, m.y - ((s) + (d)) * u * 0.7071f)
+/* Along the diagonal: s runs from the tip to the bulb, d across. */
+#define AT(s, d) ImVec2(m.x + ((s) - (d)) * u * 0.7071f, m.y - ((s) + (d)) * u * 0.7071f)
     const ImVec2 glass[4] = { AT(0.25f, 0.3f), AT(-0.75f, 0.3f), AT(-0.75f, -0.3f), AT(0.25f, -0.3f) };
     dl->AddPolyline(glass, 4, c, line);
     dl->AddLine(AT(-0.75f, 0), AT(-1.25f, 0), c, line);
     dl->AddLine(AT(0.25f, 0.62f), AT(0.25f, -0.62f), c, line * 1.3f);
     dl->AddLine(AT(0.55f, 0), AT(0.95f, 0), c, u * 0.62f);
     dl->AddCircleFilled(AT(0.95f, 0), u * 0.31f, c);
-    #undef AT
+#undef AT
 }
 
 /* A see-through track that fills up with the colour. */
@@ -201,12 +208,13 @@ static bool opacity_slider(const float c[3], float *v, float width) {
     }
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const ImVec2 p0(o.x, o.y + (h - track) * 0.5f), p1(o.x + width, o.y + (h + track) * 0.5f);
-    ImGui::RenderColorRectWithAlphaCheckerboard(dl, p0, p1, 0, ImGui::GetStyle().Alpha, track * 0.5f, ImVec2(0, 0), track * 0.5f);
+    ImGui::RenderColorRectWithAlphaCheckerboard(dl, p0, p1, 0, ImGui::GetStyle().Alpha, track * 0.5f, ImVec2(0, 0),
+                                                track * 0.5f);
     const int first = dl->VtxBuffer.Size;
     dl->AddRectFilled(p0, p1, rgba(c, 1), track * 0.5f);
     for (int i = first; i < dl->VtxBuffer.Size; i++) {
         ImDrawVert *q = &dl->VtxBuffer[i];
-        const float t = SDL_clamp((q->pos.x - p0.x) / width, 0.0f, 1.0f);    /* linear, so exact between vertices too */
+        const float t = SDL_clamp((q->pos.x - p0.x) / width, 0.0f, 1.0f); /* linear, so exact between vertices too */
         const ImU32 alpha = (ImU32)((float)(q->col >> IM_COL32_A_SHIFT & 255) * t + 0.5f);
         q->col = (q->col & ~IM_COL32_A_MASK) | alpha << IM_COL32_A_SHIFT;
     }
@@ -220,7 +228,7 @@ static bool opacity_slider(const float c[3], float *v, float width) {
 
 void colour_panel_init(ColourPanel *p) {
     SDL_zerop(p);
-    p->wheel.rgb[0] = -1;                                                   /* no colour yet: the first sync counts */
+    p->wheel.rgb[0] = -1; /* no colour yet: the first sync counts */
     p->spare[0] = p->spare[1] = p->spare[2] = 1;
 }
 
@@ -258,24 +266,38 @@ bool colour_panel(ColourPanel *p, float colour[3], float *opacity, bool opacity_
     ImGui::SameLine(0, gap * 2);
     const float line_y = ImGui::GetCursorPosY();
     ImGui::SetCursorPosY(line_y + (h - dot) * 0.5f);
-    if (swatch("##black", BLACK, ImVec2(dot, dot), "Black")) { ie_wheel_sync(w, BLACK); changed = true; }
+    if (swatch("##black", BLACK, ImVec2(dot, dot), "Black")) {
+        ie_wheel_sync(w, BLACK);
+        changed = true;
+    }
     ImGui::SameLine(0, gap);
     ImGui::SetCursorPosY(line_y + (h - dot) * 0.5f);
-    if (swatch("##white", WHITE, ImVec2(dot, dot), "White")) { ie_wheel_sync(w, WHITE); changed = true; }
+    if (swatch("##white", WHITE, ImVec2(dot, dot), "White")) {
+        ie_wheel_sync(w, WHITE);
+        changed = true;
+    }
     ImGui::SameLine(0, gap * 2);
     ImGui::SetCursorPosY(line_y);
-    const bool sample = round_button("##sample", sampling, "Take one colour from the image, then go back to this tool", &m);
+    const bool sample = round_button("##sample", sampling, "Take one colour from the image, then go back to this tool",
+                                     &m);
     dropper_icon(m, h * 0.26f, line);
     ImGui::SameLine(0, gap);
     /* On a line of its own where buttons are made for fingers in a narrow panel. */
-    if (wide - (ImGui::GetCursorPosX() - left) < ImGui::CalcTextSize("#FFFFFF").x + st.FramePadding.x * 2) ImGui::NewLine();
+    if (wide - (ImGui::GetCursorPosX() - left) < ImGui::CalcTextSize("#FFFFFF").x + st.FramePadding.x * 2)
+        ImGui::NewLine();
     ImGui::SetNextItemWidth(SDL_max(em * 3.0f, wide - (ImGui::GetCursorPosX() - left)));
     const ImGuiID hex_id = ImGui::GetID("##hex");
-    if (ImGui::GetActiveID() != hex_id) { p->hex[0] = '#'; ie_colour_to_hex(w->rgb, p->hex + 1); }
+    if (ImGui::GetActiveID() != hex_id) {
+        p->hex[0] = '#';
+        ie_colour_to_hex(w->rgb, p->hex + 1);
+    }
     ImGui::InputText("##hex", p->hex, sizeof p->hex, ImGuiInputTextFlags_AutoSelectAll);
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         float c[3];
-        if (ie_colour_from_hex(p->hex, c)) { ie_wheel_sync(w, c); changed = true; }
+        if (ie_colour_from_hex(p->hex, c)) {
+            ie_wheel_sync(w, c);
+            changed = true;
+        }
     }
     ImGui::SetItemTooltip("The colour as a hex code");
     ImGui::SetCursorPosY(SDL_max(row, ImGui::GetCursorPosY()));
@@ -286,18 +308,23 @@ bool colour_panel(ColourPanel *p, float colour[3], float *opacity, bool opacity_
     ImGui::SetItemTooltip("%s", p->show_rgb ? "Red, green, blue. Click for hue, saturation, lightness"
                                             : "Hue, saturation, lightness. Click for red, green, blue");
     float v[3] = { w->hue, w->sat * 100, ie_wheel_light(w) * 100 };
-    static const char *const HSL[3] = { "H %.0f\xC2\xB0", "S %.0f%%", "L %.0f%%" }, *const RGB[3] = { "R %.0f", "G %.0f", "B %.0f" };
-    if (p->show_rgb) for (int i = 0; i < 3; i++) v[i] = SDL_roundf(w->rgb[i] * 255);
+    static const char *const HSL[3] = { "H %.0f\xC2\xB0", "S %.0f%%", "L %.0f%%" }, *const RGB[3] = { "R %.0f",
+                                                                                                      "G %.0f",
+                                                                                                      "B %.0f" };
+    if (p->show_rgb)
+        for (int i = 0; i < 3; i++) v[i] = SDL_roundf(w->rgb[i] * 255);
     for (int i = 0; i < 3; i++) {
         ImGui::SameLine(0, gap);
         ImGui::SetNextItemWidth(field);
         ImGui::PushID(i);
         const float top = p->show_rgb ? 255.0f : i == 0 ? 360.0f : 100.0f;
-        if (ImGui::DragFloat("##value", &v[i], top / 300, 0, top, p->show_rgb ? RGB[i] : HSL[i], ImGuiSliderFlags_AlwaysClamp)) {
+        if (ImGui::DragFloat("##value", &v[i], top / 300, 0, top, p->show_rgb ? RGB[i] : HSL[i],
+                             ImGuiSliderFlags_AlwaysClamp)) {
             if (p->show_rgb) {
                 const float c[3] = { v[0] / 255, v[1] / 255, v[2] / 255 };
                 ie_wheel_sync(w, c);
-            } else ie_wheel_set_hsl(w, v[0], v[1] / 100, v[2] / 100);
+            } else
+                ie_wheel_set_hsl(w, v[0], v[1] / 100, v[2] / 100);
             changed = true;
         }
         ImGui::SetItemTooltip("Drag, or double-click to type");
@@ -311,9 +338,11 @@ bool colour_panel(ColourPanel *p, float colour[3], float *opacity, bool opacity_
     ImGui::SameLine(0, gap);
     ImGui::SetNextItemWidth(number);
     float percent = *opacity * 100;
-    if (ImGui::DragFloat("##percent", &percent, 0.4f, 1, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) *opacity = percent / 100;
+    if (ImGui::DragFloat("##percent", &percent, 0.4f, 1, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
+        *opacity = percent / 100;
     ImGui::EndDisabled();
-    if (!opacity_used && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("The active tool has no opacity");
+    if (!opacity_used && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("The active tool has no opacity");
 
     if (changed) SDL_memcpy(colour, w->rgb, sizeof w->rgb);
     ImGui::PopID();

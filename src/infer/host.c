@@ -32,8 +32,8 @@
 #if defined(_WIN32)
 #  include <fcntl.h>
 #  include <io.h>
-#  define dup _dup
-#  define dup2 _dup2
+#  define dup    _dup
+#  define dup2   _dup2
 #  define fdopen _fdopen
 #else
 #  include <unistd.h>
@@ -49,12 +49,16 @@ static bool send_msg(const char *tag, const void *data, uint64_t len) {
     uint8_t head[12];
     memcpy(head, tag, 4);
     for (int i = 0; i < 8; i++) head[4 + i] = (uint8_t)(len >> (8 * i));
-    return fwrite(head, 1, 12, g_out) == 12 && (len == 0 || fwrite(data, 1, (size_t)len, g_out) == len) && fflush(g_out) == 0;
+    return fwrite(head, 1, 12, g_out) == 12 && (len == 0 || fwrite(data, 1, (size_t)len, g_out) == len) &&
+           fflush(g_out) == 0;
 }
 
 static void send_text(const char *tag, const char *text) { send_msg(tag, text, strlen(text)); }
 
-static int fail(const char *text) { send_text("FAIL", text); return 1; }
+static int fail(const char *text) {
+    send_text("FAIL", text);
+    return 1;
+}
 
 static bool read_msg(char tag[5], uint8_t **data, uint64_t *len) {
     uint8_t head[12];
@@ -84,14 +88,19 @@ static bool send_json(const char *tag, yyjson_mut_doc *doc) {
 
 /* ---- providers ---- */
 
-typedef struct loaded { ie_dynlib *lib; ie_provider p; } loaded;
+typedef struct loaded {
+    ie_dynlib *lib;
+    ie_provider p;
+} loaded;
 
 static uint32_t read_params(yyjson_val *obj, ie_param *out) {
     uint32_t n = 0;
     size_t i, max;
     yyjson_val *k, *v;
-    yyjson_obj_foreach(obj, i, max, k, v)
-        if (n < MAX_SETTINGS && yyjson_is_str(v)) { out[n].key = yyjson_get_str(k); out[n++].value = yyjson_get_str(v); }
+    yyjson_obj_foreach(obj, i, max, k, v) if (n < MAX_SETTINGS && yyjson_is_str(v)) {
+        out[n].key = yyjson_get_str(k);
+        out[n++].value = yyjson_get_str(v);
+    }
     return n;
 }
 
@@ -159,7 +168,7 @@ static int list_models(yyjson_val *job) {
 static bool on_progress(float done, void *user) {
     char t[32];
     (void)user;
-    snprintf(t, sizeof t, "%d", (int)(done * 1000.0f));     /* thousandths: no decimal point to translate */
+    snprintf(t, sizeof t, "%d", (int)(done * 1000.0f)); /* thousandths: no decimal point to translate */
     return send_msg("PROG", t, strlen(t));
 }
 
@@ -186,28 +195,36 @@ static int run(yyjson_val *job, const uint8_t *img, uint64_t img_len, const uint
     r.params = params;
     r.param_count = read_params(yyjson_obj_get(job, "params"), params);
     const uint64_t n = r.input.w > 0 && r.input.h > 0 ? (uint64_t)r.input.w * (uint64_t)r.input.h : 0;
-    if (!n || (img && img_len != n * 4) || (mask && mask_len != n)) return fail("The request was damaged on its way to the model.");
+    if (!n || (img && img_len != n * 4) || (mask && mask_len != n))
+        return fail("The request was damaged on its way to the model.");
 
     if (!load(&l, job, err, sizeof err)) return fail(err);
     const char *id = str_of(job, "model");
     ie_model_info m;
     bool found = false;
-    for (uint32_t i = 0, c = l.p.vtbl->model_count(l.p.self); i < c && !found; i++) found = info_at(&l, i, &m) && strcmp(m.id, id) == 0;
+    for (uint32_t i = 0, c = l.p.vtbl->model_count(l.p.self); i < c && !found; i++)
+        found = info_at(&l, i, &m) && strcmp(m.id, id) == 0;
     if (!found) return fail("This model is no longer available. Refresh the model list.");
     /* The editor checks this too. This is the last place before pixels leave. */
-    if (yyjson_get_bool(yyjson_obj_get(job, "local_only")) && (m.kind != IE_KIND_LOCAL_OPEN || (m.caps & IE_CAP_DATA_LEAVES)))
+    if (yyjson_get_bool(yyjson_obj_get(job, "local_only")) &&
+        (m.kind != IE_KIND_LOCAL_OPEN || (m.caps & IE_CAP_DATA_LEAVES)))
         return fail("\"Local only\" is on, so nothing was sent to this model.");
     void *session = l.p.vtbl->session_open(l.p.self, id, err, sizeof err);
     if (!session) return fail(err[0] ? err : "The model could not be opened.");
     ie_run_plan plan;
-    if (!ie_run_make_plan(&l.p, session, &m, &r, &plan, err, sizeof err)) { l.p.vtbl->session_close(session); return fail(err); }
+    if (!ie_run_make_plan(&l.p, session, &m, &r, &plan, err, sizeof err)) {
+        l.p.vtbl->session_close(session);
+        return fail(err);
+    }
 
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *o = yyjson_mut_obj(d);
     yyjson_mut_doc_set_root(d, o);
     yyjson_mut_obj_add_int(d, o, "calls", plan.calls);
-    yyjson_mut_obj_add_int(d, o, "x", plan.x); yyjson_mut_obj_add_int(d, o, "y", plan.y);
-    yyjson_mut_obj_add_int(d, o, "w", plan.w); yyjson_mut_obj_add_int(d, o, "h", plan.h);
+    yyjson_mut_obj_add_int(d, o, "x", plan.x);
+    yyjson_mut_obj_add_int(d, o, "y", plan.y);
+    yyjson_mut_obj_add_int(d, o, "w", plan.w);
+    yyjson_mut_obj_add_int(d, o, "h", plan.h);
     yyjson_mut_obj_add_bool(d, o, "cost_known", plan.cost_known);
     yyjson_mut_obj_add_real(d, o, "cost", plan.cost);
     yyjson_mut_obj_add_strcpy(d, o, "currency", plan.currency);
@@ -216,12 +233,21 @@ static int run(yyjson_val *job, const uint8_t *img, uint64_t img_len, const uint
     char tag[5];
     uint8_t *data;
     uint64_t len;
-    if (!told || !read_msg(tag, &data, &len)) { l.p.vtbl->session_close(session); return 1; }
+    if (!told || !read_msg(tag, &data, &len)) {
+        l.p.vtbl->session_close(session);
+        return 1;
+    }
     free(data);
-    if (memcmp(tag, "GO  ", 4) != 0) { l.p.vtbl->session_close(session); return 1; }
+    if (memcmp(tag, "GO  ", 4) != 0) {
+        l.p.vtbl->session_close(session);
+        return 1;
+    }
 
     ie_run_result res;
-    if (!ie_run_job(&l.p, session, &m, &r, on_progress, NULL, &res, err, sizeof err)) { l.p.vtbl->session_close(session); return fail(err); }
+    if (!ie_run_job(&l.p, session, &m, &r, on_progress, NULL, &res, err, sizeof err)) {
+        l.p.vtbl->session_close(session);
+        return fail(err);
+    }
     bool ok = true;
     for (int i = 0; ok && i < res.count; i++) {
         const ie_run_output *t = &res.out[i];
@@ -229,8 +255,10 @@ static int run(yyjson_val *job, const uint8_t *img, uint64_t img_len, const uint
         o = yyjson_mut_obj(d);
         yyjson_mut_doc_set_root(d, o);
         yyjson_mut_obj_add_str(d, o, "name", t->name);
-        yyjson_mut_obj_add_int(d, o, "x", t->x); yyjson_mut_obj_add_int(d, o, "y", t->y);
-        yyjson_mut_obj_add_int(d, o, "w", t->image.w); yyjson_mut_obj_add_int(d, o, "h", t->image.h);
+        yyjson_mut_obj_add_int(d, o, "x", t->x);
+        yyjson_mut_obj_add_int(d, o, "y", t->y);
+        yyjson_mut_obj_add_int(d, o, "w", t->image.w);
+        yyjson_mut_obj_add_int(d, o, "h", t->image.h);
         ok = send_json("OUT ", d) && send_msg("PIX ", t->image.px, (uint64_t)t->image.w * (uint64_t)t->image.h * 4);
     }
     ie_run_result_free(&res);
@@ -246,21 +274,39 @@ static int serve(void) {
     int code = 1;
     while (read_msg(tag, &data, &len)) {
         const bool end = memcmp(tag, "END ", 4) == 0, list = memcmp(tag, "LIST", 4) == 0;
-        if (memcmp(tag, "JOB ", 4) == 0) { free(job); job = data; job_len = len; }
-        else if (memcmp(tag, "IMG ", 4) == 0) { free(img); img = data; img_len = len; }
-        else if (memcmp(tag, "MASK", 4) == 0) { free(mask); mask = data; mask_len = len; }
-        else if (list) { free(job); job = data; job_len = len; }
-        else free(data);
+        if (memcmp(tag, "JOB ", 4) == 0) {
+            free(job);
+            job = data;
+            job_len = len;
+        } else if (memcmp(tag, "IMG ", 4) == 0) {
+            free(img);
+            img = data;
+            img_len = len;
+        } else if (memcmp(tag, "MASK", 4) == 0) {
+            free(mask);
+            mask = data;
+            mask_len = len;
+        } else if (list) {
+            free(job);
+            job = data;
+            job_len = len;
+        } else
+            free(data);
         if (!end && !list) continue;
         yyjson_doc *doc = job ? yyjson_read((const char *)job, (size_t)job_len, 0) : NULL;
-        if (!doc) code = fail("The request was damaged on its way to the model.");
-        else code = list ? list_models(yyjson_doc_get_root(doc)) : run(yyjson_doc_get_root(doc), img, img_len, mask, mask_len);
+        if (!doc)
+            code = fail("The request was damaged on its way to the model.");
+        else
+            code = list ? list_models(yyjson_doc_get_root(doc))
+                        : run(yyjson_doc_get_root(doc), img, img_len, mask, mask_len);
         fflush(g_out);
         yyjson_doc_free(doc);
         break;
     }
-    if (job) memset(job, 0, (size_t)job_len);      /* it holds the key */
-    free(job); free(img); free(mask);
+    if (job) memset(job, 0, (size_t)job_len); /* it holds the key */
+    free(job);
+    free(img);
+    free(mask);
     return code;
 }
 
@@ -269,8 +315,14 @@ int ie_host_serve(int in, int out) {
     g_in = fdopen(in, "rb");
     g_out = fdopen(out, "wb");
     const int code = g_in && g_out ? serve() : 1;
-    if (g_in) fclose(g_in); else close(in);
-    if (g_out) fclose(g_out); else close(out);
+    if (g_in)
+        fclose(g_in);
+    else
+        close(in);
+    if (g_out)
+        fclose(g_out);
+    else
+        close(out);
     g_in = g_out = NULL;
     return code;
 }

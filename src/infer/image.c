@@ -22,11 +22,15 @@ bool ie_image_alloc(ie_image *im, int w, int h) {
     if (w < 1 || h < 1 || w > MAX_SIDE || h > MAX_SIDE) return false;
     im->px = (uint8_t *)calloc((size_t)w * (size_t)h, 4);
     if (!im->px) return false;
-    im->w = w; im->h = h;
+    im->w = w;
+    im->h = h;
     return true;
 }
 
-void ie_image_free(ie_image *im) { free(im->px); memset(im, 0, sizeof *im); }
+void ie_image_free(ie_image *im) {
+    free(im->px);
+    memset(im, 0, sizeof *im);
+}
 
 bool ie_image_copy(ie_image *dst, const ie_image *src) {
     if (!ie_image_alloc(dst, src->w, src->h)) return false;
@@ -54,9 +58,9 @@ bool ie_mask_window(uint8_t *dst, const uint8_t *src, int sw, int sh, int x, int
 
 /* ---- resampling ---- */
 
-typedef struct axis {           /* for each output position: first input and weights */
-    int    n, taps;
-    int   *first;
+typedef struct axis { /* for each output position: first input and weights */
+    int n, taps;
+    int *first;
     float *weight;
 } axis;
 
@@ -67,7 +71,10 @@ static float catmull_rom(float x) {
     return 0.0f;
 }
 
-static void axis_free(axis *a) { free(a->first); free(a->weight); }
+static void axis_free(axis *a) {
+    free(a->first);
+    free(a->weight);
+}
 
 static bool axis_make(axis *a, int out, int in) {
     const double ratio = (double)in / out, wide = ratio > 1.0 ? ratio : 1.0;
@@ -75,12 +82,18 @@ static bool axis_make(axis *a, int out, int in) {
     a->taps = (int)ceil(2.0 * wide) * 2 + 1;
     a->first = (int *)malloc((size_t)out * sizeof(int));
     a->weight = (float *)malloc((size_t)out * (size_t)a->taps * sizeof(float));
-    if (!a->first || !a->weight) { axis_free(a); return false; }
+    if (!a->first || !a->weight) {
+        axis_free(a);
+        return false;
+    }
     for (int i = 0; i < out; i++) {
         const double centre = (i + 0.5) * ratio - 0.5;
         const int first = (int)floor(centre) - a->taps / 2 + 1;
         float *w = a->weight + (size_t)i * (size_t)a->taps, sum = 0.0f;
-        for (int t = 0; t < a->taps; t++) { w[t] = catmull_rom((float)((first + t - centre) / wide)); sum += w[t]; }
+        for (int t = 0; t < a->taps; t++) {
+            w[t] = catmull_rom((float)((first + t - centre) / wide));
+            sum += w[t];
+        }
         for (int t = 0; t < a->taps; t++) w[t] /= sum;
         a->first[i] = first;
     }
@@ -95,9 +108,15 @@ static void filter_row(float *out, const uint8_t *in, int in_w, int ch, const ax
         for (int t = 0; t < ax->taps; t++) {
             if (w[t] == 0.0f) continue;
             const uint8_t *p = in + (size_t)place(ax->first[x] + t, in_w, wrap) * (size_t)ch;
-            if (ch == 1) { s[0] += w[t] * p[0]; continue; }
+            if (ch == 1) {
+                s[0] += w[t] * p[0];
+                continue;
+            }
             const float a = w[t] * (float)p[3] / 255.0f;
-            s[0] += a * p[0]; s[1] += a * p[1]; s[2] += a * p[2]; s[3] += a * 255.0f;
+            s[0] += a * p[0];
+            s[1] += a * p[1];
+            s[2] += a * p[2];
+            s[3] += a * 255.0f;
         }
         memcpy(out + (size_t)x * (size_t)ch, s, (size_t)ch * sizeof(float));
     }
@@ -106,7 +125,10 @@ static void filter_row(float *out, const uint8_t *in, int in_w, int ch, const ax
 static bool resample(uint8_t *dst, int w, int h, const uint8_t *src, int sw, int sh, int ch, bool wrap) {
     axis ax, ay;
     if (!axis_make(&ax, w, sw)) return false;
-    if (!axis_make(&ay, h, sh)) { axis_free(&ax); return false; }
+    if (!axis_make(&ay, h, sh)) {
+        axis_free(&ax);
+        return false;
+    }
     const size_t row = (size_t)w * (size_t)ch;
     /* Only the input rows that the current output row needs are kept. */
     float *ring = (float *)malloc(row * (size_t)ay.taps * sizeof(float)), *acc = (float *)malloc(row * sizeof(float));
@@ -127,16 +149,25 @@ static bool resample(uint8_t *dst, int w, int h, const uint8_t *src, int sw, int
             for (size_t i = 0; i < row; i++) acc[i] += wt[t] * r[i];
         }
         uint8_t *o = dst + (size_t)y * row;
-        if (ch == 1) { for (size_t i = 0; i < row; i++) o[i] = to_byte(acc[i]); continue; }
+        if (ch == 1) {
+            for (size_t i = 0; i < row; i++) o[i] = to_byte(acc[i]);
+            continue;
+        }
         for (size_t i = 0; i < row; i += 4) {
             const float a = acc[i + 3];
-            if (a < 0.5f) { memset(o + i, 0, 4); continue; }
+            if (a < 0.5f) {
+                memset(o + i, 0, 4);
+                continue;
+            }
             for (size_t c = 0; c < 3; c++) o[i + c] = to_byte(acc[i + c] * 255.0f / a);
             o[i + 3] = to_byte(a);
         }
     }
-    free(ring); free(acc); free(held);
-    axis_free(&ax); axis_free(&ay);
+    free(ring);
+    free(acc);
+    free(held);
+    axis_free(&ax);
+    axis_free(&ay);
     return ok;
 }
 
@@ -149,7 +180,10 @@ bool ie_image_resize(ie_image *dst, const ie_image *src, int w, int h, bool wrap
 }
 
 bool ie_mask_resize(uint8_t *dst, int w, int h, const uint8_t *src, int sw, int sh) {
-    if (w == sw && h == sh) { memcpy(dst, src, (size_t)w * (size_t)h); return true; }
+    if (w == sw && h == sh) {
+        memcpy(dst, src, (size_t)w * (size_t)h);
+        return true;
+    }
     return resample(dst, w, h, src, sw, sh, 1, false);
 }
 
@@ -170,9 +204,15 @@ static bool pull_push(float *px, int w, int h) {
         }
     for (size_t i = 0; i < (size_t)hw * (size_t)hh; i++) {
         float *d = half + i * 4;
-        if (d[3] > 1.0f) { for (int c = 0; c < 3; c++) d[c] /= d[3]; d[3] = 1.0f; }
+        if (d[3] > 1.0f) {
+            for (int c = 0; c < 3; c++) d[c] /= d[3];
+            d[3] = 1.0f;
+        }
     }
-    if (!pull_push(half, hw, hh)) { free(half); return false; }
+    if (!pull_push(half, hw, hh)) {
+        free(half);
+        return false;
+    }
     for (int y = 0; y < h; y++) {
         const float fy = (float)y * 0.5f - 0.25f;
         const int y0 = clampi((int)floorf(fy), 0, hh - 1), y1 = clampi((int)floorf(fy) + 1, 0, hh - 1);
@@ -183,8 +223,10 @@ static bool pull_push(float *px, int w, int h) {
             const float fx = (float)x * 0.5f - 0.25f, tx = fx - floorf(fx), rest = 1.0f - d[3];
             const int x0 = clampi((int)floorf(fx), 0, hw - 1), x1 = clampi((int)floorf(fx) + 1, 0, hw - 1);
             for (size_t c = 0; c < 4; c++) {
-                const float a = half[((size_t)y0 * (size_t)hw + (size_t)x0) * 4 + c], b = half[((size_t)y0 * (size_t)hw + (size_t)x1) * 4 + c];
-                const float e = half[((size_t)y1 * (size_t)hw + (size_t)x0) * 4 + c], f = half[((size_t)y1 * (size_t)hw + (size_t)x1) * 4 + c];
+                const float a = half[((size_t)y0 * (size_t)hw + (size_t)x0) * 4 + c],
+                            b = half[((size_t)y0 * (size_t)hw + (size_t)x1) * 4 + c];
+                const float e = half[((size_t)y1 * (size_t)hw + (size_t)x0) * 4 + c],
+                            f = half[((size_t)y1 * (size_t)hw + (size_t)x1) * 4 + c];
                 d[c] += rest * ((a + (b - a) * tx) * (1.0f - ty) + (e + (f - e) * tx) * ty);
             }
         }
@@ -209,7 +251,8 @@ bool ie_image_fill_holes(ie_image *im, const uint8_t *hole) {
     }
     const bool ok = known ? pull_push(f, im->w, im->h) : true;
     for (size_t i = 0; ok && i < n; i++) {
-        for (size_t c = 0; c < 3; c++) im->px[i * 4 + c] = known ? to_byte(f[i * 4 + c] / (f[i * 4 + 3] > 0.0f ? f[i * 4 + 3] : 1.0f)) : 128;
+        for (size_t c = 0; c < 3; c++)
+            im->px[i * 4 + c] = known ? to_byte(f[i * 4 + c] / (f[i * 4 + 3] > 0.0f ? f[i * 4 + 3] : 1.0f)) : 128;
         im->px[i * 4 + 3] = 255;
     }
     free(f);
@@ -224,7 +267,10 @@ bool ie_image_fill_holes(ie_image *im, const uint8_t *hole) {
 bool ie_mask_feather(uint8_t *out, const uint8_t *mask, int w, int h, int radius) {
     const size_t n = (size_t)w * (size_t)h;
     if (radius > 32) radius = 32;
-    if (radius <= 0) { memcpy(out, mask, n); return true; }
+    if (radius <= 0) {
+        memcpy(out, mask, n);
+        return true;
+    }
     const int far_off = radius * 2;
     uint8_t *dist = (uint8_t *)calloc(n, 1), *row = (uint8_t *)malloc(n), *thick = (uint8_t *)malloc(n);
     const bool ok = dist && row && thick;
@@ -251,7 +297,8 @@ bool ie_mask_feather(uint8_t *out, const uint8_t *mask, int w, int h, int radius
                 const uint8_t *line = dist + (size_t)y * (size_t)w;
                 const int from = x > radius ? x - radius : 0, to = x + radius < w ? x + radius : w - 1;
                 uint8_t most = 0;
-                for (int j = from; j <= to && line[x]; j++) if (line[j] > most) most = line[j];
+                for (int j = from; j <= to && line[x]; j++)
+                    if (line[j] > most) most = line[j];
                 row[(size_t)y * (size_t)w + (size_t)x] = most;
             }
         for (int y = 0; y < h; y++) {
@@ -260,7 +307,8 @@ bool ie_mask_feather(uint8_t *out, const uint8_t *mask, int w, int h, int radius
             memset(line, 0, (size_t)w);
             for (int j = from; j <= to; j++) {
                 const uint8_t *other = row + (size_t)j * (size_t)w;
-                for (int x = 0; x < w; x++) if (other[x] > line[x]) line[x] = other[x];
+                for (int x = 0; x < w; x++)
+                    if (other[x] > line[x]) line[x] = other[x];
             }
         }
         for (size_t i = 0; i < n; i++) {
@@ -268,7 +316,9 @@ bool ie_mask_feather(uint8_t *out, const uint8_t *mask, int w, int h, int radius
             out[i] = (uint8_t)(mask[i] * (dist[i] < ramp ? dist[i] : ramp) / ramp);
         }
     }
-    free(dist); free(row); free(thick);
+    free(dist);
+    free(row);
+    free(thick);
     return ok;
 }
 

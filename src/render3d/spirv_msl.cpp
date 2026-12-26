@@ -41,7 +41,10 @@ char *spirv_to_msl(const uint32_t *words, size_t count, char *err, size_t errlen
         keep(all.separate_samplers);
         const std::string text = c.compile();
         char *out = (char *)malloc(text.size() + 1);
-        if (!out) { snprintf(err, errlen, "Out of memory."); return NULL; }
+        if (!out) {
+            snprintf(err, errlen, "Out of memory.");
+            return NULL;
+        }
         memcpy(out, text.c_str(), text.size() + 1);
         return out;
     } catch (const std::exception &e) {

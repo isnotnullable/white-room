@@ -9,8 +9,14 @@
 #include <string.h>
 
 static int g_failed = 0, g_checks = 0;
-#define CHECK(cond) do { g_checks++; if (!(cond)) { g_failed++; \
-    fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        g_checks++;                                                                                                    \
+        if (!(cond)) {                                                                                                 \
+            g_failed++;                                                                                                \
+            fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond);                                   \
+        }                                                                                                              \
+    } while (0)
 
 static const uint8_t WHITE[4] = { 255, 255, 255, 255 }, CLEAR[4] = { 0, 0, 0, 0 };
 static const uint8_t RED[4] = { 255, 0, 0, 255 }, BLUE[4] = { 0, 0, 255, 255 };
@@ -18,13 +24,16 @@ static const uint8_t RED[4] = { 255, 0, 0, 255 }, BLUE[4] = { 0, 0, 255, 255 };
 static bool px_is(ie_doc *d, int x, int y, const uint8_t want[4], int tol) {
     uint8_t p[4];
     if (!ie_doc_pick(d, x, y, p)) return false;
-    for (int c = 0; c < 4; c++) if (abs(p[c] - want[c]) > tol) return false;
+    for (int c = 0; c < 4; c++)
+        if (abs(p[c] - want[c]) > tol) return false;
     return true;
 }
 static ie_brush hard(float size, const uint8_t rgb[4]) {
     ie_brush b;
     memset(&b, 0, sizeof b);
-    b.size = size; b.hardness = 1; b.opacity = 1;
+    b.size = size;
+    b.hardness = 1;
+    b.opacity = 1;
     memcpy(b.rgb, rgb, 3);
     return b;
 }
@@ -64,7 +73,8 @@ static void test_wrap(void) {
         CHECK(ie_doc_undo(d));
     }
     CHECK(memcmp(a, b, 300 * 200 * 4) == 0);
-    free(a); free(b);
+    free(a);
+    free(b);
     CHECK(px_is(d, 50, 90, WHITE, 0));
     /* A brush larger than the canvas covers all of it. */
     dot(d, 800, BLUE, 1000, 1000);
@@ -79,7 +89,8 @@ static void test_wrap(void) {
     CHECK(px_is(d, 100, 100, BLUE, 0) && px_is(d, 200, 100, BLUE, 0) && px_is(d, 150, 100, RED, 0));
 
     char err[200];
-    ie_buf o; memset(&o, 0, sizeof o);
+    ie_buf o;
+    memset(&o, 0, sizeof o);
     bool simplified = true;
     CHECK(ie_io_encode(d, IE_FILE_ORA, &o, NULL, err, sizeof err));
     ie_doc *e = ie_io_decode(o.data, o.len, NULL, &simplified, err, sizeof err);
@@ -88,7 +99,7 @@ static void test_wrap(void) {
     ie_doc_free(e);
     ie_buf_free(&o);
     ie_doc_free(d);
-    d = doc_white(1, 1);                     /* the smallest texture */
+    d = doc_white(1, 1); /* the smallest texture */
     CHECK(ie_doc_set_wrap(d, true));
     dot(d, 50, RED, 4e8, NAN);
     CHECK(px_is(d, 0, 0, RED, 0));
@@ -110,7 +121,8 @@ static void zoom_levels(ie_doc *d, int n) {
 /* The pixel in the middle of the view. */
 static void middle(const ie_doc *d, int *x, int *y) {
     const ie_view *v = ie_doc_view(d);
-    *x = (int)floor(v->x + 400 / v->zoom); *y = (int)floor(v->y + 300 / v->zoom);
+    *x = (int)floor(v->x + 400 / v->zoom);
+    *y = (int)floor(v->y + 300 / v->zoom);
 }
 static bool mid_is(ie_doc *d, const uint8_t want[4], int tol) {
     int x, y;
@@ -119,7 +131,10 @@ static bool mid_is(ie_doc *d, const uint8_t want[4], int tol) {
 }
 
 static uint32_t g_rng = 7;
-static int rnd(int n) { g_rng = g_rng * 1664525u + 1013904223u; return (int)(g_rng >> 8) % n; }
+static int rnd(int n) {
+    g_rng = g_rng * 1664525u + 1013904223u;
+    return (int)(g_rng >> 8) % n;
+}
 
 static void test_neighbours(void) {
     ie_doc *d = inf();
@@ -152,14 +167,14 @@ static void test_deep_zoom(void) {
     middle(d, &x, &y);
     dot(d, 40, BLUE, x + 0.5, y + 0.5);
     CHECK(px_is(d, x, y, BLUE, 0) && px_is(d, x + 18, y, BLUE, 0) && px_is(d, x + 22, y, RED, 0));
-    CHECK(px_is(d, x + 300, y - 280, RED, 0));       /* other tiles still show the coarse paint */
+    CHECK(px_is(d, x + 300, y - 280, RED, 0)); /* other tiles still show the coarse paint */
     /* A sub-pixel pan is as exact here as at the start. */
     const ie_view v0 = *ie_doc_view(d);
     for (int i = 0; i < 1000; i++) ie_view_pan(d, 0.25, -300.5);
     ie_view_pan(d, -250, 300500);
     CHECK(ie_doc_view(d)->node == v0.node && ie_doc_view(d)->x == v0.x && ie_doc_view(d)->y == v0.y);
     zoom_levels(d, -3);
-    CHECK(mid_is(d, BLUE, 0));                       /* 40 px wide there, 5 px here */
+    CHECK(mid_is(d, BLUE, 0)); /* 40 px wide there, 5 px here */
     middle(d, &x, &y);
     CHECK(px_is(d, x + 5, y, RED, 0));
     zoom_levels(d, -1497);
@@ -215,11 +230,13 @@ static void test_levels_agree(void) {
         if (!ie_node_render(d, par, p)) memset(p, 0, sizeof p);
         for (int q = 0; q < 4; q++) {
             int32_t c = ie_node_find_child(d, par, q);
-            if (c < 0) {                             /* never needed: shows the parent enlarged */
+            if (c < 0) { /* never needed: shows the parent enlarged */
                 for (int y = 0; y < 256; y++)
                     for (int x = 0; x < 256; x++)
-                        memcpy(k[q] + (y * 256 + x) * 4, p + ((y / 2 + (q >> 1) * 128) * 256 + x / 2 + (q & 1) * 128) * 4, 4);
-            } else if (!ie_node_render(d, c, k[q])) memset(k[q], 0, sizeof k[q]);
+                        memcpy(k[q] + (y * 256 + x) * 4,
+                               p + ((y / 2 + (q >> 1) * 128) * 256 + x / 2 + (q & 1) * 128) * 4, 4);
+            } else if (!ie_node_render(d, c, k[q]))
+                memset(k[q], 0, sizeof k[q]);
         }
         for (int y = 0; y < 256; y++)
             for (int x = 0; x < 256; x++) {
@@ -233,7 +250,7 @@ static void test_levels_agree(void) {
     }
     CHECK(painted > 1000);
     if (worst > 24) fprintf(stderr, "worst difference between levels: %d\n", worst);
-    CHECK(worst <= 24);              /* soft rims blended at two resolutions */
+    CHECK(worst <= 24); /* soft rims blended at two resolutions */
     while (ie_doc_undo(d)) {}
     CHECK(ie_tile_store_count(ie_doc_layer_store(d, 0)) == 0);
     CHECK(!ie_view_fit(d));
@@ -251,7 +268,8 @@ static void test_infinite_layers(void) {
     const uint8_t grey[4] = { 128, 128, 128, 255 };
     dot(d, 100, grey, x, y);
     ie_layer_props p = *ie_doc_layer(d, 1);
-    p.blend = IE_BLEND_MULTIPLY; p.opacity = 0.5f;
+    p.blend = IE_BLEND_MULTIPLY;
+    p.opacity = 0.5f;
     const uint32_t v = ie_node_version(d, ie_doc_view(d)->node);
     CHECK(ie_doc_set_props(d, 1, &p, NULL) && ie_node_version(d, ie_doc_view(d)->node) != v);
     uint8_t want[4], got[4], out[4];
@@ -267,7 +285,7 @@ static void test_infinite_layers(void) {
     middle(d, &x, &y);
     const size_t tiles = ie_tile_store_count(ie_doc_layer_store(d, 1));
     CHECK(ie_doc_stroke_begin(d, &b, x, y, 1));
-    ie_view_pan(d, 100, 100);                        /* ignored meanwhile */
+    ie_view_pan(d, 100, 100); /* ignored meanwhile */
     ie_doc_stroke_to(d, 1e300, NAN, 1);
     ie_doc_stroke_cancel(d);
     CHECK(mid_is(d, want, 1) && ie_tile_store_count(ie_doc_layer_store(d, 1)) == tiles);
@@ -276,7 +294,8 @@ static void test_infinite_layers(void) {
     ie_view_home(d);
     ie_view_pan(d, 0, 60);
     zoom_levels(d, 4);
-    ie_brush er = hard(30, RED); er.erase = true;
+    ie_brush er = hard(30, RED);
+    er.erase = true;
     middle(d, &x, &y);
     CHECK(px_is(d, x, y, RED, 0) && ie_doc_stroke_begin(d, &er, x, y, 1));
     ie_doc_stroke_end(d);
@@ -290,14 +309,17 @@ static void test_infinite_fill(void) {
     middle(d, &x, &y);
     const ie_brush b = hard(8, RED);
     CHECK(ie_doc_stroke_begin(d, &b, x - 100, y - 100, 1));
-    ie_doc_stroke_to(d, x + 100, y - 100, 1); ie_doc_stroke_to(d, x + 100, y - 100.5, 1);
-    ie_doc_stroke_to(d, x + 100, y + 100, 1); ie_doc_stroke_to(d, x + 100.5, y + 100, 1);
-    ie_doc_stroke_to(d, x - 100, y + 100, 1); ie_doc_stroke_to(d, x - 100, y + 100.5, 1);
+    ie_doc_stroke_to(d, x + 100, y - 100, 1);
+    ie_doc_stroke_to(d, x + 100, y - 100.5, 1);
+    ie_doc_stroke_to(d, x + 100, y + 100, 1);
+    ie_doc_stroke_to(d, x + 100.5, y + 100, 1);
+    ie_doc_stroke_to(d, x - 100, y + 100, 1);
+    ie_doc_stroke_to(d, x - 100, y + 100.5, 1);
     ie_doc_stroke_to(d, x - 100, y - 100, 1);
     ie_doc_stroke_end(d);
     CHECK(ie_doc_fill(d, x, y, BLUE, 10));
     CHECK(px_is(d, x + 50, y - 50, BLUE, 0) && px_is(d, x + 150, y, CLEAR, 0));
-    CHECK(ie_doc_fill(d, x + 300, y, BLUE, 10));     /* open to the outside: stops at the view */
+    CHECK(ie_doc_fill(d, x + 300, y, BLUE, 10)); /* open to the outside: stops at the view */
     CHECK(px_is(d, x + 399, y, BLUE, 0) && px_is(d, x + 401, y, CLEAR, 0));
     CHECK(ie_doc_undo(d) && px_is(d, x + 300, y, CLEAR, 0) && px_is(d, x, y, BLUE, 0));
     ie_doc_free(d);
@@ -316,7 +338,7 @@ static void test_fit_and_convert(void) {
     CHECK(mid_is(d, RED, 0));
     CHECK(ie_doc_view_level(d) >= 40 && ie_doc_view_level(d) <= 43);
     const ie_view *v = ie_doc_view(d);
-    const double shown = 560 / v->zoom / 2;          /* 600 high less the margin */
+    const double shown = 560 / v->zoom / 2; /* 600 high less the margin */
     middle(d, &x, &y);
     CHECK(px_is(d, x, y + (int)(shown * 0.97), RED, 0) && px_is(d, x, y + (int)(shown * 1.04), CLEAR, 0));
     ie_view_actual_size(d);
@@ -331,12 +353,15 @@ static void test_fit_and_convert(void) {
     ie_doc_free(s);
     ie_view_resize(d, 800, 600);
     ie_view_home(d);
-    middle(d, &x, &y);                       /* the image's corner */
-    CHECK(px_is(d, x, y, WHITE, 0) && px_is(d, x + 699, y + 299, WHITE, 0) && px_is(d, x + 700, y + 299, CLEAR, 0) && px_is(d, x - 1, y, CLEAR, 0));
+    middle(d, &x, &y); /* the image's corner */
+    CHECK(px_is(d, x, y, WHITE, 0) && px_is(d, x + 699, y + 299, WHITE, 0) && px_is(d, x + 700, y + 299, CLEAR, 0) &&
+          px_is(d, x - 1, y, CLEAR, 0));
     CHECK(px_is(d, x + 350, y + 150, BLUE, 0) && ie_view_fit(d) && mid_is(d, BLUE, 0));
     ie_doc *flat = ie_doc_view_snapshot(d);
-    CHECK(flat && ie_doc_mode(flat) == IE_CANVAS_BOUNDED && ie_doc_width(flat) == (int)ceil(800 / ie_doc_view(d)->zoom));
-    if (flat) CHECK(px_is(flat, ie_doc_width(flat) / 2, ie_doc_height(flat) / 2, BLUE, 0) && px_is(flat, 0, 0, CLEAR, 0));
+    CHECK(flat && ie_doc_mode(flat) == IE_CANVAS_BOUNDED &&
+          ie_doc_width(flat) == (int)ceil(800 / ie_doc_view(d)->zoom));
+    if (flat)
+        CHECK(px_is(flat, ie_doc_width(flat) / 2, ie_doc_height(flat) / 2, BLUE, 0) && px_is(flat, 0, 0, CLEAR, 0));
     ie_doc_free(flat);
     ie_doc_free(d);
 }
@@ -347,13 +372,14 @@ static void test_infinite_file(void) {
     CHECK(d && ie_doc_load_solid_layer(d, "Layer 1", CLEAR));
     ie_view_resize(d, 800, 600);
     ie_view_home(d);
-    CHECK(mid_is(d, WHITE, 0));                      /* the paper */
+    CHECK(mid_is(d, WHITE, 0)); /* the paper */
     int x, y;
     middle(d, &x, &y);
     dot(d, 90, RED, x, y);
     CHECK(ie_doc_add_layer(d, "Deep \xC3\xA9"));
     ie_layer_props p = *ie_doc_layer(d, 1);
-    p.opacity = 0.75f; p.blend = IE_BLEND_SCREEN;
+    p.opacity = 0.75f;
+    p.blend = IE_BLEND_SCREEN;
     CHECK(ie_doc_set_props(d, 1, &p, NULL));
     zoom_levels(d, 200);
     middle(d, &x, &y);
@@ -362,7 +388,8 @@ static void test_infinite_file(void) {
     uint8_t want[4], got[4];
     middle(d, &x, &y);
     CHECK(ie_doc_pick(d, x, y, want));
-    ie_buf o; memset(&o, 0, sizeof o);
+    ie_buf o;
+    memset(&o, 0, sizeof o);
     bool whole = false, simplified = true;
     CHECK(!ie_io_encode(d, IE_FILE_PNG, &o, NULL, err, sizeof err) && err[0]);
     CHECK(ie_io_encode(d, IE_FILE_IEM, &o, &whole, err, sizeof err) && whole);
@@ -380,7 +407,7 @@ static void test_infinite_file(void) {
         ie_view_home(e);
         CHECK(ie_doc_view_level(e) == 0 && mid_is(e, RED, 60));
         middle(e, &x, &y);
-        dot(e, 20, BLUE, x + 200, y);                /* and it can still be edited */
+        dot(e, 20, BLUE, x + 200, y); /* and it can still be edited */
         CHECK(ie_doc_undo(e));
         ie_doc_free(e);
     }
@@ -397,13 +424,20 @@ static void test_infinite_file(void) {
         const size_t n = i % 7 ? o.len : 16 + (rng >> 8) % (o.len - 16);
         if (i % 10) {
             uint32_t c = 0xFFFFFFFFu;
-            for (size_t j = 16; j < n; j++) { c ^= copy[j]; for (int b = 0; b < 8; b++) c = c & 1 ? 0xEDB88320u ^ c >> 1 : c >> 1; }
+            for (size_t j = 16; j < n; j++) {
+                c ^= copy[j];
+                for (int b = 0; b < 8; b++) c = c & 1 ? 0xEDB88320u ^ c >> 1 : c >> 1;
+            }
             c = ~c;
             for (int j = 0; j < 4; j++) copy[12 + j] = (uint8_t)(c >> (8 * j));
         }
         e = ie_io_decode(copy, n, NULL, NULL, err, sizeof err);
         if (i % 10 == 0) CHECK(e == NULL);
-        if (e) { ie_view_resize(e, 100, 100); (void)ie_view_fit(e); ie_view_home(e); }
+        if (e) {
+            ie_view_resize(e, 100, 100);
+            (void)ie_view_fit(e);
+            ie_view_home(e);
+        }
         ie_doc_free(e);
     }
     free(copy);

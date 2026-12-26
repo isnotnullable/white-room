@@ -44,19 +44,19 @@ void autosave_file_is(const char *path);
 
 /* ---- what was left behind ---- */
 typedef struct autosave_found {
-    char    name[256];             /* of the document, for showing */
-    char    path[1024];            /* its own file, or "" */
-    char    when[64], size[64];    /* for showing */
-    bool    simplified;
+    char name[256];          /* of the document, for showing */
+    char path[1024];         /* its own file, or "" */
+    char when[64], size[64]; /* for showing */
+    bool simplified;
 } autosave_found;
 
-int                   autosave_found_count(void);
-const autosave_found *autosave_found_at(int i);           /* newest first */
-ie_doc               *autosave_load(int i, char *err, size_t errlen);
+int autosave_found_count(void);
+const autosave_found *autosave_found_at(int i); /* newest first */
+ie_doc *autosave_load(int i, char *err, size_t errlen);
 /* The document that was loaded is in use, so its copy is now the copy of the
  * running document. Takes it off the list. */
-void                  autosave_adopt(int i, const ie_doc *d);
-bool                  autosave_delete(int i);
+void autosave_adopt(int i, const ie_doc *d);
+bool autosave_delete(int i);
 
 #ifdef __cplusplus
 }

@@ -58,47 +58,47 @@ float ie_linear_to_srgb(float v);
 
 /* The same as tables: [256] sRGB byte to linear, and [65536] linear * 65535
  * to sRGB byte. */
-const float   *ie_srgb8_to_linear_table(void);
+const float *ie_srgb8_to_linear_table(void);
 const uint8_t *ie_linear_to_srgb8_table(void);
 
 /* Convert straight-alpha sRGB RGBA8 to premultiplied linear RGBA32F and back. */
-void  ie_rgba8_to_f32(float *dst, const uint8_t *src, size_t npix);
-void  ie_f32_to_rgba8(uint8_t *dst, const float *src, size_t npix);
+void ie_rgba8_to_f32(float *dst, const uint8_t *src, size_t npix);
+void ie_f32_to_rgba8(uint8_t *dst, const float *src, size_t npix);
 
 /* ---- 16 bits per channel ----
  * IE_FMT_RGBA16 is RGBA8 with finer steps: sRGB-encoded, straight alpha, 0 to
  * 65535. Every byte v has an exact counterpart, v * 257. */
-const float *ie_srgb16_to_linear_table(void);           /* [65536] */
-uint16_t     ie_linear_to_srgb16(float v);              /* gives back every value of the table */
-static inline uint8_t  ie_to8(uint16_t v) { return (uint8_t)((v * 255u + 32895u) >> 16); }     /* nearest */
+const float *ie_srgb16_to_linear_table(void); /* [65536] */
+uint16_t ie_linear_to_srgb16(float v);        /* gives back every value of the table */
+static inline uint8_t ie_to8(uint16_t v) { return (uint8_t)((v * 255u + 32895u) >> 16); } /* nearest */
 static inline uint16_t ie_to16(uint8_t v) { return (uint16_t)(v * 257u); }
 /* Between RGBA8 and RGBA16, either way or none. dst and src must not overlap. */
-void  ie_rgba_convert(ie_format to, void *dst, ie_format from, const void *src, size_t npix);
+void ie_rgba_convert(ie_format to, void *dst, ie_format from, const void *src, size_t npix);
 
 /* RGBA16 to RGBA8 for pixels (x, y) and on. Less than one step of noise that
  * depends on the place hides the bands that rounding would show. Colours that
  * have an exact byte keep it. */
-void  ie_rgba16_dither(uint8_t *dst, const uint16_t *src, size_t npix, int x, int y);
+void ie_rgba16_dither(uint8_t *dst, const uint16_t *src, size_t npix, int x, int y);
 /* That noise: 0 up to 1. */
 static inline float ie_noise(int x, int y) {
     uint32_t r = (uint32_t)x * 0x9E3779B1u ^ (uint32_t)y * 0x85EBCA77u;
-    r ^= r >> 15; r *= 0x2C1B3C6Du; r ^= r >> 12;
+    r ^= r >> 15;
+    r *= 0x2C1B3C6Du;
+    r ^= r >> 12;
     return (float)(r >> 8) / 16777216.0f;
 }
 
 /* Put straight-alpha pixels on white, in linear light. Says whether any changed. */
-bool  ie_rgba8_on_white(uint8_t *px, size_t npix);
+bool ie_rgba8_on_white(uint8_t *px, size_t npix);
 
 /* dst = blend(src over dst) on premultiplied linear RGBA32F pixels.
  * Scalar reference; SIMD versions must match it within 1e-5. */
-void  ie_composite_span(float *dst, const float *src, size_t npix,
-                        ie_blend mode, float opacity);
+void ie_composite_span(float *dst, const float *src, size_t npix, ie_blend mode, float opacity);
 
 /* The same for one row of a picture. `encoded` says that the colours are plain
  * sRGB values instead of linear light. `y` is the row's number, which the grain
  * of IE_BLEND_DISSOLVE depends on; its columns count from the first pixel. */
-void  ie_composite_row(float *dst, const float *src, size_t npix,
-                       ie_blend mode, float opacity, bool encoded, int y);
+void ie_composite_row(float *dst, const float *src, size_t npix, ie_blend mode, float opacity, bool encoded, int y);
 
 #ifdef __cplusplus
 }

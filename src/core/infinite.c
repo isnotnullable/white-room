@@ -26,7 +26,8 @@ static int32_t node_new(ie_space *sp, int32_t level) {
         const int32_t cap = sp->cap ? sp->cap * 2 : 256;
         ie_node *v = (ie_node *)realloc(sp->v, (size_t)cap * sizeof *v);
         if (!v) return -1;
-        sp->v = v; sp->cap = cap;
+        sp->v = v;
+        sp->cap = cap;
     }
     ie_node *e = &sp->v[sp->n];
     memset(e, 0, sizeof *e);
@@ -40,7 +41,10 @@ ie_space *space_new(int32_t root_level) {
     ie_space *sp = (ie_space *)calloc(1, sizeof *sp);
     if (!sp) return NULL;
     sp->root = node_new(sp, root_level);
-    if (sp->root < 0) { free(sp); return NULL; }
+    if (sp->root < 0) {
+        free(sp);
+        return NULL;
+    }
     return sp;
 }
 
@@ -99,7 +103,8 @@ int32_t space_step(ie_space *sp, int32_t n, int64_t dx, int64_t dy) {
             const size_t cap = depth ? depth * 2 : 64;
             uint8_t *path = (uint8_t *)realloc(sp->path, cap);
             if (!path) return -1;
-            sp->path = path; sp->path_cap = cap;
+            sp->path = path;
+            sp->path_cap = cap;
         }
         sp->path[depth++] = (uint8_t)(ie_floormod(x, 2) | ie_floormod(y, 2) << 1);
         dx = ie_floordiv(x, 2);
@@ -123,17 +128,20 @@ void space_touch(ie_space *sp, int32_t n) {
 ie_tile_key space_key(const ie_space *sp, int32_t n) { return ie_key(sp->v[n].level, n, 0); }
 
 int32_t ie_node_step(ie_doc *d, int32_t node, int64_t tx, int64_t ty) { return space_step(d->space, node, tx, ty); }
-int32_t ie_node_find_parent(const ie_doc *d, int32_t n, int *q) { *q = d->space->v[n].q; return d->space->v[n].parent; }
+int32_t ie_node_find_parent(const ie_doc *d, int32_t n, int *q) {
+    *q = d->space->v[n].q;
+    return d->space->v[n].parent;
+}
 int32_t ie_node_find_child(const ie_doc *d, int32_t n, int q) { return d->space->v[n].child[q]; }
 
 /* ---- what a layer shows at a node ---- */
 
 typedef struct source {
-    const uint8_t *px;     /* NULL = nothing */
-    int32_t        node;
-    int            k;      /* enlarged 2^k times; 8 stands for 8 and more */
-    int            x, y;   /* where the node's corner falls in px */
-    int            bpp;    /* 4 or 8, or 1 for masks and selections */
+    const uint8_t *px; /* NULL = nothing */
+    int32_t node;
+    int k;    /* enlarged 2^k times; 8 stands for 8 and more */
+    int x, y; /* where the node's corner falls in px */
+    int bpp;  /* 4 or 8, or 1 for masks and selections */
 } source;
 
 static int px_bpp(const layer_px *p) { return (int)ie_format_bpp(ie_tile_store_format(p->store)); }
@@ -144,7 +152,11 @@ static source find_source(const ie_space *sp, const layer_px *s, int32_t n) {
         const ie_node *e = &sp->v[n];
         if (e->here) {
             const ie_tile *t = ie_tile_store_get(s->store, space_key(sp, n));
-            if (t) { r.px = (const uint8_t *)ie_tile_data(t); r.node = n; return r; }
+            if (t) {
+                r.px = (const uint8_t *)ie_tile_data(t);
+                r.node = n;
+                return r;
+            }
         }
         /* One level up the square is half as big. Beyond 8 levels it lies
          * inside a single pixel and only that pixel's index matters. */
@@ -158,12 +170,20 @@ static source find_source(const ie_space *sp, const layer_px *s, int32_t n) {
 static void source_row(const source *s, int y, uint8_t *out) {
     const size_t b = (size_t)s->bpp;
     const uint8_t *row = s->px + ((size_t)(s->y + (y >> s->k)) * T + (size_t)s->x) * b;
-    if (s->k == 0) { memcpy(out, row, T * b); return; }
+    if (s->k == 0) {
+        memcpy(out, row, T * b);
+        return;
+    }
     const int run = 1 << s->k;
-    if (b == 1) { for (int x = 0; x < T; x += run) memset(out + x, *row++, (size_t)run); return; }
+    if (b == 1) {
+        for (int x = 0; x < T; x += run) memset(out + x, *row++, (size_t)run);
+        return;
+    }
     for (int x = 0; x < T; x += run, row += b) {
-        if (b == 4) for (int i = 0; i < run; i++) memcpy(out + (size_t)(x + i) * 4, row, 4);
-        else        for (int i = 0; i < run; i++) memcpy(out + (size_t)(x + i) * 8, row, 8);
+        if (b == 4)
+            for (int i = 0; i < run; i++) memcpy(out + (size_t)(x + i) * 4, row, 4);
+        else
+            for (int i = 0; i < run; i++) memcpy(out + (size_t)(x + i) * 8, row, 8);
     }
 }
 
@@ -171,8 +191,10 @@ static void source_tile(const source *s, uint8_t *out) {
     const size_t line = T * (size_t)s->bpp;
     for (int y = 0; y < T; y++) {
         uint8_t *row = out + (size_t)y * line;
-        if (y & ((1 << s->k) - 1)) memcpy(row, row - line, line);
-        else source_row(s, y, row);
+        if (y & ((1 << s->k) - 1))
+            memcpy(row, row - line, line);
+        else
+            source_row(s, y, row);
     }
 }
 
@@ -212,7 +234,11 @@ uint32_t ie_node_version(const ie_doc *d, int32_t node) {
         MIX(m.px ? d->space->v[m.node].version : it->mask->outside);
     }
     if (d->srgb_mix) MIX(1);
-    if (d->lift_on) { MIX(d->lift_lo + 1); MIX(d->lift_hi + 1); MIX(d->sel_version); }
+    if (d->lift_on) {
+        MIX(d->lift_lo + 1);
+        MIX(d->lift_hi + 1);
+        MIX(d->sel_version);
+    }
 #undef MIX
     return h ? h : 1;
 }
@@ -222,17 +248,23 @@ static bool blend_sources(const source *src, const ie_layer_props *const *props,
     if (n == 0) return false;
     const ie_format from = src[0].bpp == 8 ? IE_FMT_RGBA16 : IE_FMT_RGBA8;
     const bool single = n == 1 && props[0]->opacity >= 1.0f;
-    if (single && from == fmt) { source_tile(&src[0], out); return true; }
+    if (single && from == fmt) {
+        source_tile(&src[0], out);
+        return true;
+    }
     float acc[T * 4], line[T * 4];
     uint8_t px[T * 8], fine[T * 8];
     const size_t size = T * ie_format_bpp(fmt);
     const bool noise = from == IE_FMT_RGBA16 && fmt == IE_FMT_RGBA8;
-    int still = 8;                       /* rows repeat when every source is enlarged */
-    for (int i = 0; i < n; i++) if (src[i].k < still) still = src[i].k;
+    int still = 8; /* rows repeat when every source is enlarged */
+    for (int i = 0; i < n; i++)
+        if (src[i].k < still) still = src[i].k;
     for (int y = 0; y < T; y++) {
         uint8_t *row = out + (size_t)y * size, *to = noise ? fine : row;
-        if (y & ((1 << still) - 1)) { if (!noise) memcpy(row, row - size, size); }
-        else if (single) source_row(&src[0], y, to);
+        if (y & ((1 << still) - 1)) {
+            if (!noise) memcpy(row, row - size, size);
+        } else if (single)
+            source_row(&src[0], y, to);
         else {
             memset(acc, 0, sizeof acc);
             for (int i = 0; i < n; i++) {
@@ -250,8 +282,9 @@ static bool blend_sources(const source *src, const ie_layer_props *const *props,
 bool ie_node_render(const ie_doc *d, int32_t node, uint8_t *rgba) { return space_render(d, node, IE_FMT_RGBA8, rgba); }
 
 bool space_render(const ie_doc *d, int32_t node, ie_format fmt, void *out) {
-    if (doc_needs_tree(d))               /* only the cache of prepared adjustments changes */
-        return d->list.count && doc_compose((ie_doc *)(uintptr_t)d, 0, d->list.count, space_key(d->space, node), false, IE_CH_COLOUR, false, fmt, out);
+    if (doc_needs_tree(d)) /* only the cache of prepared adjustments changes */
+        return d->list.count && doc_compose((ie_doc *)(uintptr_t)d, 0, d->list.count, space_key(d->space, node), false,
+                                            IE_CH_COLOUR, false, fmt, out);
     source src[IE_DOC_MAX_LAYERS];
     const ie_layer_props *props[IE_DOC_MAX_LAYERS];
     int n = 0;
@@ -267,15 +300,22 @@ bool space_render(const ie_doc *d, int32_t node, ie_format fmt, void *out) {
 
 /* ---- keeping coarser tiles current ---- */
 
-typedef struct dirty { int32_t node; int x0, y0, x1, y1; } dirty;
-typedef struct dirty_list { dirty *v; size_t n, cap; } dirty_list;
+typedef struct dirty {
+    int32_t node;
+    int x0, y0, x1, y1;
+} dirty;
+typedef struct dirty_list {
+    dirty *v;
+    size_t n, cap;
+} dirty_list;
 
 static bool dirty_add(dirty_list *l, dirty r) {
     if (l->n == l->cap) {
         const size_t cap = l->cap ? l->cap * 2 : 32;
         dirty *v = (dirty *)realloc(l->v, cap * sizeof *v);
         if (!v) return false;
-        l->v = v; l->cap = cap;
+        l->v = v;
+        l->cap = cap;
     }
     l->v[l->n++] = r;
     return true;
@@ -289,7 +329,7 @@ static uint8_t *write_node(ie_doc *d, ie_undo *u, layer_px *s, int32_t n) {
     if (p && fresh) {
         const int32_t up = d->space->v[n].parent;
         source src = { NULL, -1, 0, 0, 0, 0 };
-        if (up >= 0) src = find_source(d->space, s, up);      /* skip the new tile itself */
+        if (up >= 0) src = find_source(d->space, s, up); /* skip the new tile itself */
         if (src.px) {
             const int q = d->space->v[n].q;
             /* One more step down: refine the corner by this quadrant. */
@@ -298,7 +338,8 @@ static uint8_t *write_node(ie_doc *d, ie_undo *u, layer_px *s, int32_t n) {
             src.y += (q >> 1) * half;
             if (src.k < 8) src.k++;
             source_tile(&src, p);
-        } else if (s->outside) memset(p, s->outside, IE_TILE_PIXELS);
+        } else if (s->outside)
+            memset(p, s->outside, IE_TILE_PIXELS);
     }
     if (p) space_touch(d->space, n);
     return p;
@@ -319,7 +360,8 @@ static void shrink_into(const uint8_t *child, int bpp, int q, uint8_t *out) {
     const size_t b = (size_t)bpp;
     shrink(child, b, 0, 0, T / 2, T / 2, box);
     for (size_t y = 0; y < T / 2; y++)
-        memcpy(out + (((size_t)(q >> 1) * T / 2 + y) * T + (size_t)(q & 1) * T / 2) * b, box + y * (T / 2) * b, T / 2 * b);
+        memcpy(out + (((size_t)(q >> 1) * T / 2 + y) * T + (size_t)(q & 1) * T / 2) * b, box + y * (T / 2) * b,
+               T / 2 * b);
 }
 
 static bool px_same(const uint8_t *a, const uint8_t *b, int bpp) {
@@ -348,7 +390,9 @@ static bool propagate_step(ie_doc *d, ie_undo *u, layer_px *s, const dirty_list 
         for (int y = y0; y < y1 && same; y++)
             for (int x = x0; x < x1 && same; x++) {
                 const uint8_t *o = old.px ? old.px + ((size_t)(old.y + ((oy + y) >> old.k)) * T +
-                                                      (size_t)(old.x + ((ox + x) >> old.k))) * b : none;
+                                                      (size_t)(old.x + ((ox + x) >> old.k))) *
+                                                         b
+                                          : none;
                 same = px_same(o, box + ((size_t)y * (T / 2) + (size_t)x) * b, bpp);
             }
         if (same) continue;
@@ -363,7 +407,8 @@ static bool propagate_step(ie_doc *d, ie_undo *u, layer_px *s, const dirty_list 
                 const ie_tile *kt = cn >= 0 ? ie_tile_store_get(s->store, space_key(sp, cn)) : NULL;
                 if (kt) shrink_into((const uint8_t *)ie_tile_data(kt), bpp, k, out);
             }
-            r.x0 = r.y0 = 0; r.x1 = r.y1 = T;
+            r.x0 = r.y0 = 0;
+            r.x1 = r.y1 = T;
         } else {
             for (int y = y0; y < y1; y++)
                 memcpy(out + ((size_t)(oy + y) * T + (size_t)(ox + x0)) * b,
@@ -371,8 +416,9 @@ static bool propagate_step(ie_doc *d, ie_undo *u, layer_px *s, const dirty_list 
         }
         size_t j = next->n;
         while (j > 0 && next->v[j - 1].node != p) j--;
-        if (j == 0) { if (!dirty_add(next, r)) return false; }
-        else {
+        if (j == 0) {
+            if (!dirty_add(next, r)) return false;
+        } else {
             dirty *e = &next->v[j - 1];
             if (r.x0 < e->x0) e->x0 = r.x0;
             if (r.y0 < e->y0) e->y0 = r.y0;
@@ -393,7 +439,9 @@ static bool propagate(ie_doc *d, ie_undo *u, layer_px *s, dirty_list *l) {
     while (ok && l->n) {
         next.n = 0;
         ok = propagate_step(d, u, s, l, &next, box);
-        dirty_list t = *l; *l = next; next = t;
+        dirty_list t = *l;
+        *l = next;
+        next = t;
     }
     free(box);
     free(next.v);
@@ -415,7 +463,9 @@ bool space_build_up(ie_doc *d, layer_px *s, const int32_t *nodes, size_t n) {
         }
         next.n = 0;
         ok = ok && propagate_step(d, NULL, s, &cur, &next, box);
-        dirty_list t = cur; cur = next; next = t;
+        dirty_list t = cur;
+        cur = next;
+        next = t;
         level--;
     }
     free(box);
@@ -427,26 +477,40 @@ bool space_build_up(ie_doc *d, layer_px *s, const int32_t *nodes, size_t n) {
 /* ---- documents ---- */
 
 ie_doc *ie_doc_new_infinite(const uint8_t paper[4]) {
-    ie_doc *d = ie_doc_new(1, 1);        /* history and tables; then drop the size */
+    ie_doc *d = ie_doc_new(1, 1); /* history and tables; then drop the size */
     if (!d) return NULL;
-    for (int l = 0; l < d->nlevels; l++) { free(d->levels[l].valid); free(d->levels[l].version); }
+    for (int l = 0; l < d->nlevels; l++) {
+        free(d->levels[l].valid);
+        free(d->levels[l].version);
+    }
     memset(d->levels, 0, sizeof d->levels);
     d->nlevels = d->w = d->h = d->nx = d->ny = 0;
     d->space = space_new(0);
-    if (!d->space) { ie_doc_free(d); return NULL; }
+    if (!d->space) {
+        ie_doc_free(d);
+        return NULL;
+    }
     memcpy(d->paper, paper, 4);
     d->cam.zoom = 1.0;
     return d;
 }
 
-typedef struct convert { ie_doc *d; layer_px *out; dirty_list l; bool ok; } convert;
+typedef struct convert {
+    ie_doc *d;
+    layer_px *out;
+    dirty_list l;
+    bool ok;
+} convert;
 
 static void convert_visit(ie_tile_key k, const ie_tile *t, void *user) {
     convert *c = (convert *)user;
     if (!c->ok || k.level != 0) return;
     const int32_t n = space_step(c->d->space, c->d->space->home, k.tx, k.ty);
     const dirty r = { n, 0, 0, T, T };
-    if (n < 0 || !dirty_add(&c->l, r)) { c->ok = false; return; }
+    if (n < 0 || !dirty_add(&c->l, r)) {
+        c->ok = false;
+        return;
+    }
     ie_tile_unref(ie_tile_store_swap(c->out->store, space_key(c->d->space, n), ie_tile_ref((ie_tile *)(uintptr_t)t)));
     if (!ie_tile_store_get(c->out->store, space_key(c->d->space, n))) c->ok = false;
     space_touch(c->d->space, n);
@@ -478,9 +542,16 @@ ie_doc *ie_doc_to_infinite(ie_doc *src) {
         const layer_text *text = it.text;
         it.mask = NULL;
         it.text = NULL;
-        if (!(it.px = convert_px(d, it.px))) { ok = false; break; }
+        if (!(it.px = convert_px(d, it.px))) {
+            ok = false;
+            break;
+        }
         ok = (!mask || (it.mask = convert_px(d, mask))) && (!text || (it.text = (layer_text *)malloc(sizeof *it.text)));
-        if (ok && text) { *it.text = *text; it.text->refs = 1; it.text->node = d->space->home; }
+        if (ok && text) {
+            *it.text = *text;
+            it.text->refs = 1;
+            it.text->node = d->space->home;
+        }
         ok = ok && doc_list_insert(&d->list, d->list.count, &it);
         if (!ok) doc_item_unref(&it);
     }
@@ -517,11 +588,15 @@ bool space_fill_store(ie_doc *d, layer_px *s, int x0, int y0, int w, int h, ie_f
             const int32_t n = space_step(d->space, doc_frame(d), tx, ty);
             uint8_t *out = n < 0 ? NULL : (uint8_t *)ie_tile_store_write(s->store, space_key(d->space, n));
             const dirty r = { n, 0, 0, T, T };
-            if (!out || !dirty_add(&l, r)) { ok = false; break; }
+            if (!out || !dirty_add(&l, r)) {
+                ok = false;
+                break;
+            }
             space_touch(d->space, n);
             for (int64_t y = ay; y < by; y++)
-                px_to(fmt, out + ((size_t)(y - oy) * T + (size_t)(ax - ox)) * b,
-                      from, src + ((size_t)(y - y0) * (size_t)w + (size_t)(ax - x0)) * sb, (size_t)(bx - ax), (int)(ax - ox), (int)(y - oy));
+                px_to(fmt, out + ((size_t)(y - oy) * T + (size_t)(ax - ox)) * b, from,
+                      src + ((size_t)(y - y0) * (size_t)w + (size_t)(ax - x0)) * sb, (size_t)(bx - ax), (int)(ax - ox),
+                      (int)(y - oy));
         }
     }
     ok = ok && propagate(d, NULL, s, &l);
@@ -529,7 +604,12 @@ bool space_fill_store(ie_doc *d, layer_px *s, int x0, int y0, int w, int h, ie_f
     return ok;
 }
 
-typedef struct merge { ie_doc *d; const layer_item *lo, *up; ie_tile_store *out; bool ok; } merge;
+typedef struct merge {
+    ie_doc *d;
+    const layer_item *lo, *up;
+    ie_tile_store *out;
+    bool ok;
+} merge;
 
 static void merge_node(ie_tile_key k, const ie_tile *t, void *user) {
     merge *m = (merge *)user;
@@ -541,13 +621,19 @@ static void merge_node(ie_tile_key k, const ie_tile *t, void *user) {
     const ie_layer_props *p[2] = { &lp, &m->up->props };
     int n = 0;
     s[n] = find_source(m->d->space, m->lo->px, (int32_t)k.tx);
-    if (s[n].px) n++; else p[0] = p[1];
+    if (s[n].px)
+        n++;
+    else
+        p[0] = p[1];
     if (m->up->props.visible) {
         s[n] = find_source(m->d->space, m->up->px, (int32_t)k.tx);
         if (s[n].px) n++;
     }
     uint8_t *out = (uint8_t *)ie_tile_store_write(m->out, k);
-    if (!out) { m->ok = false; return; }
+    if (!out) {
+        m->ok = false;
+        return;
+    }
     (void)blend_sources(s, p, n, m->d->fmt, out);
 }
 
@@ -575,7 +661,7 @@ static void settle(ie_doc *d) {
     v->y -= ty * T;
 }
 
-static double within(double v, double m) { return v > -m ? (v < m ? v : m) : -m; }   /* NaN gives -m */
+static double within(double v, double m) { return v > -m ? (v < m ? v : m) : -m; } /* NaN gives -m */
 
 void ie_view_pan(ie_doc *d, double dx, double dy) {
     if (d->stroke) return;
@@ -585,10 +671,11 @@ void ie_view_pan(ie_doc *d, double dx, double dy) {
 }
 
 void ie_view_resize(ie_doc *d, double w, double h) {
-    if (d->stroke) return;               /* the brush relies on the view staying put */
+    if (d->stroke) return; /* the brush relies on the view staying put */
     const double dx = w - d->cam.w, dy = h - d->cam.h;
     if (dx == 0.0 && dy == 0.0) return;
-    d->cam.w = w; d->cam.h = h;
+    d->cam.w = w;
+    d->cam.h = h;
     ie_view_pan(d, dx * 0.5, dy * 0.5);
 }
 
@@ -630,7 +717,7 @@ void ie_view_actual_size(ie_doc *d) {
     while (ie_doc_view_level(d) != 0) {
         const int32_t before = ie_doc_view_level(d);
         ie_view_zoom(d, before < 0 ? 2.0 : 0.5, cx, cy);
-        if (ie_doc_view_level(d) == before) return;      /* no memory */
+        if (ie_doc_view_level(d) == before) return; /* no memory */
     }
 }
 
@@ -643,7 +730,10 @@ void ie_view_home(ie_doc *d) {
     settle(d);
 }
 
-typedef struct extent { int32_t node; double x0, y0, x1, y1; } extent;
+typedef struct extent {
+    int32_t node;
+    double x0, y0, x1, y1;
+} extent;
 
 /* Shrink `e` to the visible pixels in it. Tiles that show nothing themselves
  * but have finer ones below count whole and set *vague. */
@@ -675,9 +765,11 @@ static bool tighten(ie_doc *d, extent *e, uint8_t *px, bool *vague) {
     const double tx = floor(b[0] / T), ty = floor(b[1] / T);
     const int32_t n = space_step(d->space, in.node, (int64_t)tx, (int64_t)ty);
     if (n < 0) return false;
-    e->node = n;                         /* keep the numbers small */
-    e->x0 = b[0] - tx * T; e->y0 = b[1] - ty * T;
-    e->x1 = b[2] - tx * T; e->y1 = b[3] - ty * T;
+    e->node = n; /* keep the numbers small */
+    e->x0 = b[0] - tx * T;
+    e->y0 = b[1] - ty * T;
+    e->x1 = b[2] - tx * T;
+    e->y1 = b[3] - ty * T;
     return true;
 }
 
@@ -704,7 +796,7 @@ bool ie_view_fit(ie_doc *d) {
         if (side > 8 * T || (!vague && side >= 128)) break;
         const int32_t c = space_child(sp, e.node, 0);
         if (c < 0) break;
-        const extent f = { c, e.x0 * 2 - 2, e.y0 * 2 - 2, e.x1 * 2 + 2, e.y1 * 2 + 2 };   /* faint rims */
+        const extent f = { c, e.x0 * 2 - 2, e.y0 * 2 - 2, e.x1 * 2 + 2, e.y1 * 2 + 2 }; /* faint rims */
         e = f;
     }
     free(px);
@@ -737,7 +829,10 @@ static void on_paper(const uint8_t paper[4], ie_format fmt, uint8_t *px) {
 bool space_pick(ie_doc *d, int x, int y, uint8_t rgba[4]) {
     const int32_t n = space_step(d->space, d->cam.node, ie_floordiv(x, T), ie_floordiv(y, T));
     uint8_t *px = (uint8_t *)malloc(T * T * 4);
-    if (n < 0 || !px) { free(px); return false; }
+    if (n < 0 || !px) {
+        free(px);
+        return false;
+    }
     memset(rgba, 0, 4);
     if (ie_node_render(d, n, px)) memcpy(rgba, px + (size_t)(ie_floormod(y, T) * T + ie_floormod(x, T)) * 4, 4);
     free(px);
@@ -747,7 +842,8 @@ bool space_pick(ie_doc *d, int x, int y, uint8_t rgba[4]) {
 
 /* Copy tiles into a w x h rectangle at (x, y), counted from `node`; s = NULL
  * reads all layers. */
-bool space_read(ie_doc *d, const layer_px *s, int32_t node, int64_t x, int64_t y, int w, int h, ie_format to, void *data) {
+bool space_read(ie_doc *d, const layer_px *s, int32_t node, int64_t x, int64_t y, int w, int h, ie_format to,
+                void *data) {
     uint8_t *px = (uint8_t *)malloc(T * T * 8), *out = (uint8_t *)data;
     if (!px) return false;
     const ie_format fmt = s ? ie_tile_store_format(s->store) : to;
@@ -757,14 +853,18 @@ bool space_read(ie_doc *d, const layer_px *s, int32_t node, int64_t x, int64_t y
     for (int64_t ty = ie_floordiv(y, T); ok && ty * T < y + h; ty++) {
         for (int64_t tx = ie_floordiv(x, T); ok && tx * T < x + w; tx++) {
             const int32_t n = space_step(d->space, node, tx, ty);
-            if (n < 0) { ok = false; break; }
+            if (n < 0) {
+                ok = false;
+                break;
+            }
             const uint8_t *from = s ? space_tile(d, s, n, px) : space_render(d, n, fmt, px) ? px : NULL;
             if (!from) continue;
             const int64_t ax = tx * T > x ? tx * T : x, ay = ty * T > y ? ty * T : y;
             const int64_t bx = tx * T + T < x + w ? tx * T + T : x + w, by = ty * T + T < y + h ? ty * T + T : y + h;
             for (int64_t r = ay; r < by; r++)
-                px_to(to, out + ((size_t)(r - y) * (size_t)w + (size_t)(ax - x)) * b,
-                      fmt, from + ((size_t)(r - ty * T) * T + (size_t)(ax - tx * T)) * sb, (size_t)(bx - ax), (int)(ax - tx * T), (int)(r - ty * T));
+                px_to(to, out + ((size_t)(r - y) * (size_t)w + (size_t)(ax - x)) * b, fmt,
+                      from + ((size_t)(r - ty * T) * T + (size_t)(ax - tx * T)) * sb, (size_t)(bx - ax),
+                      (int)(ax - tx * T), (int)(r - ty * T));
         }
     }
     free(px);
@@ -785,10 +885,18 @@ ie_doc *ie_doc_view_snapshot(ie_doc *d) {
         ie_layer_props p;
         memset(&p, 0, sizeof p);
         memcpy(p.name, "Background", 11);
-        p.opacity = 1.0f; p.visible = true;
+        p.opacity = 1.0f;
+        p.visible = true;
         out = ie_doc_new(w, h);
-        if (out && (!ie_doc_load_format(out, d->fmt) || !ie_doc_load_entry_px(out, IE_LAYER_RASTER, 0, &p, 0, 0, w, h, d->fmt, px))) { ie_doc_free(out); out = NULL; }
-        if (out) { out->local_only = out->saved_local_only = d->local_only; out->srgb_mix = out->saved_srgb_mix = d->srgb_mix; }
+        if (out && (!ie_doc_load_format(out, d->fmt) ||
+                    !ie_doc_load_entry_px(out, IE_LAYER_RASTER, 0, &p, 0, 0, w, h, d->fmt, px))) {
+            ie_doc_free(out);
+            out = NULL;
+        }
+        if (out) {
+            out->local_only = out->saved_local_only = d->local_only;
+            out->srgb_mix = out->saved_srgb_mix = d->srgb_mix;
+        }
     }
     free(px);
     return out;
@@ -797,29 +905,32 @@ ie_doc *ie_doc_view_snapshot(ie_doc *d) {
 /* ---- painting ---- */
 
 typedef struct touched {
-    int32_t  node;
-    ie_tile *cover;              /* A16; NULL for finer tiles, which use their ancestor's */
-    ie_tile *base;               /* before the stroke, NULL = clear */
-    ie_tile *colour;             /* to paint with, where the brush has no single colour */
-    int64_t  tx, ty;             /* from the view's anchor; tiles with coverage only */
-    bool     used;               /* recorded in the history */
-    int      x0, y0, x1, y1;     /* dirty coverage; x0 >= x1 = clean */
+    int32_t node;
+    ie_tile *cover;     /* A16; NULL for finer tiles, which use their ancestor's */
+    ie_tile *base;      /* before the stroke, NULL = clear */
+    ie_tile *colour;    /* to paint with, where the brush has no single colour */
+    int64_t tx, ty;     /* from the view's anchor; tiles with coverage only */
+    bool used;          /* recorded in the history */
+    int x0, y0, x1, y1; /* dirty coverage; x0 >= x1 = clean */
 } touched;
 
-typedef struct below { int32_t node; int k, x, y; } below;
+typedef struct below {
+    int32_t node;
+    int k, x, y;
+} below;
 
 struct space_paint {
-    ie_doc        *d;
-    layer_px      *px;
-    layer_px      *before;       /* the pixels from before the stroke, or NULL */
-    bool           works;        /* the tiles' colours are work tiles of retouch.c */
-    doc_shade_fn   shade;        /* instead of the brush's colour */
-    void          *shade_user;
-    touched       *v;
-    size_t         n, cap;
-    below         *stack;
-    size_t         stack_cap;
-    dirty_list     changed;
+    ie_doc *d;
+    layer_px *px;
+    layer_px *before;   /* the pixels from before the stroke, or NULL */
+    bool works;         /* the tiles' colours are work tiles of retouch.c */
+    doc_shade_fn shade; /* instead of the brush's colour */
+    void *shade_user;
+    touched *v;
+    size_t n, cap;
+    below *stack;
+    size_t stack_cap;
+    dirty_list changed;
 };
 
 static void share_visit(ie_tile_key k, const ie_tile *t, void *user) {
@@ -840,7 +951,10 @@ space_paint *space_paint_new(ie_doc *d, layer_px *px, bool keep) {
     return NULL;
 }
 
-void space_paint_shade(space_paint *p, doc_shade_fn shade, void *user) { p->shade = shade; p->shade_user = user; }
+void space_paint_shade(space_paint *p, doc_shade_fn shade, void *user) {
+    p->shade = shade;
+    p->shade_user = user;
+}
 
 void space_paint_free(space_paint *p) {
     if (!p) return;
@@ -864,7 +978,8 @@ static touched *touch(space_paint *p, int32_t node) {
         const size_t cap = p->cap ? p->cap * 2 : 64;
         touched *v = (touched *)realloc(p->v, cap * sizeof *v);
         if (!v) return NULL;
-        p->v = v; p->cap = cap;
+        p->v = v;
+        p->cap = cap;
     }
     touched *t = &p->v[p->n++];
     memset(t, 0, sizeof *t);
@@ -877,9 +992,14 @@ uint16_t *space_paint_cover(space_paint *p, int64_t tx, int64_t ty, int x0, int 
     const int32_t n = space_step(p->d->space, p->d->cam.node, tx, ty);
     touched *t = n < 0 ? NULL : touch(p, n);
     if (!t || (!t->cover && !(t->cover = ie_tile_new(IE_FMT_A16)))) return NULL;
-    t->tx = tx; t->ty = ty;
-    if (t->x0 >= t->x1) { t->x0 = x0; t->y0 = y0; t->x1 = x1; t->y1 = y1; }
-    else {
+    t->tx = tx;
+    t->ty = ty;
+    if (t->x0 >= t->x1) {
+        t->x0 = x0;
+        t->y0 = y0;
+        t->x1 = x1;
+        t->y1 = y1;
+    } else {
         if (x0 < t->x0) t->x0 = x0;
         if (y0 < t->y0) t->y0 = y0;
         if (x1 > t->x1) t->x1 = x1;
@@ -898,7 +1018,10 @@ static uint8_t *open_tile(space_paint *p, touched *t, bool clears) {
     if (!cur && clears && !find_source(sp, p->px, t->node).px) return NULL;
     ie_tile *base = ie_tile_ref((ie_tile *)(uintptr_t)cur);
     uint8_t *out = write_node(p->d, p->d->undo, p->px, t->node);
-    if (!out) { ie_tile_unref(base); return NULL; }
+    if (!out) {
+        ie_tile_unref(base);
+        return NULL;
+    }
     /* A new tile starts as the enlarged coarser one, which is the base. */
     if (!base) base = ie_tile_clone(ie_tile_store_get(p->px->store, key));
     if (!base) return NULL;
@@ -912,7 +1035,8 @@ static bool push_below(space_paint *p, size_t *n, below b) {
         const size_t cap = p->stack_cap ? p->stack_cap * 2 : 64;
         below *s = (below *)realloc(p->stack, cap * sizeof *s);
         if (!s) return false;
-        p->stack = s; p->stack_cap = cap;
+        p->stack = s;
+        p->stack_cap = cap;
     }
     p->stack[(*n)++] = b;
     return true;
@@ -921,7 +1045,11 @@ static bool push_below(space_paint *p, size_t *n, below b) {
 /* Part of [a, b) coverage pixels that falls in a tile 2^k times finer whose
  * corner is at coverage pixel c, in the tile's own pixels. */
 static bool clip(int a, int b, int c, int k, int *o0, int *o1) {
-    if (k >= 8) { *o0 = 0; *o1 = T; return c >= a && c < b; }
+    if (k >= 8) {
+        *o0 = 0;
+        *o1 = T;
+        return c >= a && c < b;
+    }
     const int lo = (a - c) * (1 << k), hi = (b - c) * (1 << k);
     *o0 = lo > 0 ? lo : 0;
     *o1 = hi < T ? hi : T;
@@ -935,11 +1063,15 @@ static const uint8_t *tile_colour(space_paint *p, touched *t, const ie_brush *b)
     if (!(t->colour = ie_tile_new(fmt))) return NULL;
     uint8_t *c = (uint8_t *)(uintptr_t)ie_tile_data(t->colour);
     if (p->shade) {
-        for (int y = 0; y < T; y++) p->shade(p->shade_user, (int)(t->tx * T), (int)(t->ty * T) + y, T, fmt, c + (size_t)y * T * ie_format_bpp(fmt));
+        for (int y = 0; y < T; y++)
+            p->shade(p->shade_user, (int)(t->tx * T), (int)(t->ty * T) + y, T, fmt,
+                     c + (size_t)y * T * ie_format_bpp(fmt));
         return c;
     }
     const int k = p->d->space->v[t->node].level - p->d->space->v[p->d->cam.node].level;
-    if (k <= 32) (void)space_read(p->d, p->before, t->node, (int64_t)b->clone_dx * ((int64_t)1 << k), (int64_t)b->clone_dy * ((int64_t)1 << k), T, T, fmt, c);
+    if (k <= 32)
+        (void)space_read(p->d, p->before, t->node, (int64_t)b->clone_dx * ((int64_t)1 << k),
+                         (int64_t)b->clone_dy * ((int64_t)1 << k), T, T, fmt, c);
     return c;
 }
 
@@ -951,7 +1083,10 @@ void space_paint_works(space_paint *p) {
         touched *t = &p->v[i];
         ie_tile_unref(t->colour);
         t->colour = NULL;
-        if (t->cover) { t->x0 = t->y0 = 0; t->x1 = t->y1 = T; }
+        if (t->cover) {
+            t->x0 = t->y0 = 0;
+            t->x1 = t->y1 = T;
+        }
     }
 }
 
@@ -964,7 +1099,10 @@ uint8_t *space_paint_work(space_paint *p, int64_t tx, int64_t ty) {
         ie_tile *c = ie_tile_new(mask ? IE_FMT_RGBA8 : ie_tile_store_format(p->px->store));
         if (!c) return NULL;
         uint8_t *o = (uint8_t *)(uintptr_t)ie_tile_data(c);
-        if (!space_read(p->d, p->before, n, 0, 0, T, T, ie_tile_store_format(p->px->store), o)) { ie_tile_unref(c); return NULL; }
+        if (!space_read(p->d, p->before, n, 0, 0, T, T, ie_tile_store_format(p->px->store), o)) {
+            ie_tile_unref(c);
+            return NULL;
+        }
         if (mask) doc_grey_out(o);
         t->colour = c;
     }
@@ -972,7 +1110,9 @@ uint8_t *space_paint_work(space_paint *p, int64_t tx, int64_t ty) {
 }
 
 const uint8_t *space_paint_before(space_paint *p, int64_t tx, int64_t ty, uint8_t *buf) {
-    return space_read(p->d, p->before, p->d->cam.node, tx * T, ty * T, T, T, ie_tile_store_format(p->px->store), buf) ? buf : NULL;
+    return space_read(p->d, p->before, p->d->cam.node, tx * T, ty * T, T, T, ie_tile_store_format(p->px->store), buf)
+               ? buf
+               : NULL;
 }
 
 void space_paint_covered(space_paint *p, int64_t tx, int64_t ty, uint8_t *in) {
@@ -1007,7 +1147,7 @@ void space_paint_resolve(space_paint *p, const ie_brush *b) {
     const ie_format fmt = mask ? IE_FMT_RGBA8 : ie_tile_store_format(p->px->store);
     const ie_channel ch = mask ? IE_CH_TEXTURE1 : ie_doc_layer_channel(p->d, p->d->list.active);
     p->changed.n = 0;
-    const size_t count = p->n;           /* finer tiles are appended while we go */
+    const size_t count = p->n; /* finer tiles are appended while we go */
     for (size_t i = 0; i < count; i++) {
         touched *t = &p->v[i];
         if (!t->cover || t->x0 >= t->x1) continue;
@@ -1019,8 +1159,10 @@ void space_paint_resolve(space_paint *p, const ie_brush *b) {
             for (int x = r.x0; x < r.x1 && !any; x++) any = cov[y * T + x] != 0;
         if (!any) continue;
         const uint8_t *colour = NULL;
-        if (p->works) colour = space_paint_work(p, t->tx, t->ty);
-        else if (p->shade || copies) colour = tile_colour(p, t, b);
+        if (p->works)
+            colour = space_paint_work(p, t->tx, t->ty);
+        else if (p->shade || copies)
+            colour = tile_colour(p, t, b);
         t = &p->v[i];
         if ((p->works || p->shade || copies) && !colour) continue;
         paint_in in = { b, mask, cov, 0, 0, 0, colour, false, NULL, fmt, ch };
@@ -1038,7 +1180,10 @@ void space_paint_resolve(space_paint *p, const ie_brush *b) {
                 touched *f = touch(p, e.node);
                 paint_in fine = { b, mask, cov, e.k, e.x, e.y, colour, false, NULL, fmt, ch };
                 /* A clone copies finer pixels from finer pixels. */
-                if (f && copies) { fine.colour = tile_colour(p, f, b); fine.own_colour = true; }
+                if (f && copies) {
+                    fine.colour = tile_colour(p, f, b);
+                    fine.own_colour = true;
+                }
                 if (f && (!copies || fine.colour)) (void)paint_tile(p, f, &fine, x0, y0, x1, y1);
             }
             if (!sp->v[e.node].below) continue;

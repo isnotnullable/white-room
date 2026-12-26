@@ -8,10 +8,10 @@
 
 struct ColourPanel {
     ie_wheel wheel;
-    float    spare[3];              /* the other colour, sRGB 0..1 */
-    int      grabbed;               /* part of the wheel being dragged */
-    bool     show_rgb;              /* RGB fields instead of HSL */
-    char     hex[16];
+    float spare[3]; /* the other colour, sRGB 0..1 */
+    int grabbed;    /* part of the wheel being dragged */
+    bool show_rgb;  /* RGB fields instead of HSL */
+    char hex[16];
 };
 
 void colour_panel_init(ColourPanel *p);

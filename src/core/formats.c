@@ -18,8 +18,8 @@ bool fmt_fail(fmt_err e, const char *fmt, ...) {
 
 bool fmt_size_ok(int64_t w, int64_t h, fmt_err e) {
     if (ie_doc_size_ok(w, h)) return true;
-    return fmt_fail(e, "The image is %lld x %lld. The limit is %d pixels on a side and %d megapixels.",
-                    (long long)w, (long long)h, IE_DOC_MAX_SIDE, IE_DOC_MAX_PIXELS / 1000000);
+    return fmt_fail(e, "The image is %lld x %lld. The limit is %d pixels on a side and %d megapixels.", (long long)w,
+                    (long long)h, IE_DOC_MAX_SIDE, IE_DOC_MAX_PIXELS / 1000000);
 }
 
 void fmt_note(fmt_image *im, const char *text) { snprintf(im->note, sizeof im->note, "%s", text); }
@@ -27,11 +27,16 @@ void fmt_note(fmt_image *im, const char *text) { snprintf(im->note, sizeof im->n
 int fmt_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e) {
     memset(im, 0, sizeof *im);
     bool ok;
-    if (webp_is(data, len)) ok = webp_decode(data, len, im, e);
-    else if (raw_is(data, len)) ok = raw_decode(data, len, im, e);
-    else if (tiff_is(data, len)) ok = tiff_decode(data, len, im, e);
-    else if (svg_is(data, len)) ok = svg_decode(data, len, im, e);
-    else return 0;
+    if (webp_is(data, len))
+        ok = webp_decode(data, len, im, e);
+    else if (raw_is(data, len))
+        ok = raw_decode(data, len, im, e);
+    else if (tiff_is(data, len))
+        ok = tiff_decode(data, len, im, e);
+    else if (svg_is(data, len))
+        ok = svg_decode(data, len, im, e);
+    else
+        return 0;
     return ok ? 1 : -1;
 }
 
