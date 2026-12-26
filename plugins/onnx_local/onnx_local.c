@@ -481,18 +481,18 @@ static bool read_picture(engine *e, const ie_image *in, char *err, size_t errlen
     OrtValue *iv = NULL;
     const int64_t shape[4] = { 1, 3, side, side };
     const char *in_name = e->in_name[0];
-    static const char *const OUT[3] = { "image_embeddings.0", "image_embeddings.1", "image_embeddings.2" };
+    static const char *const GIVES[3] = { "image_embeddings.0", "image_embeddings.1", "image_embeddings.2" };
     bool ok = !bad(e,
                    e->ort->CreateTensorWithDataAsOrtValue(e->mem, pix, n * 3 * sizeof(float), shape, 4,
                                                           ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &iv),
                    err, errlen);
     if (ok) {
-        ok = !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, OUT, 3, e->seen), err,
+        ok = !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, GIVES, 3, e->seen), err,
                   errlen);
         if (!ok && e->fast)
             ok = start_session(e, false, err, errlen) &&
-                 !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, OUT, 3, e->seen), err,
-                      errlen);
+                 !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, GIVES, 3, e->seen),
+                      err, errlen);
     }
     if (iv) e->ort->ReleaseValue(iv);
     free(pix);
@@ -542,9 +542,9 @@ static bool decode(engine *e, const float *p, int points, const float *box, answ
 
     OrtValue *iv[3] = { NULL, NULL, NULL }, *ov[2] = { NULL, NULL };
     const int64_t pshape[4] = { 1, 1, points, 2 }, lshape[3] = { 1, 1, points }, bshape[3] = { 1, boxes, 4 };
-    static const char *const IN[6] = { "input_points",       "input_labels",       "input_boxes",
-                                       "image_embeddings.0", "image_embeddings.1", "image_embeddings.2" };
-    static const char *const OUT[2] = { "iou_scores", "pred_masks" };
+    static const char *const TAKES[6] = { "input_points",       "input_labels",       "input_boxes",
+                                          "image_embeddings.0", "image_embeddings.1", "image_embeddings.2" };
+    static const char *const GIVES[2] = { "iou_scores", "pred_masks" };
     bool ok = !bad(e,
                    e->ort->CreateTensorWithDataAsOrtValue(e->mem, at, (size_t)points * 2 * sizeof(float), pshape, 4,
                                                           ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &iv[0]),
@@ -559,7 +559,7 @@ static bool decode(engine *e, const float *p, int points, const float *box, answ
                    err, errlen);
     if (ok) {
         const OrtValue *all[6] = { iv[0], iv[1], iv[2], e->seen[0], e->seen[1], e->seen[2] };
-        ok = !bad(e, e->ort->Run(e->decoder, NULL, IN, all, 6, OUT, 2, ov), err, errlen);
+        ok = !bad(e, e->ort->Run(e->decoder, NULL, TAKES, all, 6, GIVES, 2, ov), err, errlen);
     }
     /* Three guesses, [1, 1, 3, h, w], and how good each is thought to be. */
     OrtTensorTypeAndShapeInfo *info = NULL;
