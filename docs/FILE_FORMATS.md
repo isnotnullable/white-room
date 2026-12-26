@@ -175,6 +175,24 @@ spread (bevel: depth), soften, shadow opacity, shadow blend mode, then the
 colour and the bevel's shadow colour as red, green and blue from 0 to 255.
 Unknown names are skipped.
 
+## Text in projects
+
+A text layer is stored as its pixels and, so that it can be edited again, as
+attributes of its `<layer>`: `iem:text` (the string), `iem:font`,
+`iem:text-x`, `iem:text-y`, `iem:text-size`, `iem:text-line`,
+`iem:text-align` (0 left, 1 centre, 2 right, 3 justify) and `iem:text-colour`.
+
+A text with more than that has `iem:text-rich` too: `1`, then numbers in
+millionths, separated by spaces, in this order: flags (1 bold, 2 italic,
+4 underline, 8 strike out), letter spacing, baseline shift, paragraph gap, box
+width and height, the four numbers of the turn and skew, the number of path
+points, whether the path runs backwards, the start along the path, the number of
+further fonts and the number of runs of style. Then each path point (x, y, in x,
+in y, out x, out y, flags), each further font as its length, a colon and its
+name, and each run (first byte, font, size, letter spacing, baseline shift, red,
+green, blue, flags). Font 0 is `iem:font`. An infinite project (`.iem`, version
+6 and on) stores the same string.
+
 ## Editable filters in projects
 
 A layer's filters are in the attribute `iem:filters` of its `<layer>`, in the

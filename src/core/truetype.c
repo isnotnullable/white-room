@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #define STBTT_STATIC
@@ -89,4 +90,79 @@ void tt_box(const tt_font *f, float size, int glyph, float fx, float fy, int *x0
 void tt_draw(const tt_font *f, float size, int glyph, float fx, float fy, uint8_t *out, int w, int h, int stride) {
     const float s = scale(f, size);
     stbtt_MakeGlyphBitmapSubpixel(&f->info, out, w, h, stride, s, s, fx, fy, glyph);
+}
+
+/* v is in pixels of the upright picture times `unit`. The rasterizer takes
+ * 16-bit coordinates, so the mapped points are stored in as fine a step as the
+ * size of the whole allows. */
+static bool draw_vertices(const stbtt_vertex *v, int n, double unit, const double m[6], int box[4], uint8_t *out) {
+    double lo[2] = { 1e30, 1e30 }, hi[2] = { -1e30, -1e30 };
+    for (int i = 0; i < n; i++) {
+        const int pts = v[i].type == STBTT_vcubic ? 3 : v[i].type == STBTT_vcurve ? 2 : 1;
+        const short xy[3][2] = { { v[i].x, v[i].y }, { v[i].cx, v[i].cy }, { v[i].cx1, v[i].cy1 } };
+        for (int k = 0; k < pts; k++) {
+            const double x = xy[k][0] * unit, y = xy[k][1] * unit;
+            for (int a = 0; a < 2; a++) {
+                const double q = m[a * 3] * x + m[a * 3 + 1] * y + m[a * 3 + 2];
+                if (q < lo[a]) lo[a] = q;
+                if (q > hi[a]) hi[a] = q;
+            }
+        }
+    }
+    if (!(lo[0] < hi[0] && lo[1] < hi[1] && lo[0] > -1e7 && lo[1] > -1e7 && hi[0] < 1e7 && hi[1] < 1e7)) return false;
+    box[0] = (int)floor(lo[0]);
+    box[1] = (int)floor(lo[1]);
+    box[2] = (int)ceil(hi[0]);
+    box[3] = (int)ceil(hi[1]);
+    if (!out) return true;
+    const int w = box[2] - box[0], h = box[3] - box[1];
+    const double span = w > h ? w : h;
+    if (span > 16000) return false;
+    const double step = span * 64 < 32000 ? 64 : 32000 / span;
+    stbtt_vertex *q = (stbtt_vertex *)malloc((size_t)n * sizeof *q);
+    if (!q) return false;
+    for (int i = 0; i < n; i++) {
+        q[i] = v[i];
+        short *to[3][2] = { { &q[i].x, &q[i].y }, { &q[i].cx, &q[i].cy }, { &q[i].cx1, &q[i].cy1 } };
+        const short from[3][2] = { { v[i].x, v[i].y }, { v[i].cx, v[i].cy }, { v[i].cx1, v[i].cy1 } };
+        const int pts = v[i].type == STBTT_vcubic ? 3 : v[i].type == STBTT_vcurve ? 2 : 1;
+        for (int k = 0; k < pts; k++) {
+            const double x = from[k][0] * unit, y = from[k][1] * unit;
+            for (int a = 0; a < 2; a++)
+                *to[k][a] = (short)lrint((m[a * 3] * x + m[a * 3 + 1] * y + m[a * 3 + 2] - box[a]) * step);
+        }
+    }
+    stbtt__bitmap bm = { w, h, w, out };
+    stbtt_Rasterize(&bm, 0.35f, q, n, (float)(1 / step), (float)(1 / step), 0, 0, 0, 0, 0, NULL);
+    free(q);
+    return true;
+}
+
+bool tt_draw_mapped(const tt_font *f, float size, int glyph, const double m[6], int box[4], uint8_t *out) {
+    stbtt_vertex *v = NULL;
+    const int n = stbtt_GetGlyphShape(&f->info, glyph, &v);
+    /* Font units go up, pixels down. */
+    const double s = scale(f, size), up[6] = { m[0], -m[1], m[2], m[3], -m[4], m[5] };
+    const bool ok = n > 0 && draw_vertices(v, n, s, up, box, out);
+    stbtt_FreeShape(&f->info, v);
+    return ok;
+}
+
+bool tt_rect_mapped(double x0, double y0, double x1, double y1, const double m[6], int box[4], uint8_t *out) {
+    /* In sixteenths of a pixel while that fits. */
+    double far = fabs(x0);
+    const double others[3] = { fabs(x1), fabs(y0), fabs(y1) };
+    for (int i = 0; i < 3; i++)
+        if (others[i] > far) far = others[i];
+    const double k = far * 16 < 32000 ? 16 : 32000 / far;
+    const short a = (short)lrint(x0 * k), b = (short)lrint(y0 * k), c = (short)lrint(x1 * k), d = (short)lrint(y1 * k);
+    stbtt_vertex v[5];
+    memset(v, 0, sizeof v);
+    const short corner[5][2] = { { a, b }, { c, b }, { c, d }, { a, d }, { a, b } };
+    for (int i = 0; i < 5; i++) {
+        v[i].x = corner[i][0];
+        v[i].y = corner[i][1];
+        v[i].type = i ? STBTT_vline : STBTT_vmove;
+    }
+    return draw_vertices(v, 5, 1 / k, m, box, out);
 }

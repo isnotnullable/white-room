@@ -5,7 +5,8 @@ with versions for Android, iPhone and iPad.
 
 **Status: 0.17.0-alpha.** You can open an image, paint, select, move and
 transform (also skew, distort, perspective and warp), crop and resize, heal,
-smudge, dodge and burn, write text, draw editable shapes and paths, work with layers, groups, masks, clipping,
+smudge, dodge and burn, write text in mixed styles, in boxes or along paths,
+draw editable shapes and paths, work with layers, groups, masks, clipping,
 guides, a grid and snapping,
 34 blend modes, 16 kinds of adjustment layer, a histogram, undo,
 and save. Canvases can have a fixed size, repeat without seams, or be infinite.
