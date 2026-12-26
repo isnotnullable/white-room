@@ -81,8 +81,16 @@ $archive.Dispose()
 # The editor looks for the graphs next to the catalogue, so use the one in its folder.
 foreach ($m in $list.models | Where-Object { $_.task -eq 'upscale' -and (-not $Quick -or $_.id -eq 'realesr-general-x4v3') }) {
     try { Fetch $m (Join-Path $models $m.file) } catch { Note "upscale`t$($m.id)`tFAILED: $_"; continue }
+    $took = @{}
     foreach ($run in @(@('auto', 256), @('cpu', 256), @('auto', 1024))) {
-        & $bench upscale (Join-Path $App 'plugins') $models $catalog $run[0] $run[1] $m.id | ForEach-Object { Note $_ }
+        # Without a graphics card that helps, the large picture could take half an hour.
+        if ($run[1] -eq 1024 -and -not $Quick -and -not ($took['auto'] -lt $took['cpu'] * 0.7)) {
+            Note "upscale`t$($m.id)`t1024 skipped: the graphics card is not clearly faster"
+            continue
+        }
+        $line = & $bench upscale (Join-Path $App 'plugins') $models $catalog $run[0] $run[1] $m.id | Out-String
+        Note $line.Trim()
+        if ($line -match 'again (\d+) ms') { $took[$run[0]] = [int]$Matches[1] }
     }
 }
 Note "finished`t$(Get-Date -Format s)"
