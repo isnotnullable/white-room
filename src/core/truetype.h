@@ -21,4 +21,13 @@ float tt_advance(const tt_font *f, float size, int glyph, int next); /* with ker
 /* Bounds of the glyph's bitmap relative to a pen at a fraction of a pixel. */
 void tt_box(const tt_font *f, float size, int glyph, float fx, float fy, int *x0, int *y0, int *x1, int *y1);
 void tt_draw(const tt_font *f, float size, int glyph, float fx, float fy, uint8_t *out, int w, int h, int stride);
+
+/* An outline moved, turned or skewed: m takes pixels of the upright glyph, with
+ * the pen at (0, 0) and y down, to pixels of the picture:
+ * x' = m[0] x + m[1] y + m[2], y' = m[3] x + m[4] y + m[5].
+ * With out NULL only the bounds box[4] (x0 y0 x1 y1) are found; otherwise the
+ * coverage is drawn into a picture of exactly those bounds. False: nothing. */
+bool tt_draw_mapped(const tt_font *f, float size, int glyph, const double m[6], int box[4], uint8_t *out);
+/* The same for a rectangle. */
+bool tt_rect_mapped(double x0, double y0, double x1, double y1, const double m[6], int box[4], uint8_t *out);
 #endif

@@ -29,7 +29,8 @@ enum Drag {
     DRAG_CORNER, /* a corner or side of a skewed or distorted box */
     DRAG_POINT,  /* a control point of a warp */
     DRAG_BEND,   /* the warped picture itself */
-    DRAG_VECTOR  /* the Shape and Pen tools */
+    DRAG_VECTOR, /* the Shape and Pen tools */
+    DRAG_TEXT    /* out a box for a new text, or the corner of one */
 };
 /* What dragging does with the transform tool. */
 enum TMode { T_FREE, T_SKEW, T_DISTORT, T_PERSPECTIVE, T_WARP };
@@ -53,6 +54,14 @@ struct Session {
     double unit; /* moves go in steps of this: 1, or less when zoomed in further */
     SDL_Texture *tex;
     float u, v; /* used part of the texture */
+};
+
+/* A font that a text uses, kept while it may be drawn again. */
+struct TextFace {
+    char name[256];
+    uint8_t *data;
+    size_t len;
+    int index;
 };
 
 struct Editor {
@@ -98,7 +107,14 @@ struct Editor {
     bool text_on, text_focus;
     int text_layer; /* -1 until there is something to show */
     ie_text text;
-    int font; /* index in the font list, -1 = built in */
+    int font;                /* index in the font list, -1 = built in, for new text */
+    int sel_from, sel_to;    /* bytes of the text that is selected */
+    int seen_from, seen_to;  /* and what the settings were last shown for */
+    uint8_t text_colour[3];  /* the colour they showed */
+    char typed[IE_TEXT_MAX]; /* what the text field edits */
+    bool box_new;            /* the box being dragged out is a new one */
+    TextFace faces[2 * IE_TEXT_MAX_FONTS];
+    int nfaces;
 
     Ask ask;
     int ask_dpi;
@@ -271,12 +287,15 @@ static void drop_texture(Editor *e) {
     e->s.tex = NULL;
 }
 
+static void drop_faces(Editor *e);
+
 void ed_free(Editor *e) {
     ai_select_drop();
     if (!e) return;
     fx_ui_abort();
     drop_texture(e);
     shape_free(e->shapes);
+    drop_faces(e);
     SDL_free(e->path);
     clipboard_quit();
     SDL_free(e->ants);
@@ -477,27 +496,61 @@ static void session_end(Editor *e, bool apply_it) {
 
 /* ---- text ---- */
 
-static const uint8_t *font_bytes(Editor *e, size_t *len, int *index) {
-    if (e->font == -2) e->font = fonts_default();
-    const uint8_t *p = fonts_load(e->font, len, index);
-    if (p && ie_font_ok(p, *len, *index)) return p;
-    /* The font of the user interface is always there. */
+static const char *const BUILT_IN = "Built in";
+
+static const char *font_name(int i) { return i >= 0 ? fonts_name(i) : BUILT_IN; }
+
+/* The bytes of the named font. One that is not installed, or cannot be read,
+ * is stood in for by the font of the user interface, which is always there. */
+static ie_font_data face_of(Editor *e, const char *name) {
+    ie_font_data f = { NULL, 0, 0 };
+    for (int i = 0; i < e->nfaces; i++)
+        if (!SDL_strcmp(e->faces[i].name, name)) {
+            f.data = e->faces[i].data;
+            f.len = e->faces[i].len;
+            f.index = e->faces[i].index;
+            return f;
+        }
+    const int at = SDL_strcmp(name, BUILT_IN) ? fonts_find(name) : -1;
+    size_t len = 0;
+    int index = 0;
+    const uint8_t *p = at >= 0 ? fonts_load(at, &len, &index) : NULL;
+    if (p && ie_font_ok(p, len, index) && e->nfaces < (int)SDL_arraysize(e->faces)) {
+        TextFace *t = &e->faces[e->nfaces];
+        t->data = (uint8_t *)SDL_malloc(len);
+        if (t->data) {
+            SDL_memcpy(t->data, p, len);
+            SDL_strlcpy(t->name, name, sizeof t->name);
+            t->len = len;
+            t->index = index;
+            e->nfaces++;
+            f.data = t->data;
+            f.len = len;
+            f.index = index;
+            return f;
+        }
+    }
     const ImVector<ImFontConfig> &src = ImGui::GetIO().Fonts->Sources;
-    e->font = -1;
-    if (src.Size == 0 || !src[0].FontData) return NULL;
-    *len = (size_t)src[0].FontDataSize;
-    *index = (int)src[0].FontNo;
-    return (const uint8_t *)src[0].FontData;
+    if (src.Size && src[0].FontData) {
+        f.data = (const uint8_t *)src[0].FontData;
+        f.len = (size_t)src[0].FontDataSize;
+        f.index = (int)src[0].FontNo;
+    }
+    return f;
+}
+
+static void drop_faces(Editor *e) {
+    for (int i = 0; i < e->nfaces; i++) SDL_free(e->faces[i].data);
+    e->nfaces = 0;
 }
 
 static void text_show(Editor *e) {
     if (!e->text_on || (e->text_layer < 0 && !e->text.text[0])) return;
-    size_t len = 0;
-    int index = 0;
-    const uint8_t *f = font_bytes(e, &len, &index);
-    for (int i = 0; i < 3; i++) e->text.rgb[i] = to_byte(e->h.colour[i]);
-    SDL_strlcpy(e->text.font, e->font >= 0 ? fonts_name(e->font) : "Built in", sizeof e->text.font);
-    if (!f || !ie_doc_preview_text(e->h.doc, e->text_layer, &e->text, f, len, index)) {
+    if (e->nfaces > IE_TEXT_MAX_FONTS) drop_faces(e);
+    ie_font_data f[IE_TEXT_MAX_FONTS];
+    const int n = 1 + e->text.nfonts;
+    for (int i = 0; i < n; i++) f[i] = face_of(e, ie_text_font_name(&e->text, i));
+    if (!f[0].data || !ie_doc_preview_text_fonts(e->h.doc, e->text_layer, &e->text, f, n)) {
         say(e, "This text cannot be drawn with this font or size.");
         return;
     }
@@ -514,17 +567,70 @@ static void text_end(Editor *e) {
     let_go(e);
 }
 
+/* Show the colour of the text at the selection in the colour panel. */
+static void text_colour_from(Editor *e) {
+    ie_text_style s;
+    ie_text_style_at(&e->text, e->sel_from, &s);
+    for (int c = 0; c < 3; c++) e->h.colour[c] = (float)s.rgb[c] / 255.0f;
+    SDL_memcpy(e->text_colour, s.rgb, 3);
+    e->seen_from = e->sel_from;
+    e->seen_to = e->sel_to;
+}
+
 /* Go on with the text on layer i. */
 static void text_open(Editor *e, int i) {
     e->text = *ie_doc_text(e->h.doc, i);
     e->text_layer = i;
-    e->font = fonts_find(e->text.font);
-    if (e->font < 0 && SDL_strcmp(e->text.font, "Built in")) {
-        e->font = -2;
-        say(e, "This text's font is not installed here. Changing the text will use another one.");
+    for (int f = 0; f <= e->text.nfonts; f++) {
+        const char *name = ie_text_font_name(&e->text, f);
+        if (SDL_strcmp(name, BUILT_IN) && fonts_find(name) < 0)
+            say(e, "A font of this text is not installed here. It is shown in another one.");
     }
-    for (int c = 0; c < 3; c++) e->h.colour[c] = (float)e->text.rgb[c] / 255.0f;
+    e->sel_from = e->sel_to = 0;
+    text_colour_from(e);
     e->text_on = e->text_focus = true;
+}
+
+/* A new text at a point, styled like the last one. */
+static void text_new_at(Editor *e, Vec at) {
+    ie_text *t = &e->text;
+    ie_text_style s;
+    ie_text_style_at(t, 0, &s);
+    if (e->font == -2) e->font = fonts_default();
+    t->text[0] = 0;
+    t->nruns = t->nfonts = t->path_n = 0;
+    t->box_w = t->box_h = t->path_offset = t->baseline = 0;
+    t->path_flip = false;
+    SDL_zeroa(t->m);
+    SDL_strlcpy(t->font, font_name(e->font), sizeof t->font);
+    t->size = s.size;
+    t->spacing = s.spacing;
+    t->flags = s.flags;
+    for (int i = 0; i < 3; i++) t->rgb[i] = e->text_colour[i] = to_byte(e->h.colour[i]);
+    t->x = SDL_round(at.x);
+    t->y = SDL_round(at.y);
+    e->text_layer = -1;
+    e->sel_from = e->sel_to = e->seen_from = e->seen_to = 0;
+    e->text_on = e->text_focus = true;
+}
+
+/* A click near the outline of a shape writes along it. */
+static bool text_on_path(Editor *e, Vec at) {
+    const double reach = 6.0 * e->h.density / scale_now(e);
+    for (int i = ie_doc_layer_count(e->h.doc) - 1; i >= 0; i--) {
+        const ie_shape *sh = ie_doc_shape(e->h.doc, i);
+        if (!sh || !ie_doc_layer(e->h.doc, i)->visible) continue;
+        int curve = 0;
+        double t = 0;
+        if (ie_path_nearest(sh->anchors, sh->n, at.x, at.y, &curve, &t) > reach) continue;
+        hold(e);
+        text_new_at(e, at);
+        e->text.align = IE_ALIGN_LEFT;
+        if (ie_text_follow(&e->text, sh->anchors, sh->n, curve, t)) return true;
+        say(e, "This path has too many points for text to follow.");
+        return true;
+    }
+    return false;
 }
 
 static void text_begin(Editor *e, Vec at) {
@@ -542,11 +648,12 @@ static void text_begin(Editor *e, Vec at) {
         for (int i = ie_doc_layer_count(e->h.doc) - 1; i >= 0; i--) {
             const ie_text *t = ie_doc_text(e->h.doc, i);
             if (!t || !ie_doc_layer(e->h.doc, i)->visible) continue;
-            ie_doc_set_active(e->h.doc, i);
+            ie_text_style first;
+            ie_text_style_at(t, 0, &first);
             double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
             const ie_tile_store *s = ie_doc_layer_store(e->h.doc, i);
             const int tx = (int)SDL_floor(at.x / IE_TILE_SIZE), ty = (int)SDL_floor(at.y / IE_TILE_SIZE);
-            const double pad = SDL_max(4.0, t->size * 0.3);
+            const double pad = SDL_max(4.0, first.size * 0.3);
             for (int qy = ty - 1; qy <= ty + 1; qy++)
                 for (int qx = tx - 1; qx <= tx + 1; qx++) {
                     const ie_tile *tile = ie_tile_store_get(s, ie_key(0, qx, qy));
@@ -569,15 +676,70 @@ static void text_begin(Editor *e, Vec at) {
                         }
                 }
             if (x0 > x1) continue;
+            ie_doc_set_active(e->h.doc, i);
             text_open(e, i);
             return;
         }
+    if (!endless(e) && text_on_path(e, at)) return;
     hold(e);
-    e->text.text[0] = 0;
-    e->text.x = SDL_round(at.x);
-    e->text.y = SDL_round(at.y);
-    e->text_layer = -1;
-    e->text_on = e->text_focus = true;
+    text_new_at(e, at);
+    e->box_new = true;
+    e->drag = DRAG_TEXT;
+}
+
+/* The turn and skew of a text, the identity when it has none. */
+static void text_matrix(const ie_text *t, double m[4]) {
+    const bool plain = !t->m[0] && !t->m[1] && !t->m[2] && !t->m[3];
+    m[0] = plain ? 1 : t->m[0];
+    m[1] = plain ? 0 : t->m[1];
+    m[2] = plain ? 0 : t->m[2];
+    m[3] = plain ? 1 : t->m[3];
+}
+
+/* A position of the box, from its top left corner, in the document. */
+static Vec box_point(const ie_text *t, double x, double y) {
+    double m[4];
+    text_matrix(t, m);
+    return Vec{ t->x + m[0] * x + m[1] * y, t->y + m[2] * x + m[3] * y };
+}
+
+static double box_tall(const ie_text *t) { return t->box_h > 0 ? t->box_h : t->size * 1.5; }
+
+static bool on_box_corner(const Editor *e, Vec at) {
+    if (!e->text_on || !(e->text.box_w > 0)) return false;
+    const Vec c = box_point(&e->text, e->text.box_w, box_tall(&e->text));
+    const double r = 9.0 * e->h.density / scale_now(e);
+    return (at.x - c.x) * (at.x - c.x) + (at.y - c.y) * (at.y - c.y) <= r * r;
+}
+
+/* While the button is down: the box follows the pointer. */
+static void drag_text(Editor *e) {
+    ie_text *t = &e->text;
+    if (!e->far) return;
+    if (e->box_new) {
+        t->x = SDL_round(SDL_min(e->from.x, e->to.x));
+        t->y = SDL_round(SDL_min(e->from.y, e->to.y));
+        t->box_w = (float)SDL_max(1.0, SDL_round(SDL_fabs(e->to.x - e->from.x)));
+        t->box_h = (float)SDL_max(1.0, SDL_round(SDL_fabs(e->to.y - e->from.y)));
+        return;
+    }
+    double m[4];
+    text_matrix(t, m);
+    const double det = m[0] * m[3] - m[1] * m[2], x = e->to.x - t->x, y = e->to.y - t->y;
+    if (!det) return;
+    t->box_w = (float)SDL_clamp(SDL_round((m[3] * x - m[1] * y) / det), 1.0, 100000.0);
+    t->box_h = (float)SDL_clamp(SDL_round((m[0] * y - m[2] * x) / det), 1.0, 100000.0);
+    text_show(e);
+}
+
+static void text_drag_end(Editor *e) {
+    if (!e->box_new) return;
+    e->box_new = false;
+    const double z = scale_now(e);
+    if (e->far && e->text.box_w * z >= 16 && e->text.box_h * z >= 16) return;
+    e->text.box_w = e->text.box_h = 0; /* a click: text from that point */
+    e->text.x = SDL_round(e->from.x);
+    e->text.y = SDL_round(e->from.y);
 }
 
 /* ---- finishing ---- */
@@ -591,6 +753,7 @@ void ed_settle(Editor *e) {
         session_end(e, true);
     }
     text_end(e);
+    if (e->drag == DRAG_TEXT) e->drag = DRAG_NONE;
     if (e->drag == DRAG_VECTOR) e->drag = DRAG_NONE;
     shape_settle(e->shapes, &e->h);
     let_go(e);
@@ -1179,7 +1342,10 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
                     mod);
         break;
     case ED_TEXT:
-        if (e->text_on)
+        if (on_box_corner(e, e->from)) {
+            e->box_new = false;
+            e->drag = DRAG_TEXT;
+        } else if (e->text_on)
             text_end(e); /* the click only finishes that text */
         else
             text_begin(e, e->from);
@@ -1234,6 +1400,7 @@ void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
     if (e->s.on) e->s.unit = SDL_min(e->s.unit, move_unit(e));
     switch (e->drag) {
     case DRAG_VECTOR: shape_motion(e->shapes, &e->h, e->to.x, e->to.y, mod); break;
+    case DRAG_TEXT: drag_text(e); break;
     case DRAG_CENTRE: move_centre(e); break;
     case DRAG_LASSO: path_add(e, e->to); break;
     case DRAG_MOVE:
@@ -1331,6 +1498,8 @@ void ed_release(Editor *e) {
     bool ok = true;
     if (was == DRAG_VECTOR)
         shape_release(e->shapes, &e->h);
+    else if (was == DRAG_TEXT)
+        text_drag_end(e);
     else if (was == DRAG_PICK) {
         const bool shift = (e->mod & SDL_KMOD_SHIFT) != 0, ctrl = (e->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
         const int W = ie_doc_width(d), H = ie_doc_height(d);
@@ -1882,9 +2051,143 @@ static void transform_options(Editor *e) {
     if (ImGui::Button("Reset")) session_end(e, false);
 }
 
+static int text_selection(ImGuiInputTextCallbackData *data) {
+    Editor *e = (Editor *)data->UserData;
+    e->sel_from = SDL_min(data->SelectionStart, data->SelectionEnd);
+    e->sel_to = SDL_max(data->SelectionStart, data->SelectionEnd);
+    return 0;
+}
+
+/* Change the style of the selected characters, or of all of them. */
+static bool text_restyle(Editor *e, unsigned what, const ie_text_style *s) {
+    const bool some = e->sel_to > e->sel_from;
+    if (ie_text_set_style(&e->text, some ? e->sel_from : 0, some ? e->sel_to : (int)SDL_strlen(e->text.text), what, s))
+        return true;
+    say(e, "This text has too many changes of style.");
+    return false;
+}
+
+static bool style_switch(Editor *e, const char *label, ie_text_style *s, uint8_t flag, unsigned what) {
+    bool on = (s->flags & flag) != 0;
+    if (!ImGui::Checkbox(label, &on)) return false;
+    s->flags = (uint8_t)(on ? s->flags | flag : s->flags & ~flag);
+    return text_restyle(e, what, s);
+}
+
+static bool text_character(Editor *e) {
+    bool changed = false;
+    ie_text_style s;
+    ie_text_style_at(&e->text, e->sel_from, &s);
+    int chars = 0;
+    for (int i = e->sel_from; i < e->sel_to && e->text.text[i]; i++) chars += (e->text.text[i] & 0xC0) != 0x80;
+    if (chars)
+        ImGui::TextDisabled("For the %d selected character%s:", chars, chars == 1 ? "" : "s");
+    else
+        ImGui::TextDisabled("For all the text:");
+    ImGui::SetItemTooltip("Select a part in the field above to style only that");
+
+    const char *name = ie_text_font_name(&e->text, s.font);
+    int font = SDL_strcmp(name, BUILT_IN) ? fonts_find(name) : -1;
+    if (font_list(e->h.ren, e->h.density, &font)) {
+        const int f = ie_text_font(&e->text, font_name(font));
+        if (f < 0)
+            say(e, "This text has as many fonts as it can hold.");
+        else {
+            s.font = (uint8_t)f;
+            changed |= text_restyle(e, IE_TEXT_SET_FONT, &s);
+            e->font = font;
+        }
+    }
+    if (ImGui::SliderFloat("Size", &s.size, 4, 1000, "%.0f px",
+                           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp))
+        changed |= text_restyle(e, IE_TEXT_SET_SIZE, &s);
+    changed |= style_switch(e, "Bold", &s, IE_TEXT_BOLD, IE_TEXT_SET_BOLD);
+    ImGui::SameLine();
+    changed |= style_switch(e, "Italic", &s, IE_TEXT_ITALIC, IE_TEXT_SET_ITALIC);
+    changed |= style_switch(e, "Underline", &s, IE_TEXT_UNDERLINE, IE_TEXT_SET_UNDERLINE);
+    ImGui::SameLine();
+    changed |= style_switch(e, "Strike out", &s, IE_TEXT_STRIKE, IE_TEXT_SET_STRIKE);
+    if (ImGui::DragFloat("Letter spacing", &s.spacing, 2, -500, 2000, "%.0f", ImGuiSliderFlags_AlwaysClamp))
+        changed |= text_restyle(e, IE_TEXT_SET_SPACING, &s);
+    ImGui::SetItemTooltip("In thousandths of the size");
+    if (ImGui::DragFloat("Raise", &s.baseline, 0.5f, -1000, 1000, "%.0f px", ImGuiSliderFlags_AlwaysClamp))
+        changed |= text_restyle(e, IE_TEXT_SET_BASELINE, &s);
+    ImGui::SetItemTooltip("Above the line, or below it");
+
+    /* The colour comes from the colour panel. */
+    if (e->sel_from != e->seen_from || e->sel_to != e->seen_to)
+        text_colour_from(e);
+    else {
+        for (int i = 0; i < 3; i++) s.rgb[i] = to_byte(e->h.colour[i]);
+        if (SDL_memcmp(s.rgb, e->text_colour, 3)) {
+            SDL_memcpy(e->text_colour, s.rgb, 3);
+            changed |= text_restyle(e, IE_TEXT_SET_COLOUR, &s);
+        }
+    }
+    return changed;
+}
+
+/* Lines, the box and the path. */
+static bool text_layout(Editor *e) {
+    ie_text *t = &e->text;
+    bool changed = false;
+    ImGui::Separator();
+    changed |= ImGui::Combo("Align", &t->align, "Left\0Centre\0Right\0Justify\0");
+    ImGui::SetItemTooltip("Justify fills the lines of a box from side to side");
+    changed |= ImGui::SliderFloat("Line height", &t->line, 0.5f, 3, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    changed |= ImGui::DragFloat("Paragraph gap", &t->paragraph, 0.5f, 0, 1000, "%.0f px", ImGuiSliderFlags_AlwaysClamp);
+    if (!t->path_n) {
+        bool boxed = t->box_w > 0;
+        if (ImGui::Checkbox("Wrap in a box", &boxed)) {
+            /* A box hangs from its top, a plain text stands on its first line. */
+            const Vec to = box_point(t, 0, boxed ? -0.8 * t->size : 0.8 * t->size);
+            t->x = SDL_round(to.x);
+            t->y = SDL_round(to.y);
+            t->box_w = boxed ? SDL_roundf(t->size * 8) : 0;
+            t->box_h = 0;
+            changed = true;
+        }
+        ImGui::SetItemTooltip("Or drag out a box on the image to start a text in it");
+        if (t->box_w > 0) {
+            changed |= ImGui::DragFloat("Width", &t->box_w, 2, 1, 100000, "%.0f px", ImGuiSliderFlags_AlwaysClamp);
+            changed |= ImGui::DragFloat("Height", &t->box_h, 2, 0, 100000, t->box_h > 0 ? "%.0f px" : "As needed",
+                                        ImGuiSliderFlags_AlwaysClamp);
+        }
+    }
+    if (endless(e)) return changed;
+    if (ImGui::BeginCombo("Path", t->path_n ? "On a path" : "Straight")) {
+        if (ImGui::Selectable("Straight", !t->path_n) && t->path_n) {
+            t->x = SDL_round(t->path[0].x);
+            t->y = SDL_round(t->path[0].y);
+            t->path_n = 0;
+            changed = true;
+        }
+        for (int i = ie_doc_layer_count(e->h.doc) - 1; i >= 0; i--) {
+            const ie_shape *sh = ie_doc_shape(e->h.doc, i);
+            if (!sh) continue;
+            char label[IE_LAYER_NAME_MAX + 32];
+            SDL_snprintf(label, sizeof label, "Along %s##%d", ie_doc_layer(e->h.doc, i)->name, i);
+            if (ImGui::Selectable(label)) {
+                if (ie_text_follow(t, sh->anchors, sh->n, 0, 0))
+                    changed = true;
+                else
+                    say(e, "Text cannot follow this path: it has no curve or too many points.");
+            }
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("Draw a path with the Pen or Shape tool, or click near one with this tool");
+    if (t->path_n) {
+        changed |= ImGui::DragFloat("Start", &t->path_offset, 2, -100000, 100000, "%.0f px",
+                                    ImGuiSliderFlags_AlwaysClamp);
+        changed |= ImGui::Checkbox("Other side", &t->path_flip);
+    }
+    return changed;
+}
+
 static void text_options(Editor *e) {
     if (!e->text_on) {
-        ImGui::TextWrapped("Click the image to write, or a text to change it.");
+        ImGui::TextWrapped("Click the image to write, drag to write in a box, or click a text to change it.");
         return;
     }
     bool changed = false;
@@ -1893,24 +2196,24 @@ static void text_options(Editor *e) {
         ImGui::SetKeyboardFocusHere();
         e->text_focus = false;
     }
-    /* Escape means "done" here, but the text field takes it as "put the old text back". */
-    static char kept[sizeof e->text.text];
+    /* Escape means "done" here; the field would take it as "put the old text back". */
     const bool done = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-    if (done) SDL_memcpy(kept, e->text.text, sizeof kept);
-    changed |= ImGui::InputTextMultiline("##text", e->text.text, sizeof e->text.text,
-                                         ImVec2(-1, ImGui::GetTextLineHeight() * 4.5f));
+    SDL_strlcpy(e->typed, e->text.text, sizeof e->typed);
+    const bool typed = ImGui::InputTextMultiline(
+        "##text", e->typed, sizeof e->typed, ImVec2(-1, ImGui::GetTextLineHeight() * 4.5f),
+        ImGuiInputTextFlags_CallbackAlways | ImGuiInputTextFlags_WordWrap, text_selection, e);
     if (done && ImGui::IsItemDeactivated()) {
-        SDL_memcpy(e->text.text, kept, sizeof kept);
         text_end(e);
         return;
     }
-    if (e->font == -2) e->font = fonts_default();
-    changed |= font_list(e->h.ren, e->h.density, &e->font);
-    changed |= ImGui::SliderFloat("Size", &e->text.size, 4, 1000, "%.0f px",
-                                  ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-    changed |= ImGui::SliderFloat("Line height", &e->text.line, 0.5f, 3, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    changed |= ImGui::Combo("Align", &e->text.align, "Left\0Centre\0Right\0");
-    for (int i = 0; i < 3; i++) changed |= e->text_layer >= 0 && e->text.rgb[i] != to_byte(e->h.colour[i]);
+    if (typed) {
+        ie_text_replace(&e->text, e->typed);
+        e->seen_from = e->sel_from; /* typing moves the caret: keep the chosen colour */
+        e->seen_to = e->sel_to;
+        changed = true;
+    }
+    changed |= text_character(e);
+    changed |= text_layout(e);
     if (changed) text_show(e);
     if (theme_primary("Done", ImVec2(0, 0))) text_end(e);
 }
@@ -2570,6 +2873,39 @@ static void shape_overlay(const Editor *e, ImDrawList *dl, const ie_warp *w) {
     }
 }
 
+/* The box, the path, or where the text starts. */
+static void text_overlay(const Editor *e, ImDrawList *dl) {
+    const ie_text *t = &e->text;
+    if (t->path_n > 1) {
+        const bool closed = (t->path[0].flags & IE_ANCHOR_CLOSED) != 0;
+        for (int i = 0; i + 1 < t->path_n + (closed ? 1 : 0); i++) {
+            const ie_anchor *a = &t->path[i], *b = &t->path[(i + 1) % t->path_n];
+            ImVec2 p[33];
+            for (int k = 0; k <= 32; k++) {
+                const double u = k / 32.0, v = 1 - u;
+                const double w0 = v * v * v, w1 = 3 * v * v * u, w2 = 3 * v * u * u, w3 = u * u * u;
+                p[k] = to_win(e, w0 * a->x + w1 * a->out_x + w2 * b->in_x + w3 * b->x,
+                              w0 * a->y + w1 * a->out_y + w2 * b->in_y + w3 * b->y);
+            }
+            two_lines(dl, p, 33, false);
+        }
+    } else if (t->box_w > 0) {
+        const double w = t->box_w, h = box_tall(t);
+        const double corner[5][2] = { { 0, 0 }, { w, 0 }, { w, h }, { 0, h }, { 0, 0 } };
+        ImVec2 p[5];
+        for (int i = 0; i < 5; i++) {
+            const Vec v = box_point(t, corner[i][0], corner[i][1]);
+            p[i] = to_win(e, v.x, v.y);
+        }
+        two_lines(dl, p, 5, false);
+        knob(dl, p[2], handle_size(), false);
+    } else {
+        const Vec up = box_point(t, 0, -t->size * 0.8);
+        const ImVec2 p[2] = { to_win(e, t->x, t->y), to_win(e, up.x, up.y) };
+        two_lines(dl, p, 2, false);
+    }
+}
+
 void ed_overlay(Editor *e, float mx, float my, bool over) {
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     const SDL_FRect &a = e->h.area;
@@ -2669,10 +3005,7 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
         two_lines(dl, v, 2, false);
     }
     if (shape_tool(e->h.tool)) shape_overlay(e->shapes, &e->h, e->h.tool == ED_PEN, dl, shape_to_win, e, mx, my);
-    if (e->text_on) { /* where the text starts */
-        const ImVec2 p[2] = { to_win(e, e->text.x, e->text.y), to_win(e, e->text.x, e->text.y - e->text.size * 0.8) };
-        two_lines(dl, p, 2, false);
-    }
+    if (e->text_on) text_overlay(e, dl);
     dl->PopClipRect();
 }
 

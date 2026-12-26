@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* The .iem file: an infinite document. All numbers are little endian.
  *
- *   8 bytes  magic, u32 format version (1 to 5), u32 CRC-32 of everything after it
+ *   8 bytes  magic, u32 format version (1 to 6), u32 CRC-32 of everything after it
  *   u32 node count, i32 level of node 0, u32 start node (level 0)
  *   u32 view node, 3 x f64 x and y of the view's middle and zoom, 4 bytes paper colour (RGBA)
  *   u32 layer count, u32 active layer
@@ -22,7 +22,8 @@
  *       and from version 5 on, for the types after posterize, 35 more f32
  *       text: u32 node that x and y count from, 2 x f64 x and y, f32 size,
  *         f32 line distance, u32 align, 3 bytes colour, u16 length and font
- *         name, u16 length and text
+ *         name, u16 length and text, and from version 6 on u16 length and the
+ *         rest of the text's settings (ie_text_write), 0 = none
  *       mask: u8 value where there is no tile, u32 tile count, tiles as above
  *         with 256 x 256 bytes that say how much is hidden
  *
@@ -84,6 +85,7 @@ typedef struct save {
     size_t bytes; /* per tile */
     uint8_t *mix; /* room for a tile of floats, or NULL */
     bool ok;
+    uint32_t version; /* of the file being written */
 } save;
 
 /* Floats pack far better when bytes of equal weight are together. */
@@ -173,6 +175,11 @@ static void put_extra(save *s, const layer_item *it) {
         ie_buf_append(b, t->rgb, 3);
         put_str(b, t->font);
         put_str(b, t->text);
+        if (s->version >= 6) {
+            char *rich = ie_text_write(t, &b->failed);
+            put_str(b, rich ? rich : "");
+            free(rich);
+        }
     }
     if (it->mask) {
         put(b, it->mask->outside, 1);
@@ -182,7 +189,7 @@ static void put_extra(save *s, const layer_item *it) {
 
 bool iem_encode(const ie_doc *d, ie_buf *out) {
     const ie_space *sp = d->space;
-    save s = { sp, (int32_t *)calloc((size_t)sp->n, sizeof(int32_t)), out, 0, NULL, true };
+    save s = { sp, (int32_t *)calloc((size_t)sp->n, sizeof(int32_t)), out, 0, NULL, true, 0 };
     if (d->fmt == IE_FMT_RGBA32F) s.mix = (uint8_t *)malloc((size_t)MIX_ROW * IE_TILE_SIZE);
     int32_t *order = (int32_t *)malloc((size_t)sp->n * sizeof(int32_t));
     if (!s.index || !order || (d->fmt == IE_FMT_RGBA32F && !s.mix)) {
@@ -219,7 +226,15 @@ bool iem_encode(const ie_doc *d, ie_buf *out) {
     for (int i = 0; i < d->list.count; i++)
         newer = newer ||
                 (d->list.items[i].kind == IE_LAYER_ADJUST && d->list.items[i].props.adjust.type > IE_ADJUST_POSTERIZE);
-    const uint32_t version = newer                                                        ? 5
+    bool rich = false; /* a text with more than a name, a size and a colour */
+    for (int i = 0; i < d->list.count && !rich; i++) {
+        bool failed = false;
+        char *more = d->list.items[i].text ? ie_text_write(&d->list.items[i].text->t, &failed) : NULL;
+        rich = more || failed;
+        free(more);
+    }
+    const uint32_t version = rich                                                         ? 6
+                             : newer                                                      ? 5
                              : d->fmt == IE_FMT_RGBA32F || icc                            ? 4
                              : d->fmt == IE_FMT_RGBA16 || d->srgb_mix || doc_has_clips(d) ? 3
                              : plain                                                      ? 1
@@ -227,6 +242,7 @@ bool iem_encode(const ie_doc *d, ie_buf *out) {
     const size_t start = out->len;
     ie_buf_append(out, MAGIC, 8);
     put(out, version, 4);
+    s.version = version;
     put(out, 0, 4); /* CRC, filled in below */
     put(out, (uint32_t)count, 4);
     put(out, (uint32_t)sp->v[sp->root].level, 4);
@@ -384,6 +400,20 @@ static const char *get_extra(reader *r, ie_doc *d, uint32_t nodes, uint32_t vers
         if (rgb) memcpy(t->rgb, rgb, 3);
         get_str(r, t->font, sizeof t->font);
         get_str(r, t->text, sizeof t->text);
+        if (version >= 6) {
+            const size_t n = (size_t)get(r, 2);
+            const uint8_t *raw = take(r, n);
+            char *rich = n && raw ? (char *)malloc(n + 1) : NULL;
+            if (rich) {
+                memcpy(rich, raw, n);
+                rich[n] = 0;
+                if (!ie_text_read(rich, t)) r->bad = true;
+                free(rich);
+            } else if (n && raw) {
+                free(t);
+                return MEMORY;
+            }
+        }
         const char *why = r->bad || node >= nodes ? DAMAGED : NULL;
         if (!why) {
             ie_doc_hold(d, (int32_t)node);
@@ -407,7 +437,7 @@ static const char *get_extra(reader *r, ie_doc *d, uint32_t nodes, uint32_t vers
 ie_doc *iem_decode(const uint8_t *data, size_t len, bool *simplified, char *err, size_t errlen) {
     reader r = { data + 8, data + len, false };
     const uint32_t version = (uint32_t)get(&r, 4);
-    if (version < 1 || version > 5)
+    if (version < 1 || version > 6)
         return fail(NULL, err, errlen, "This project was made by a newer version of the editor.");
     if (get(&r, 4) != ie_io_crc32(data + 16, len - 16)) return fail(NULL, err, errlen, DAMAGED);
     const uint32_t nodes = (uint32_t)get(&r, 4);
