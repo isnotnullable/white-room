@@ -40,6 +40,13 @@ static int processors(void) { return (int)sysconf(_SC_NPROCESSORS_ONLN); }
 
 #define MOST 15 /* helpers */
 
+#if defined(_MSC_VER)
+static __declspec(thread) bool g_alone;
+#else
+static _Thread_local bool g_alone;
+#endif
+void ie_parallel_alone(void) { g_alone = true; }
+
 static lock g_owner = LOCK_START; /* held by the one caller that has the helpers */
 static lock g_lock = LOCK_START;  /* for all below, but not `next` */
 static wake g_start = SIGNAL_START, g_end = SIGNAL_START;
@@ -98,7 +105,7 @@ static void start_one(void) {
 
 void ie_parallel(int count, ie_parallel_fn work, void *user) {
     /* Another thread has the helpers, or this is a piece of a larger job. */
-    if (count < 2 || !take_free(&g_owner)) {
+    if (count < 2 || g_alone || !take_free(&g_owner)) {
         for (int i = 0; i < count; i++) work(user, i);
         return;
     }

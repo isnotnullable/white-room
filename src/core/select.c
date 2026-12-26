@@ -291,7 +291,7 @@ bool ie_doc_select_rect(ie_doc *d, double x0, double y0, double x1, double y1, i
     return ie_doc_select_polygon(d, p, 4, op);
 }
 
-bool ie_doc_select_ellipse(ie_doc *d, double x0, double y0, double x1, double y1, ie_sel_op op) {
+bool doc_do_select_ellipse(ie_doc *d, double x0, double y0, double x1, double y1, ie_sel_op op) {
     if (!ready(d)) return false;
     const double cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = fabs(x1 - x0) / 2, ry = fabs(y1 - y0) / 2;
     if (!(rx < 1e7 && ry < 1e7 && fabs(cx) < 1e7 && fabs(cy) < 1e7)) return false;
@@ -339,7 +339,7 @@ static int by_top(const void *a, const void *b) {
 }
 
 /* Areas the outline goes around at least once count as inside. */
-bool ie_doc_select_polygon(ie_doc *d, const double *xy, int n, ie_sel_op op) {
+bool doc_do_select_polygon(ie_doc *d, const double *xy, int n, ie_sel_op op) {
     if (n < 3 || !ready(d)) return false;
     for (int i = 0; i < n * 2; i++)
         if (!(fabs(xy[i]) < 1e7)) return false;
@@ -468,7 +468,7 @@ static bool space_similar(ie_doc *d, int x, int y, int tolerance, bool connected
     return space_combine(d, s, op, "Select similar");
 }
 
-bool ie_doc_select_similar(ie_doc *d, int x, int y, int tolerance, bool connected, bool whole_picture, ie_sel_op op) {
+bool doc_do_select_similar(ie_doc *d, int x, int y, int tolerance, bool connected, bool whole_picture, ie_sel_op op) {
     if (d->space) return space_similar(d, x, y, tolerance, connected, whole_picture, op);
     if (d->wrap) {
         x = (int)ie_floormod(x, d->w);
@@ -507,7 +507,7 @@ bool ie_doc_selection_flat(const ie_doc *d, uint8_t *cover) {
     return true;
 }
 
-bool ie_doc_select_layer(ie_doc *d, int i, ie_sel_op op) {
+bool doc_do_select_layer(ie_doc *d, int i, ie_sel_op op) {
     if (i < 0 || i >= d->list.count || !ready(d)) return false;
     if (d->space) return space_combine(d, space_alpha(d, d->list.items[i].px), op, "Select layer");
     uint8_t *cov = new_cover(d);
@@ -529,7 +529,7 @@ bool ie_doc_select_layer(ie_doc *d, int i, ie_sel_op op) {
 
 /* ---- changing the selection ---- */
 
-bool ie_doc_select_all(ie_doc *d) {
+bool doc_do_select_all(ie_doc *d) {
     if (d->space) {
         layer_px *s = ready(d) ? doc_px_new(IE_FMT_A8) : NULL;
         if (!s) return false;
@@ -542,9 +542,9 @@ bool ie_doc_select_all(ie_doc *d) {
     return set_selection(d, cov, "Select all");
 }
 
-bool ie_doc_select_none(ie_doc *d) { return ready(d) && set_selection(d, NULL, "Select none"); }
+bool doc_do_select_none(ie_doc *d) { return ready(d) && set_selection(d, NULL, "Select none"); }
 
-bool ie_doc_select_invert(ie_doc *d) {
+bool doc_do_select_invert(ie_doc *d) {
     if (!d->sel) return ie_doc_select_all(d);
     if (d->space) {
         layer_px *s = ready(d) ? space_inverse(d, d->sel) : NULL;
@@ -612,7 +612,7 @@ static void edt_cycle(float *f, float *out, int n, int *v, float *z, bool wrap) 
     memmove(out, out + n, (size_t)n * sizeof *out);
 }
 
-bool ie_doc_select_grow(ie_doc *d, int px) {
+bool doc_do_select_grow(ie_doc *d, int px) {
     if (!d->sel || px == 0 || !ready(d)) return false;
     const bool grow = px > 0;
     const int r = abs(px) > 2000 ? 2000 : abs(px);
@@ -682,7 +682,7 @@ static void box_line(const uint8_t *in, uint8_t *out, int n, int r, bool wrap) {
     }
 }
 
-bool ie_doc_select_feather(ie_doc *d, float radius) {
+bool doc_do_select_feather(ie_doc *d, float radius) {
     if (!d->sel || !(radius >= 0.5f) || !ready(d)) return false;
     if (radius > 1000) radius = 1000;
     if (d->space) return space_reshape(d, 0, radius, "Feather selection");
@@ -777,7 +777,7 @@ static bool clear_px(ie_doc *d, layer_px *px, bool mask) {
     return c.ok;
 }
 
-bool ie_doc_clear_selected(ie_doc *d) {
+bool doc_do_clear_selected(ie_doc *d) {
     if (!ready(d)) return false;
     ie_target target;
     layer_px *px = doc_target_px(d, &target);
@@ -934,7 +934,7 @@ void *ie_doc_copy_selected_px(ie_doc *d, bool whole_picture, ie_format fmt, int 
     return out;
 }
 
-bool ie_doc_layer_from_selected(ie_doc *d, bool cut) {
+bool doc_do_layer_from_selected(ie_doc *d, bool cut) {
     int x, y, w, h;
     const int a = d->list.active, base = ie_doc_clip_base(d, a);
     const int at = a < 0 ? 0 : doc_clip_top(d, base < 0 ? a : base) + 1; /* above what is clipped */

@@ -39,6 +39,9 @@ struct ie_undo {
     uint64_t next_id; /* ids handed out so far */
     uint64_t base_id; /* state before steps[0] */
     ie_undo_tile_fn on_tile;
+    ie_undo_fn on_step;
+    void *on_step_user;
+    uint64_t commits;
     void *on_tile_user;
 };
 
@@ -171,7 +174,9 @@ static void end_with(ie_undo *u, uint64_t id) {
     u->steps[u->count++] = u->open;
     u->done = u->count;
     memset(&u->open, 0, sizeof u->open);
+    u->commits++;
     trim(u);
+    if (u->on_step) u->on_step(IE_UNDO_RECORDED, u->steps[u->done - 1].label, u->on_step_user);
 }
 
 void ie_undo_end(ie_undo *u) { end_with(u, ++u->next_id); }
@@ -235,6 +240,7 @@ bool ie_undo_record_command(ie_undo *u, const ie_undo_command *cmd, void *data) 
 bool ie_undo_undo(ie_undo *u) {
     if (u->in_txn || u->done == 0) return false;
     revert_txn(u, &u->steps[--u->done]);
+    if (u->on_step) u->on_step(IE_UNDO_UNDONE, NULL, u->on_step_user);
     return true;
 }
 
@@ -248,9 +254,49 @@ bool ie_undo_redo(ie_undo *u) {
         else
             e->u.c.cmd.apply(e->u.c.data);
     }
+    if (u->on_step) u->on_step(IE_UNDO_REDONE, NULL, u->on_step_user);
     return true;
 }
 
 size_t ie_undo_depth(const ie_undo *u) { return u->done; }
 size_t ie_undo_redo_depth(const ie_undo *u) { return u->count - u->done; }
 const char *ie_undo_label(const ie_undo *u) { return u->done ? u->steps[u->done - 1].label : NULL; }
+
+uint64_t ie_undo_commits(const ie_undo *u) { return u->commits; }
+
+void ie_undo_set_listener(ie_undo *u, ie_undo_fn fn, void *user) {
+    u->on_step = fn;
+    u->on_step_user = user;
+}
+
+/* Reverting goes through the entries backwards and redoing forwards, so the
+ * entries of several steps in a row work as those of one. */
+void ie_undo_group(ie_undo *u, size_t n, const char *label) {
+    if (n > u->done) n = u->done;
+    if (u->in_txn || !n) return;
+    const size_t first = u->done - n;
+    txn *into = &u->steps[first];
+    size_t total = 0;
+    for (size_t i = first; i < u->done; i++) total += u->steps[i].count;
+    entry *e = (entry *)realloc(into->entries, (total ? total : 1) * sizeof *e);
+    if (!e) return; /* they stay separate */
+    into->entries = e;
+    into->cap = total;
+    for (size_t i = first + 1; i < u->done; i++) {
+        txn *t = &u->steps[i];
+        memcpy(into->entries + into->count, t->entries, t->count * sizeof *e);
+        into->count += t->count;
+        into->bytes += t->bytes;
+        into->id = t->id;
+        free(t->entries);
+        free(t->label);
+    }
+    char *name = dup_str(label);
+    if (name) {
+        free(into->label);
+        into->label = name;
+    }
+    memmove(u->steps + first + 1, u->steps + u->done, (u->count - u->done) * sizeof *into);
+    u->count -= n - 1;
+    u->done = first + 1;
+}

@@ -7,6 +7,7 @@
  * thread puts into a copy of the layer that is shown in its place. */
 #include "effects.h"
 #include "infinite.h"
+#include "ie/ie_platform.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -43,6 +44,7 @@ struct ie_fx {
     int n, shown;
     bool original;
     const char *label;
+    ie_effect effect;
 };
 
 /* ---- tiles in a grid ---- */
@@ -254,6 +256,7 @@ static int by_far(const void *a, const void *b) {
 }
 
 bool ie_fx_start(ie_fx *s, const ie_effect *e, double x, double y) {
+    s->effect = ie_effect_clean(e);
     if (!s->d) return false;
     const double area[4] = { (double)s->area.x0, (double)s->area.y0, (double)s->area.x1, (double)s->area.y1 };
     fx_plan_make(&s->plan, &s->src, e, area);
@@ -488,7 +491,7 @@ bool ie_fx_show(ie_fx *s, int i) {
     return true;
 }
 
-bool ie_fx_apply(ie_fx *s) {
+bool doc_do_fx_apply(ie_fx *s) {
     ie_doc *d = s->d;
     if (!d || d->fx != s || s->shown != s->n) {
         ie_fx_cancel(s);
@@ -524,10 +527,30 @@ bool ie_fx_apply(ie_fx *s) {
     return ok;
 }
 
+bool doc_fx_about(const ie_fx *s, ie_doc **d, ie_effect *e) {
+    *d = s->d;
+    *e = s->effect;
+    return s->d != NULL;
+}
+
+typedef struct fx_all {
+    ie_fx *s;
+    uint8_t *done;
+} fx_all;
+
+static void fx_one(void *user, int i) {
+    fx_all *a = (fx_all *)user;
+    a->done[i] = ie_fx_piece(a->s, i);
+}
+
 bool ie_doc_effect(ie_doc *d, const ie_effect *e) {
     ie_fx *s = ie_fx_begin(d);
     bool ok = s && ie_fx_start(s, e, 0, 0);
-    for (int i = 0; ok && i < s->n; i++) ok = ie_fx_piece(s, i) && ie_fx_show(s, i);
+    fx_all all = { s, ok ? (uint8_t *)calloc((size_t)s->n + 1, 1) : NULL };
+    ok = ok && all.done;
+    if (ok) ie_parallel(s->n, fx_one, &all);
+    for (int i = 0; ok && i < s->n; i++) ok = all.done[i] && ie_fx_show(s, i);
+    free(all.done);
     if (ok) return ie_fx_apply(s);
     ie_fx_cancel(s);
     return false;

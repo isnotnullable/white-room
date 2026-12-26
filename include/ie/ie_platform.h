@@ -30,6 +30,10 @@ void ie_lock_drop(ie_lock *l, bool remove); /* NULL-safe */
  * returns when all are done. The calls must not depend on each other. */
 typedef void (*ie_parallel_fn)(void *user, int i);
 void ie_parallel(int count, ie_parallel_fn work, void *user);
+/* From now on the calling thread does its ie_parallel work by itself and leaves
+ * the other processors free. For work in the background that must not slow the
+ * window down. */
+void ie_parallel_alone(void);
 
 void ie_sleep_ms(unsigned ms);
 /* UTF-8 path of the running program. */
