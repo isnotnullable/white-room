@@ -459,7 +459,7 @@ bool doc_compose_part(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_ch
         c.style[i] = NULL;
         /* Groups let every channel through; what is inside them counts. */
         if (!shown(it) || (it->kind != IE_LAYER_GROUP && ie_doc_layer_channel(d, i) != ch)) continue;
-        const bool gone = d->lift_on && !d->lift_sel && i >= d->lift_lo && i <= d->lift_hi;
+        const bool gone = d->lift_on && !d->lift_sel && d->lifted[i];
         if (it->kind == IE_LAYER_ADJUST) {
             if (!gone) c.adj[i] = prog_for(d, &it->props.adjust);
         } else if (!gone) {
@@ -474,7 +474,7 @@ bool doc_compose_part(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_ch
     for (int i = lo; i < hi && !d->space; i++) {
         const layer_item *it = &d->list.items[i];
         if (!shown(it) || !doc_styled(it) || ie_doc_layer_channel(d, i) != ch) continue;
-        if (d->lift_on && !d->lift_sel && i >= d->lift_lo && i <= d->lift_hi) continue;
+        if (d->lift_on && !d->lift_sel && d->lifted[i]) continue;
         if (!near_pixels(d, it, k, ie_style_reach(&it->props.style) + 1)) continue;
         styles.entry[styles.n++] = i;
         any = true;

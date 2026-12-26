@@ -65,6 +65,13 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    paste as layers too. Edit > Settings can keep the clipboard to White Room.
    Edit > Paste as new image (Ctrl+Shift+V) makes an image of its own instead,
    as large as what was copied. Copied files open as if you had chosen them.
+   To line things up: show rulers (Ctrl+R), drag a guide out of one and, with
+   Move, drag it back to remove it. Ctrl+' shows a grid. Layers, selections,
+   the crop box and shapes snap to guides, the grid, the canvas and other
+   layers; hold Ctrl during a drag to place freely. View > Guides, grid and
+   snapping sets the rest. Several layers: Ctrl or Shift+click them in the list,
+   or Ctrl+click and Ctrl+Shift+click with Move. They move, transform, hide,
+   duplicate, delete and group (Ctrl+G) together.
 8. Resize and turn a layer or a selection with Transform (T). Then try Skew,
    Distort, Perspective and Warp in the tool's options; in Free, Ctrl+drag a
    corner to distort it or a side to skew it. Enter applies, Esc goes back.
@@ -245,6 +252,9 @@ File > New offers three, and the Image menu changes an open image.
 
 ## Known limits
 
+- Infinite canvases have no rulers, guides, grid or snapping.
+- With several layers picked, whole layers move even with a selection, and
+  painting, opacity, blend mode and effects apply to the active layer only.
 - Crop, Image size, Canvas size, Crop to selection and turning the whole image
   are off on an infinite canvas, because it has no size and no edges. Turn or
   flip single layers instead, and use a selection or a mask to cut things out.

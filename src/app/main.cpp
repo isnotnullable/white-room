@@ -36,6 +36,7 @@
 #  include "mobile.h"
 #  include "phone_files.h"
 #endif
+#include "ie/ie_layout.h"
 #include "ie/ie_doc.h"
 #include "ie/ie_examples.h"
 #include "ie/ie_io.h"
@@ -577,7 +578,7 @@ static bool add_doc(App *a, ie_doc *d, const char *path) {
     t->number = free_number(a, at);
     t->kept = kept;
     t->material = matws_is_open(a->material) && ie_doc_mode(d) != IE_CANVAS_INFINITE;
-    t->material = t->material || ie_doc_attachment_count(d) > 0;
+    t->material = t->material || ie_doc_extras_besides_guides(d) > 0;
     t->fit_wanted = ie_doc_mode(d) != IE_CANVAS_INFINITE;
     t->place = canvas_get_place(a->view);
     bring_back(a, at);
@@ -1605,6 +1606,10 @@ static void handle_event(App *a, const SDL_Event *e) {
             !ed_covers(e->button.x, e->button.y) && !style_ui_covers(e->button.x, e->button.y) && !a->popup_open &&
             a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE)
             canvas_press(a, &e->button, e->button.which == SDL_PEN_MOUSEID ? a->pen_pressure : 1.0f);
+        else if (e->button.button == SDL_BUTTON_LEFT && !io.WantCaptureMouse && !a->popup_open && !a->panning &&
+                 a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE && !ie_doc_in_stroke(a->doc) &&
+                 !ed_wants_clicks())
+            ed_ruler_press(a->ed, e->button.x, e->button.y);
         break;
     case SDL_EVENT_MOUSE_MOTION: {
         const float k = density(a);
@@ -1743,14 +1748,19 @@ static void menus(App *a) {
     if (ImGui::BeginMenu("Layer", idle)) {
         const int i = ie_doc_active(a->doc), n = ie_doc_layer_count(a->doc);
         if (ImGui::MenuItem("New layer", KEY_CTRL "+Shift+N")) add_layer(a);
+        const int picked = ie_doc_picked_count(a->doc);
         if (ImGui::MenuItem("Duplicate")) {
             ed_settle(a->ed);
-            ie_doc_duplicate_layer(a->doc, i);
+            ie_doc_duplicate_picked(a->doc);
         }
         if (ImGui::MenuItem("Merge down", NULL, false, i > 0 && ie_doc_layer(a->doc, i - 1)->visible)) merge_down(a, i);
         if (ImGui::MenuItem("Delete", NULL, false, n > 1)) {
             ed_settle(a->ed);
-            ie_doc_delete_layer(a->doc, i);
+            ie_doc_delete_picked(a->doc);
+        }
+        if (ImGui::MenuItem("Group the picked layers", KEY_CTRL "+G", false, picked > 1)) {
+            ed_settle(a->ed);
+            ie_doc_group_picked(a->doc, "Group");
         }
         if (ImGui::MenuItem("Layer effects...", NULL, false, style_ui_possible(a->doc))) {
             ed_settle(a->ed);
@@ -1951,8 +1961,8 @@ static void layer_panel(App *a) {
     ImGui::SetItemTooltip("Shadows, glows, outline and bevel that stay editable");
     ImGui::PopStyleVar();
     switch (act_on) {
-    case DO_DUP: ie_doc_duplicate_layer(d, act); break;
-    case DO_DEL: ie_doc_delete_layer(d, act); break;
+    case DO_DUP: ie_doc_duplicate_picked(d); break;
+    case DO_DEL: ie_doc_delete_picked(d); break;
     case DO_UP: ie_doc_move_layer_step(d, act, true); break;
     case DO_DOWN: ie_doc_move_layer_step(d, act, false); break;
     case DO_MERGE: merge_down(a, act); break;
@@ -1970,8 +1980,12 @@ static void layer_panel(App *a) {
             ie_layer_props q = *ie_doc_layer(d, i);
             ImGui::PushID(i);
             ed_row_begin(a->ed, i);
-            if (ImGui::Checkbox("##visible", &q.visible))
-                ie_doc_set_props(d, i, &q, q.visible ? "Show layer" : "Hide layer");
+            if (ImGui::Checkbox("##visible", &q.visible)) {
+                if (ie_doc_picked_count(d) > 1 && ie_doc_layer_picked(d, i))
+                    ie_doc_show_picked(d, q.visible);
+                else
+                    ie_doc_set_props(d, i, &q, q.visible ? "Show layer" : "Hide layer");
+            }
             ImGui::SetItemTooltip("Show or hide this layer");
             ImGui::SameLine();
             if (a->rename == i) {
@@ -1993,18 +2007,25 @@ static void layer_panel(App *a) {
             } else {
                 char row[IE_LAYER_NAME_MAX + 8];
                 SDL_snprintf(row, sizeof row, "%s###row", q.name);
-                if (ImGui::Selectable(row, i == ie_doc_active(d),
+                if (ImGui::Selectable(row, ie_doc_layer_picked(d, i),
                                       ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap)) {
-                    ie_doc_set_active(d, i);
-                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    const SDL_Keymod mod = SDL_GetModState();
+                    const bool ctrl = (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+                    if (ctrl)
+                        ie_doc_pick_layer(d, i, !ie_doc_layer_picked(d, i));
+                    else if (mod & SDL_KMOD_SHIFT)
+                        ie_doc_pick_range(d, i);
+                    else
+                        ie_doc_set_active(d, i);
+                    if (!ctrl && !(mod & SDL_KMOD_SHIFT) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                         a->rename = i;
                         a->rename_focus = true;
                         SDL_strlcpy(a->rename_text, q.name, sizeof a->rename_text);
                     }
                 }
                 const char *recipe = ie_doc_layer_recipe(d, i);
-                ImGui::SetItemTooltip("%s%sDouble-click to rename", recipe ? ai_ui_recipe_text(recipe) : "",
-                                      recipe ? "\n" : "");
+                ImGui::SetItemTooltip("%s%sDouble-click to rename. " KEY_CTRL " or Shift+click picks several.",
+                                      recipe ? ai_ui_recipe_text(recipe) : "", recipe ? "\n" : "");
                 ed_row_end(a->ed, i);
             }
             ImGui::PopID();
@@ -2349,10 +2370,14 @@ static void popups(App *a) {
 }
 
 static void set_cursor(App *a, bool over) {
-    static SDL_Cursor *cur[4];
+    static SDL_Cursor *cur[5];
     ImGuiIO &io = ImGui::GetIO();
     int want = 0;
     if (over || a->panning) want = (a->panning || a->space || a->tool == TOOL_PAN) ? 2 : 1;
+    if (want == 1) {
+        const int guide = ed_over_guide(a->ed, a->mx, a->my);
+        if (guide) want = guide == 1 ? 3 : 4;
+    }
     if (want)
         io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     else
@@ -2363,6 +2388,8 @@ static void set_cursor(App *a, bool over) {
         cur[0] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_DEFAULT);
         cur[1] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_CROSSHAIR);
         cur[2] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_MOVE);
+        cur[3] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_EW_RESIZE);
+        cur[4] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_NS_RESIZE);
     }
     if (cur[want]) SDL_SetCursor(cur[want]);
 }
@@ -2757,6 +2784,13 @@ static bool frame(App *a, bool show = true) {
         a->fit_wanted = true;
     }
     a->area.w = SDL_max(1.0f, a->area.w * share - (share < 1.0f ? gap : 0));
+    const float ruler = ed_ruler_size(a->ed);
+    if (ruler > 0 && a->area.w > ruler * 4 && a->area.h > ruler * 4) {
+        a->area.x += ruler;
+        a->area.y += ruler;
+        a->area.w -= ruler;
+        a->area.h -= ruler;
+    }
     /* The view follows the active layer: a normal layer shows the normal map. */
     const ie_layer_props *active = ie_doc_layer(a->doc, ie_doc_active(a->doc));
     if (active) ie_doc_set_view_channel(a->doc, ie_doc_layer_channel(a->doc, ie_doc_active(a->doc)));

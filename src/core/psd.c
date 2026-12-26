@@ -2,6 +2,7 @@
 /* PSD and PSB documents. Source: Adobe's published "Photoshop File Formats
  * Specification" (2019). Layers, groups, masks and the simple adjustments are
  * kept; what the editor has no equivalent for is reported. */
+#include "ie/ie_layout.h"
 #include "formats.h"
 #include "deflate.h"
 #include "ie/ie_edit.h"
@@ -913,6 +914,8 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
     rd icc = { NULL, NULL, false };
     double dpi = 0;
     bool real = true; /* does the file hold the picture as a whole? */
+    ie_guide guides[IE_MAX_GUIDES];
+    int nguides = 0;
     for (rd res = part(&r, u32(&r)); left_of(&res) >= 12;) {
         take(&res, 4);
         const unsigned id = u16(&res);
@@ -922,10 +925,16 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
         if (n & 1) take(&res, 1);
         if (id == 1039) icc = b;
         if (id >= 2000 && id < 2998) *simplified = true; /* saved paths */
-        if (id == 1032) {
+        if (id == 1032) {                                /* grid and guides; positions are 1/32 pixels */
             take(&b, 12);
-            if (u32(&b)) *simplified = true;
-        } /* guides */
+            const uint32_t count = u32(&b);
+            if (count > IE_MAX_GUIDES) *simplified = true;
+            for (uint32_t g = 0; g < count && nguides < IE_MAX_GUIDES && left_of(&b) >= 5; g++) {
+                const int32_t at = (int32_t)u32(&b);
+                const bool across = u8(&b) != 0; /* 1 = a horizontal line */
+                guides[nguides++] = (ie_guide){ !across, at / 32.0 };
+            }
+        }
         if (id == 1005) { /* always per inch; the unit is for display */
             rd q = b;
             const double v = u32(&q) / 65536.0;
@@ -1032,6 +1041,7 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
     if (d) {
         (void)ie_doc_load_profile(d, profile);
         ie_doc_set_dpi(d, dpi);
+        (void)ie_doc_load_guides(d, guides, nguides);
         ie_doc_mark_saved(d);
     }
     ie_profile_unref(profile);
@@ -1390,7 +1400,7 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
     memset(&light, 0, sizeof light);
     if (real && !fmt_light_open(&light, ie_doc_profile(d))) return false;
     const int channels = alpha ? 4 : 3;
-    *whole = ie_doc_attachment_count(d) == 0 && !ie_doc_local_only(d);
+    *whole = ie_doc_extras_besides_guides(d) == 0 && !ie_doc_local_only(d);
 
     ie_buf_append(out, "8BPS\0\1\0\0\0\0\0\0", 12);
     w16(out, (unsigned)channels);
@@ -1410,6 +1420,24 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
         w32(out, dpi);
         w16(out, 1);
         w16(out, 1);
+    }
+    ie_guide guides[IE_MAX_GUIDES];
+    const int nguides = ie_doc_guides(d, guides, IE_MAX_GUIDES);
+    if (nguides) {
+        wstr(out, "8BIM");
+        w16(out, 1032);
+        w16(out, 0);
+        const uint32_t size = 16 + 5 * (uint32_t)nguides;
+        w32(out, size);
+        w32(out, 1);       /* version */
+        w32(out, 18 * 32); /* grid spacing, across and down */
+        w32(out, 18 * 32);
+        w32(out, (uint32_t)nguides);
+        for (int i = 0; i < nguides; i++) {
+            w32(out, (uint32_t)(int32_t)lrint(guides[i].at * 32.0));
+            w8(out, guides[i].vertical ? 0 : 1);
+        }
+        if (size & 1) w8(out, 0);
     }
     size_t iccn = 0;
     const void *icc = ie_profile_bytes(real ? light.icc : ie_doc_profile(d), &iccn);

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "ie/ie_layout.h"
 #include "ai_ui.h"
 #include "theme.h"
 
@@ -599,7 +600,7 @@ static void note(const char *text) { SDL_strlcpy(g.note, text, sizeof g.note); }
 static bool is_material(const ie_doc *d) {
     for (int c = IE_CH_COLOUR + 1; c < IE_CH_COUNT; c++)
         if (ie_material_has_channel(d, (ie_channel)c)) return true;
-    return ie_doc_attachment_count(d) > 0;
+    return ie_doc_extras_besides_guides(d) > 0;
 }
 
 /* The channels that go through the model, one bit each. The rest hold numbers,

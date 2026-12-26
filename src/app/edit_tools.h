@@ -71,6 +71,12 @@ bool ed_pending(const Editor *e);
 bool ed_has_texture(const Editor *e);
 
 /* Pointer input in window coordinates. */
+/* The rulers. ed_ruler_press starts a new guide from one, and dragging it goes
+ * on like any drag of the editor; false when (x, y) is not on a ruler. */
+bool ed_ruler_press(Editor *e, float x, float y);
+float ed_ruler_size(const Editor *e); /* 0 when there are none */
+/* Would a press here take hold of a guide? 1 a vertical one, 2 a horizontal one, 0 no. */
+int ed_over_guide(const Editor *e, float x, float y);
 void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure);
 void ed_motion(Editor *e, float x, float y, SDL_Keymod mod);
 void ed_release(Editor *e);
