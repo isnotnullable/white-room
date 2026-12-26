@@ -1,11 +1,18 @@
 name: ci
+# Every change is checked on the other systems. Mac machines are scarce, so
+# those run once a week on main, or when started by hand from the Actions page.
 on:
   push:
+    branches: [main]
   pull_request:
+  schedule:
+    - cron: '17 5 * * 1'   # Mondays, 05:17 UTC
+  workflow_dispatch:
 
-# Only the newest state of a branch is worth a place in the queue.
+# Only the newest state of a branch is worth a place in the queue. A weekly or
+# hand-started run has a group of its own, so nothing cancels it.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -13,7 +20,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-15, macos-15-intel]
+        os: >-
+          ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+              && '["macos-15", "macos-15-intel"]' || '["ubuntu-24.04", "windows-2022"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -91,6 +100,7 @@ jobs:
           if-no-files-found: error
 
   sanitizers:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

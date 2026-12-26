@@ -9,7 +9,8 @@
 
 typedef struct job {
     ie_job_id id;
-    bool ok;
+    bool ok, more; /* more: step() has not finished */
+    float progress;
     ip_output out;
     ie_image_view view[IP_MAX_OUT];
     char err[512];
@@ -138,6 +139,17 @@ static bool estimate(void *p, const ie_infer_request *q, ie_cost_estimate *out) 
     return !g_desc->estimate || g_desc->estimate(((session *)p)->model, q, out);
 }
 
+static void show(job *j) { /* what the job has made, as the interface gives it */
+    for (uint32_t i = 0; i < j->out.count; i++) {
+        const ie_image *im = &j->out.image[i];
+        j->view[i].width = im->w;
+        j->view[i].height = im->h;
+        j->view[i].stride = im->w * 4;
+        j->view[i].format = IE_FMT_RGBA8;
+        j->view[i].data = im->px;
+    }
+}
+
 static ie_job_id submit(void *p, const ie_infer_request *q) {
     session *s = (session *)p;
     job *j = NULL;
@@ -153,14 +165,8 @@ static ie_job_id submit(void *p, const ie_infer_request *q) {
         return 0;
     j->id = ++s->next;
     j->ok = g_desc->run(s->model, s->state, q, &j->out, j->err, sizeof j->err);
-    for (uint32_t i = 0; i < j->out.count; i++) {
-        const ie_image *im = &j->out.image[i];
-        j->view[i].width = im->w;
-        j->view[i].height = im->h;
-        j->view[i].stride = im->w * 4;
-        j->view[i].format = IE_FMT_RGBA8;
-        j->view[i].data = im->px;
-    }
+    j->more = j->ok && g_desc->step && !j->out.count;
+    show(j);
     return j->id;
 }
 
@@ -174,11 +180,18 @@ static job *find(void *p, ie_job_id id) {
 static bool poll(void *p, ie_job_id id, ie_job_status *st) {
     job *j = find(p, id);
     if (!j || !st || st->struct_size < sizeof *st) return false;
-    st->state = j->ok ? IE_JOB_DONE : IE_JOB_FAILED;
-    st->progress = j->ok ? 1.0f : 0.0f;
-    st->outputs = j->ok ? j->view : NULL;
-    st->channels = j->ok ? j->out.channel : NULL;
-    st->output_count = j->ok ? j->out.count : 0;
+    if (j->more) {
+        const int left = g_desc->step(((session *)p)->state, &j->out, &j->progress, j->err, sizeof j->err);
+        j->more = left == 1;
+        j->ok = left >= 0;
+        show(j);
+    }
+    const bool done = j->ok && !j->more;
+    st->state = j->more ? IE_JOB_RUNNING : done ? IE_JOB_DONE : IE_JOB_FAILED;
+    st->progress = done ? 1.0f : j->progress;
+    st->outputs = done ? j->view : NULL;
+    st->channels = done ? j->out.channel : NULL;
+    st->output_count = done ? j->out.count : 0;
     st->error = j->ok ? NULL : j->err;
     return true;
 }

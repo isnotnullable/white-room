@@ -269,7 +269,10 @@ typedef struct engine {
     OrtSession *decoder;
     OrtValue *seen[3];
     uint64_t seen_hash;
+    struct making *making; /* image from text: the picture being made */
 } engine;
+
+static void making_free(struct making *g);
 
 /* True when st is an error; copies its text and frees it. */
 static bool bad(const engine *e, OrtStatus *st, char *err, size_t errlen) {
@@ -415,6 +418,7 @@ static bool start_decoder(engine *e, char *err, size_t errlen) {
 static void close_model(void *state) {
     engine *e = (engine *)state;
     if (!e) return;
+    making_free(e->making);
     if (e->ort) {
         OrtAllocator *al = NULL;
         bad(e, e->ort->GetAllocatorWithDefaultOptions(&al), NULL, 0);
@@ -990,90 +994,141 @@ static bool encode_text(engine *e, const char *prompt, const char *unwanted, flo
     return ok;
 }
 
-static bool generate(engine *e, const ie_infer_request *q, ip_output *out, char *err, size_t errlen) {
-    int w, h;
-    df_size(q->input.width, q->input.height, &w, &h);
-    /* For tests and the curious: smaller and quicker, at a loss of quality. */
-    const int side = (int)ip_param_f(q, "size", 0.0f);
-    if (side >= 64 && side <= 2048) w = h = side / 8 * 8;
-    int steps = (int)ip_param_f(q, "steps", 25.0f);
-    steps = steps < 1 ? 1 : steps > DF_MAX_STEPS ? DF_MAX_STEPS : steps;
-    const float guidance = ip_param_f(q, "guidance", 8.0f);
-    const int lw = w / 8, lh = h / 8;
-    const size_t n = (size_t)lw * (size_t)lh * 4;
+/* A picture being made. It is done in turns, so that the editor hears how far
+ * it is: the words, loading the UNet, each step, then decoding. */
+typedef struct making making;
+struct making {
+    int turn, steps, w, h;
+    float guidance, time[DF_MAX_STEPS], sigma[DF_MAX_STEPS + 1], ids[6];
+    uint64_t seed;
+    char *prompt, *unwanted;
+    float *context[2], *pooled[2], *latent, *scaled, *noise, *other, *pix;
+};
 
-    float *context[2], *pooled[2];
+static void making_free(struct making *g) {
+    if (!g) return;
     for (int k = 0; k < 2; k++) {
-        context[k] = (float *)calloc((size_t)DF_TOKENS * CONTEXT_WIDTH, sizeof(float));
-        pooled[k] = (float *)calloc(WIDE2, sizeof(float));
+        free(g->context[k]);
+        free(g->pooled[k]);
     }
-    float *latent = (float *)malloc(n * sizeof(float)), *scaled = (float *)malloc(n * sizeof(float));
-    float *noise = (float *)malloc(n * sizeof(float)), *other = (float *)malloc(n * sizeof(float));
-    float *pix = (float *)malloc((size_t)w * (size_t)h * 3 * sizeof(float));
-    bool ok = context[0] && context[1] && pooled[0] && pooled[1] && latent && scaled && noise && other && pix;
-    if (!ok) snprintf(err, errlen, "Out of memory.");
-    ok = ok &&
-         encode_text(e, q->prompt ? q->prompt : "", ip_param(q, "negative_prompt", ""), context, pooled, err, errlen);
+    free(g->latent);
+    free(g->scaled);
+    free(g->noise);
+    free(g->other);
+    free(g->pix);
+    free(g->prompt);
+    free(g->unwanted);
+    free(g);
+}
 
-    float time[DF_MAX_STEPS], sigma[DF_MAX_STEPS + 1];
-    df_schedule(steps, time, sigma);
-    ok = ok && start_session(e, e->m->graph, true, err, errlen);
+static size_t latent_size(const making *g) { return (size_t)(g->w / 8) * (size_t)(g->h / 8) * 4; }
+
+static char *text_copy(const char *text) {
+    const size_t n = strlen(text) + 1;
+    char *c = (char *)malloc(n);
+    if (c) memcpy(c, text, n);
+    return c;
+}
+
+/* Takes down what the request asks for; the turns do the work. */
+static bool generate(engine *e, const ie_infer_request *q, char *err, size_t errlen) {
+    making_free(e->making);
+    making *g = e->making = (making *)calloc(1, sizeof *g);
+    bool ok = g != NULL;
     if (ok) {
-        df_noise(q->seed, latent, n);
-        const float first = sqrtf(sigma[0] * sigma[0] + 1.0f);
-        for (size_t i = 0; i < n; i++) latent[i] *= first;
+        df_size(q->input.width, q->input.height, &g->w, &g->h);
+        /* For tests and the curious: smaller and quicker, at a loss of quality. */
+        const int side = (int)ip_param_f(q, "size", 0.0f);
+        if (side >= 64 && side <= 2048) g->w = g->h = side / 8 * 8;
+        const int steps = (int)ip_param_f(q, "steps", 25.0f);
+        g->steps = steps < 1 ? 1 : steps > DF_MAX_STEPS ? DF_MAX_STEPS : steps;
+        g->guidance = ip_param_f(q, "guidance", 8.0f);
+        g->seed = q->seed;
+        g->prompt = text_copy(q->prompt ? q->prompt : "");
+        g->unwanted = text_copy(ip_param(q, "negative_prompt", ""));
+        const size_t n = latent_size(g);
+        for (int k = 0; k < 2; k++) {
+            g->context[k] = (float *)calloc((size_t)DF_TOKENS * CONTEXT_WIDTH, sizeof(float));
+            g->pooled[k] = (float *)calloc(WIDE2, sizeof(float));
+            ok = ok && g->context[k] && g->pooled[k];
+        }
+        g->latent = (float *)malloc(n * sizeof(float));
+        g->scaled = (float *)malloc(n * sizeof(float));
+        g->noise = (float *)malloc(n * sizeof(float));
+        g->other = (float *)malloc(n * sizeof(float));
+        g->pix = (float *)malloc((size_t)g->w * (size_t)g->h * 3 * sizeof(float));
+        ok = ok && g->prompt && g->unwanted && g->latent && g->scaled && g->noise && g->other && g->pix;
     }
-    float ids[6] = { (float)h, (float)w, 0.0f, 0.0f, (float)h, (float)w };
-    for (int s = 0; ok && s < steps; s++) {
-        const float shrink = 1.0f / sqrtf(sigma[s] * sigma[s] + 1.0f);
-        for (size_t i = 0; i < n; i++) scaled[i] = latent[i] * shrink;
+    if (!ok) snprintf(err, errlen, "Out of memory.");
+    return ok;
+}
+
+/* One turn of the picture: 1 = more to do, 0 = made, -1 = failed. */
+static int step(void *state, ip_output *out, float *progress, char *err, size_t errlen) {
+    engine *e = (engine *)state;
+    making *g = e->making;
+    if (!g) return -1;
+    const int lw = g->w / 8, lh = g->h / 8, turn = g->turn++;
+    const size_t n = latent_size(g);
+    const int turns = g->steps + 3;
+    *progress = (float)(turn + 1) / (float)turns;
+    if (turn == 0) return encode_text(e, g->prompt, g->unwanted, g->context, g->pooled, err, errlen) ? 1 : -1;
+    if (turn == 1) {
+        df_schedule(g->steps, g->time, g->sigma);
+        if (!start_session(e, e->m->graph, true, err, errlen)) return -1;
+        df_noise(g->seed, g->latent, n);
+        const float first = sqrtf(g->sigma[0] * g->sigma[0] + 1.0f);
+        for (size_t i = 0; i < n; i++) g->latent[i] *= first;
+        const float ids[6] = { (float)g->h, (float)g->w, 0.0f, 0.0f, (float)g->h, (float)g->w };
+        memcpy(g->ids, ids, sizeof ids);
+        return 1;
+    }
+    bool ok = true;
+    if (turn < g->steps + 2) {
+        const int s = turn - 2;
+        const float shrink = 1.0f / sqrtf(g->sigma[s] * g->sigma[s] + 1.0f);
+        for (size_t i = 0; i < n; i++) g->scaled[i] = g->latent[i] * shrink;
         for (int k = 0; ok && k < 2; k++) {
-            if (k == 1 && guidance == 1.0f) break; /* the unwanted one would count for nothing */
-            const tensor in[5] = { { "sample", scaled, { 1, 4, lh, lw }, 4, false },
-                                   { "timestep", &time[s], { 1 }, 1, false },
-                                   { "context", context[k], { 1, DF_TOKENS, CONTEXT_WIDTH }, 3, false },
-                                   { "pooled", pooled[k], { 1, WIDE2 }, 2, false },
-                                   { "time_ids", ids, { 6 }, 1, false } };
-            const tensor got = { "noise", k ? other : noise, { 1, 4, lh, lw }, 4, false };
+            if (k == 1 && g->guidance == 1.0f) break; /* the unwanted one would count for nothing */
+            const tensor in[5] = { { "sample", g->scaled, { 1, 4, lh, lw }, 4, false },
+                                   { "timestep", &g->time[s], { 1 }, 1, false },
+                                   { "context", g->context[k], { 1, DF_TOKENS, CONTEXT_WIDTH }, 3, false },
+                                   { "pooled", g->pooled[k], { 1, WIDE2 }, 2, false },
+                                   { "time_ids", g->ids, { 6 }, 1, false } };
+            const tensor got = { "noise", k ? g->other : g->noise, { 1, 4, lh, lw }, 4, false };
             ok = infer_or_retry(e, e->m->graph, in, 5, &got, 1, err, errlen);
         }
-        const float by = sigma[s + 1] - sigma[s];
+        const float by = g->sigma[s + 1] - g->sigma[s];
         for (size_t i = 0; ok && i < n; i++) {
-            const float eps = guidance == 1.0f ? noise[i] : other[i] + guidance * (noise[i] - other[i]);
-            latent[i] += by * eps;
+            const float eps = g->guidance == 1.0f ? g->noise[i]
+                                                  : g->other[i] + g->guidance * (g->noise[i] - g->other[i]);
+            g->latent[i] += by * eps;
         }
+        return ok ? 1 : -1;
     }
     end_session(e);
-
-    ok = ok && start_session(e, e->m->part_graph[PART_VAE], true, err, errlen);
+    ok = start_session(e, e->m->part_graph[PART_VAE], true, err, errlen);
     if (ok) {
-        for (size_t i = 0; i < n; i++) latent[i] /= 0.13025f; /* SDXL's scale of latents */
-        const tensor in = { "latent", latent, { 1, 4, lh, lw }, 4, false };
-        const tensor got = { "image", pix, { 1, 3, h, w }, 4, false };
+        for (size_t i = 0; i < n; i++) g->latent[i] /= 0.13025f; /* SDXL's scale of latents */
+        const tensor in = { "latent", g->latent, { 1, 4, lh, lw }, 4, false };
+        const tensor got = { "image", g->pix, { 1, 3, g->h, g->w }, 4, false };
         ok = infer_or_retry(e, e->m->part_graph[PART_VAE], &in, 1, &got, 1, err, errlen);
     }
     end_session(e);
     if (ok) {
-        ok = ie_image_alloc(&out->image[0], w, h);
+        ok = ie_image_alloc(&out->image[0], g->w, g->h);
         if (!ok) snprintf(err, errlen, "Out of memory.");
-        const size_t on = (size_t)w * (size_t)h;
+        const size_t on = (size_t)g->w * (size_t)g->h;
         for (size_t i = 0; ok && i < on; i++) {
             uint8_t *p = out->image[0].px + i * 4;
-            for (size_t c = 0; c < 3; c++) p[c] = to_byte((pix[c * on + i] + 1.0f) * 127.5f);
+            for (size_t c = 0; c < 3; c++) p[c] = to_byte((g->pix[c * on + i] + 1.0f) * 127.5f);
             p[3] = 255;
         }
         out->count = ok;
     }
-    for (int k = 0; k < 2; k++) {
-        free(context[k]);
-        free(pooled[k]);
-    }
-    free(latent);
-    free(scaled);
-    free(noise);
-    free(other);
-    free(pix);
-    return ok;
+    making_free(g);
+    e->making = NULL;
+    return ok ? 0 : -1;
 }
 
 static bool run(const char *id, void *state, const ie_infer_request *q, ip_output *out, char *err, size_t errlen) {
@@ -1082,7 +1137,7 @@ static bool run(const char *id, void *state, const ie_infer_request *q, ip_outpu
     const model *m = e->m;
     if (m->task == IE_TASK_PBR_MAPS) return run_pbr(e, q, out, err, errlen);
     if (m->task == IE_TASK_COLOURISE) return run_colourise(e, q, out, err, errlen);
-    if (m->task == IE_TASK_TEXT_TO_IMAGE) return generate(e, q, out, err, errlen);
+    if (m->task == IE_TASK_TEXT_TO_IMAGE) return generate(e, q, err, errlen);
     const ie_image in = ip_input(q);
     if (m->task == IE_TASK_SELECT) return select_object(e, q, &in, out, err, errlen);
     ie_image sent = { 0, 0, NULL }, wide = { 0, 0, NULL }, got = { 0, 0, NULL };
@@ -1215,7 +1270,6 @@ static bool run(const char *id, void *state, const ie_infer_request *q, ip_outpu
     return ok;
 }
 
-static const ip_plugin PLUGIN = {
-    "onnx-local", configure, model_count, model_info, open_model, close_model, NULL, run
-};
+static const ip_plugin PLUGIN = { "onnx-local", configure, model_count, model_info, open_model,
+                                  close_model,  NULL,      run,         step };
 IP_DEFINE_PLUGIN(PLUGIN)
