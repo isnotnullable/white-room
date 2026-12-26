@@ -1156,6 +1156,7 @@ bool ie_doc_stroke_end(ie_doc *d) {
         return false;
     }
     doc_stroke_free(d);
+    doc_filters_stroke_done(d);
     ie_undo_end(d->undo);
     return true;
 }
@@ -1164,6 +1165,7 @@ void ie_doc_stroke_cancel(ie_doc *d) {
     if (!d->stroke) return;
     doc_stroke_free(d);
     ie_undo_cancel(d->undo);
+    doc_filters_stroke_done(d);
 }
 
 /* ---- flood fill ---- */

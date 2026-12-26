@@ -124,6 +124,7 @@ ie_layer_props doc_clean_props(const ie_layer_props *in) {
     if ((int)p.blend < 0 || (int)p.blend >= IE_BLEND_COUNT) p.blend = IE_BLEND_NORMAL;
     p.adjust = ie_adjust_clean(&in->adjust);
     p.style = ie_style_clean(&in->style);
+    p.filters = ie_filters_clean(&in->filters);
     return p;
 }
 
@@ -157,15 +158,22 @@ static uint32_t next_version(ie_doc *d) {
     return d->tick;
 }
 
-/* How far around a change the layer effects can change the picture too. A
- * stroke only changes the effects of the layers that it paints on. */
+/* How far around a change the filters and layer effects can change the picture
+ * too, -1 for anywhere. A stroke only changes those of the layers that it
+ * paints on. */
 static int effects_reach(const ie_doc *d) {
     int most = 0;
     for (int i = 0; i < d->list.count; i++) {
         const layer_item *it = &d->list.items[i];
-        if (!doc_styled(it)) continue;
+        const bool styled = doc_styled(it), filtered = doc_has_filters(it);
+        if (!styled && !filtered) continue;
         if (d->stroke && !doc_stroke_changes(d, it->px) && !doc_stroke_changes(d, it->mask)) continue;
-        const int r = ie_style_reach(&it->props.style);
+        int r = styled ? ie_style_reach(&it->props.style) : 0;
+        if (filtered) {
+            const int f = doc_filters_reach(d, i);
+            if (f < 0) return -1;
+            r += f;
+        }
         if (r > most) most = r;
     }
     return most;
@@ -231,13 +239,19 @@ static void stale_around(ie_doc *d, int64_t tx, int64_t ty, tile_part p, int rea
 void doc_invalidate_tile(ie_doc *d, int64_t tx, int64_t ty) {
     const int reach = d->space ? 0 : effects_reach(d);
     const tile_part all = { 0, 0, IE_TILE_SIZE, IE_TILE_SIZE };
+    if (reach < 0) {
+        doc_invalidate_all(d);
+        return;
+    }
     stale_tile(d, tx, ty);
     if (reach) stale_around(d, tx, ty, all, reach);
 }
 
 void doc_invalidate_part(ie_doc *d, int64_t tx, int64_t ty, tile_part p) {
     const int reach = d->space ? 0 : effects_reach(d);
-    if (reach)
+    if (reach < 0)
+        doc_invalidate_all(d);
+    else if (reach)
         stale_around(d, tx, ty, p, reach);
     else
         stale_part(d, tx, ty, p);
@@ -412,7 +426,9 @@ bool ie_doc_view_prepare(ie_doc *d, int level, int tx, int ty, int *budget) {
         const tile_part *part = v->valid[i] == VIEW_PART ? &v->stale[i] : NULL;
         if (*budget <= 0) return false;
         --*budget;
+        const double spent = doc_filters_spent(d);
         if (!composite_tile(d, tx, ty, part)) return false;
+        if (doc_filters_spent(d) - spent > 8.0) *budget = 0; /* slow filters: one tile in this frame */
     } else {
         for (int q = 0; q < 4; q++)
             if (!ie_doc_view_prepare(d, level + 1, tx * 2 + (q & 1), ty * 2 + (q >> 1), budget)) return false;
@@ -655,6 +671,7 @@ void ie_doc_free(ie_doc *d) {
     ie_tile_store_free(d->view);
     extra_free(&d->extra);
     space_free(d->space);
+    doc_filters_free(d);
     doc_colours_free(d);
     for (int l = 0; l < d->nlevels; l++) {
         free(d->levels[l].valid);
@@ -674,7 +691,7 @@ bool ie_doc_is_flat(const ie_doc *d) {
     const layer_item *it = &d->list.items[0];
     const ie_layer_props *p = &it->props;
     return ie_channel_of_layer(p->name) == d->channel && it->kind == IE_LAYER_RASTER && !it->mask && !it->px->wide &&
-           p->visible && p->opacity >= 1.0f && p->blend == IE_BLEND_NORMAL && !doc_styled(it);
+           p->visible && p->opacity >= 1.0f && p->blend == IE_BLEND_NORMAL && !doc_styled(it) && !doc_has_filters(it);
 }
 int ie_doc_active(const ie_doc *d) { return d->list.active; }
 
@@ -1228,6 +1245,7 @@ bool ie_doc_can_merge_down(const ie_doc *d, int i) {
     if (up->kind == IE_LAYER_GROUP || lo->kind == IE_LAYER_GROUP || lo->kind == IE_LAYER_ADJUST) return false;
     if (ie_doc_layer_channel(d, i) != ie_doc_layer_channel(d, i - 1)) return false;
     if (doc_clip_top(d, i) > i) return false; /* what is clipped to it would show in more places */
+    if (doc_has_filters(lo) && up->props.visible && up->props.blend != IE_BLEND_NORMAL) return false;
     const int base = ie_doc_clip_base(d, i);
     if (base == i - 1) return true; /* clipped to it: the result is the lower layer with other colours */
     if (base < 0 && up->props.visible && ie_doc_clip_base(d, i - 1) >= 0) return false;
@@ -1253,7 +1271,8 @@ bool ie_doc_merge_down(ie_doc *d, int i) {
     const layer_item *up = &d->list.items[i], *lo = &d->list.items[i - 1];
     layer_px *px;
     if (up->mask || lo->mask || up->kind == IE_LAYER_ADJUST || up->props.clip || up->props.blend == IE_BLEND_DISSOLVE ||
-        lo->props.blend == IE_BLEND_DISSOLVE || doc_styled(up) || doc_styled(lo) || (d->space && d->srgb_mix)) {
+        lo->props.blend == IE_BLEND_DISSOLVE || doc_styled(up) || doc_styled(lo) || doc_has_filters(up) ||
+        doc_has_filters(lo) || (d->space && d->srgb_mix)) {
         px = doc_compose_px(d, i - 1, i + 1, false, ie_doc_layer_channel(d, i - 1));
         if (!px) return false;
         goto replace;
@@ -1297,6 +1316,7 @@ replace:
     into->kind = IE_LAYER_RASTER;
     into->props.opacity = 1.0f;
     memset(&into->props.style, 0, sizeof into->props.style); /* they are in the pixels now */
+    memset(&into->props.filters, 0, sizeof into->props.filters);
     d->edit_mask = false;
     doc_list_remove(&d->list, i);
     d->list.active = i - 1;
@@ -1307,7 +1327,8 @@ static bool props_equal(const ie_layer_props *a, const ie_layer_props *b) {
     return strcmp(a->name, b->name) == 0 && a->opacity == b->opacity && a->visible == b->visible &&
            a->blend == b->blend && a->mask_off == b->mask_off && a->pass_through == b->pass_through &&
            a->clip == b->clip && memcmp(&a->adjust, &b->adjust, sizeof a->adjust) == 0 &&
-           memcmp(&a->style, &b->style, sizeof a->style) == 0;
+           memcmp(&a->style, &b->style, sizeof a->style) == 0 &&
+           memcmp(&a->filters, &b->filters, sizeof a->filters) == 0;
 }
 
 static void apply_props(ie_doc *d, int i, const ie_layer_props *p) {
@@ -1316,7 +1337,8 @@ static void apply_props(ie_doc *d, int i, const ie_layer_props *p) {
     const bool same = props_equal(&look, cur);
     const ie_channel was = ie_doc_layer_channel(d, i);
     const bool clip = cur->clip;
-    const bool restyled = memcmp(&cur->style, &p->style, sizeof cur->style) != 0;
+    const bool restyled = memcmp(&cur->style, &p->style, sizeof cur->style) != 0 ||
+                          memcmp(&cur->filters, &p->filters, sizeof cur->filters) != 0;
     *cur = *p;
     const bool moved = was != ie_doc_layer_channel(d, i);
     /* These can also change what other layers are clipped to. */
@@ -1334,6 +1356,8 @@ bool ie_doc_set_props(ie_doc *d, int i, const ie_layer_props *pin, const char *l
     apply_props(d, i, &p);
     return doc_edit_commit(d);
 }
+
+bool ie_doc_previewing(const ie_doc *d) { return d->preview_open; }
 
 bool doc_preview_begin(ie_doc *d, const char *label) {
     if (doc_busy(d)) return false;

@@ -577,6 +577,7 @@ typedef struct tag {
     ie_adjust adjust;
     ie_text text;
     ie_style style;
+    ie_filters filters;
 } tag;
 
 static void put_utf8(char *dst, size_t cap, size_t *n, unsigned long c) {
@@ -729,6 +730,37 @@ static void style_numbers(const ie_style_item *t, float v[STYLE_NUMBERS]) {
     memcpy(v, all, sizeof all);
 }
 
+/* Editable filters, the names in the order of ie_effect_type. */
+static const char *const FILTERS[IE_EFFECT_COUNT] = {
+    "gaussian", "box",     "motion", "spin",  "zoom",  "lens",    "surface", "sharpen", "high-pass",
+    "noise",    "denoise", "median", "twirl", "bulge", "ripples", "waves",   "polar",   "pixelate"
+};
+
+/* "name off n n n n n n; ..." */
+static void parse_filters(const char *s, ie_filters *out) {
+    out->count = 0;
+    while (*s && out->count < IE_LAYER_FILTERS) {
+        while (*s == ' ' || *s == ';') s++;
+        if (!*s) break;
+        const size_t nl = strcspn(s, " ;");
+        int k = 0;
+        while (k < IE_EFFECT_COUNT && !(strlen(FILTERS[k]) == nl && !memcmp(FILTERS[k], s, nl))) k++;
+        s += nl;
+        float v[1 + IE_EFFECT_PARAMS] = { 0 };
+        for (int n = 0; *s && *s != ';'; n++) {
+            while (*s == ' ') s++;
+            if (!*s || *s == ';') break;
+            if (n < 1 + IE_EFFECT_PARAMS) v[n] = (float)parse_num(s);
+            while (*s && *s != ' ' && *s != ';') s++;
+        }
+        if (k == IE_EFFECT_COUNT) continue; /* from a newer version */
+        ie_layer_filter *f = &out->item[out->count++];
+        f->effect.type = k;
+        f->off = v[0] != 0;
+        memcpy(f->effect.v, v + 1, sizeof f->effect.v);
+    }
+}
+
 /* "name n n ...; name n n ..." */
 static void parse_style(const char *s, ie_style *out) {
     while (*s) {
@@ -868,6 +900,10 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
             char all[2048];
             unescape(all, sizeof all, v, p);
             parse_style(all, &t->style);
+        } else if (KEY("iem:filters")) {
+            char all[2048];
+            unescape(all, sizeof all, v, p);
+            parse_filters(all, &t->filters);
         } else if (KEY("iem:mask"))
             unescape(t->mask, sizeof t->mask, v, p);
         else if (KEY("iem:mask-x"))
@@ -1049,6 +1085,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         props.clip = t.clip;
         props.adjust = t.adjust;
         props.style = t.style;
+        props.filters = t.filters;
         bool known = t.op[0] == 0;
         for (int b = 0; b < IE_BLEND_COUNT; b++)
             if (!strcmp(t.op, OPS[b])) {
@@ -1579,6 +1616,17 @@ static void own_attributes(ie_buf *b, const ie_doc *d, int i) {
         styled = true;
     }
     if (styled) buf_str(b, "\"");
+    for (int k = 0; k < p->filters.count; k++) {
+        const ie_layer_filter *f = &p->filters.item[k];
+        buf_str(b, k ? "; " : " iem:filters=\"");
+        buf_str(b, FILTERS[f->effect.type]);
+        buf_str(b, f->off ? " 1" : " 0");
+        for (int n = 0; n < IE_EFFECT_PARAMS; n++) {
+            buf_str(b, " ");
+            buf_num(b, f->effect.v[n]);
+        }
+    }
+    if (p->filters.count) buf_str(b, "\"");
     if (recipe) {
         buf_str(b, " iem:recipe=\"");
         xml_escape(b, recipe);

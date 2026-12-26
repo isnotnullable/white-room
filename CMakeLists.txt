@@ -48,6 +48,7 @@ add_library(ie_core STATIC
   src/core/doc.c
   src/core/effects.c
   src/core/effects_doc.c
+  src/core/filters.c
   src/core/brushes.c
   src/core/paint.c
   src/core/retouch.c
@@ -212,8 +213,12 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_style_tests PRIVATE ie_core)
   target_compile_options(ie_style_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME layer_effects COMMAND ie_style_tests)
+  add_executable(ie_filter_tests tests/test_filters.c)
+  target_link_libraries(ie_filter_tests PRIVATE ie_core)
+  target_compile_options(ie_filter_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME editable_filters COMMAND ie_filter_tests)
   if(MINGW)                                # the SVG reader is C++
-    foreach(t ie_style_tests ie_effect_tests ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_retouch_tests ie_format_tests ie_deep_tests ie_float_tests ie_colour_tests ie_print_tests ie_wheel_tests ie_ai_tests)
+    foreach(t ie_filter_tests ie_style_tests ie_effect_tests ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_retouch_tests ie_format_tests ie_deep_tests ie_float_tests ie_colour_tests ie_print_tests ie_wheel_tests ie_ai_tests)
       target_link_options(${t} PRIVATE -static)
     endforeach()
   endif()

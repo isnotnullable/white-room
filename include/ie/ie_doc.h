@@ -6,6 +6,7 @@
 #include "ie_adjust.h"
 #include "ie_colour.h"
 #include "ie_composite.h"
+#include "ie_filters.h"
 #include "ie_material.h"
 #include "ie_style.h"
 #include "ie_tile.h"
@@ -28,11 +29,12 @@ typedef struct ie_layer_props {
     float opacity;                /* 0..1 */
     bool visible;
     ie_blend blend;
-    bool mask_off;     /* ignore the layer mask */
-    bool pass_through; /* groups: children blend with what is below the group */
-    ie_adjust adjust;  /* adjustment layers */
-    bool clip;         /* shows only where the layer it is clipped to does, see ie_doc_clip_base */
-    ie_style style;    /* layer effects */
+    bool mask_off;      /* ignore the layer mask */
+    bool pass_through;  /* groups: children blend with what is below the group */
+    ie_adjust adjust;   /* adjustment layers */
+    bool clip;          /* shows only where the layer it is clipped to does, see ie_doc_clip_base */
+    ie_style style;     /* layer effects */
+    ie_filters filters; /* see ie_filters.h */
 } ie_layer_props;
 
 typedef enum ie_brush_mode {
@@ -143,6 +145,19 @@ bool ie_doc_set_props(ie_doc *d, int i, const ie_layer_props *p, const char *lab
  * once to get a single undo step. Any other edit commits a pending preview. */
 bool ie_doc_preview_props(ie_doc *d, int i, const ie_layer_props *p);
 void ie_doc_commit_preview(ie_doc *d, const char *label);
+
+/* True while a preview is open. */
+bool ie_doc_previewing(const ie_doc *d);
+
+/* ---- editable filters ---- */
+/* Whether layer i can have them: a raster or text layer with an edge to it. */
+bool ie_doc_can_filter(const ie_doc *d, int i);
+/* Make the filters part of the pixels and empty the list. One undo step. A text
+ * layer becomes a raster layer. */
+bool ie_doc_apply_filters(ie_doc *d, int i);
+/* Layer i as it looks with its filters, worked out in full. Valid until the
+ * next edit. */
+const ie_tile_store *ie_doc_layer_filtered(ie_doc *d, int i);
 
 /* Appends a layer on top without recording history. For file loaders. */
 bool ie_doc_load_layer(ie_doc *d, const ie_layer_props *p, int x, int y, int w, int h, const uint8_t *rgba);
