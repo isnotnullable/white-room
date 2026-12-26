@@ -143,10 +143,25 @@ sample stroke.
 - Save brush keeps the current settings under a name of your own.
 - Smudge, heal, clone, dodge, burn and painting on a 3D model stay round.
 
+## Shapes and the pen
+
+- Shape (U) drags out rectangles (with round corners), ellipses, polygons, stars
+  and lines. Each is a layer of its own that stays a shape.
+- Pen (P): click for corners, drag for curves, click the first point to close the
+  path, Enter to leave it open. On a shape layer, drag points and handles, click
+  the path to add a point, Delete removes one, and Ctrl+click (Cmd on a Mac)
+  turns a corner into a curve and back.
+- Fill, outline colour and width, dashes, ends and corners can be changed later.
+- Move and Transform keep shapes sharp. Distort, Perspective, Warp and moving
+  only selected pixels turn them into pixels, as does painting after Layer > Turn
+  shape into pixels.
+- Projects (.ora) keep shapes. PSD and other formats get pixels.
+- Not on an infinite canvas. On a seamless texture a shape is cut off at the edges.
+
 ## Layer effects
 
 Layer > Layer effects, or the Effects button under the layer buttons, gives a
-pixel or text layer a drop shadow, outer glow, inner shadow, inner glow, colour
+pixel, text or shape layer a drop shadow, outer glow, inner shadow, inner glow, colour
 overlay, bevel and emboss, or stroke. They follow the layer as you paint, erase,
 mask or move it, and can be changed at any time.
 
@@ -319,7 +334,7 @@ File > New offers three, and the Image menu changes an open image.
   lighter. Image > Blend layers in switches between the two. Brush strokes within
   one layer always mix in linear light.
 - Other programs open the `.ora` files, but ignore masks, clipping, adjustment
-  layers and editable text (the text shows as pixels).
+  layers, editable text and shapes (both show as pixels).
 - Unknown blend modes in projects from other programs are shown as Normal.
   Saving then asks for a new file name.
 - Two layers cannot be merged when their blend modes would change the picture.

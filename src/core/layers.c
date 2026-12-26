@@ -307,10 +307,14 @@ bool ie_doc_flatten_layers(ie_doc *d) {
 }
 
 bool ie_doc_rasterize(ie_doc *d, int i) {
-    if (!item(d, i) || item(d, i)->kind != IE_LAYER_TEXT || !doc_edit_begin(d, "Turn text into pixels")) return false;
+    if (!item(d, i) || (item(d, i)->kind != IE_LAYER_TEXT && item(d, i)->kind != IE_LAYER_SHAPE)) return false;
+    const bool text = item(d, i)->kind == IE_LAYER_TEXT;
+    if (!doc_edit_begin(d, text ? "Turn text into pixels" : "Turn shape into pixels")) return false;
     layer_item *it = item(d, i);
     doc_text_unref(it->text);
     it->text = NULL;
+    doc_shape_unref(it->shape);
+    it->shape = NULL;
     it->kind = IE_LAYER_RASTER;
     return doc_edit_commit(d);
 }
@@ -409,6 +413,96 @@ fail:
     return false;
 }
 
+/* ---- shapes ---- */
+
+const ie_shape *ie_doc_shape(const ie_doc *d, int i) {
+    return item(d, i) && item(d, i)->shape ? &item(d, i)->shape->s : NULL;
+}
+
+typedef struct changed_tiles {
+    ie_doc *d;
+    const ie_tile_store *other;
+    ie_tile_store *keep; /* the new store, or NULL while going through it */
+} changed_tiles;
+
+static void changed_new(ie_tile_key k, const ie_tile *t, void *user) {
+    const changed_tiles *c = (const changed_tiles *)user;
+    const ie_tile *was = ie_tile_store_get(c->other, k);
+    if (!was || (was != t && memcmp(ie_tile_data(was), ie_tile_data(t), ie_tile_bytes(t))))
+        doc_invalidate_tile(c->d, k.tx, k.ty);
+}
+
+static void changed_gone(ie_tile_key k, const ie_tile *t, void *user) {
+    (void)t;
+    const changed_tiles *c = (const changed_tiles *)user;
+    if (!ie_tile_store_get(c->other, k)) doc_invalidate_tile(c->d, k.tx, k.ty);
+}
+
+bool ie_doc_preview_shape(ie_doc *d, int i, const ie_shape *s) {
+    if (doc_busy(d) || d->space || i >= d->list.count || (i >= 0 && ie_doc_layer_kind(d, i) != IE_LAYER_SHAPE))
+        return false;
+    layer_shape *sh = doc_shape_new(s);
+    layer_px *px = sh ? doc_shape_render(d, &sh->s) : NULL;
+    /* Dragging on with a shape that is still being added belongs to the same step. */
+    const bool adding = d->preview_open && d->preview_before.count != d->list.count;
+    if (!px || !doc_preview_begin(d, i < 0 ? "Add shape" : adding ? d->preview_label : "Edit shape")) goto fail;
+    if (i < 0) {
+        layer_item it = doc_item_new(px, IE_LAYER_SHAPE, "Shape");
+        it.shape = sh;
+        const int at = doc_insert_place(d, &it.depth);
+        if (!doc_list_insert(&d->list, at, &it)) goto fail;
+        d->list.active = at;
+        d->edit_mask = false;
+        doc_invalidate_entry(d, at);
+        return true;
+    }
+    layer_item *it = item(d, i);
+    const bool styled = doc_styled(it); /* effects reach further than the tiles that changed */
+    if (styled)
+        doc_invalidate_entry(d, i);
+    else {
+        /* Most of a large shape stays as it was; only draw again what did not. */
+        changed_tiles c = { d, it->px->store, NULL };
+        ie_tile_store_foreach(px->store, changed_new, &c);
+        c.other = px->store;
+        ie_tile_store_foreach(it->px->store, changed_gone, &c);
+    }
+    doc_px_unref(it->px);
+    doc_shape_unref(it->shape);
+    it->px = px;
+    it->shape = sh;
+    if (styled) doc_invalidate_entry(d, i);
+    return true;
+fail:
+    doc_px_unref(px);
+    doc_shape_unref(sh);
+    return false;
+}
+
+bool ie_doc_load_shape(ie_doc *d, const ie_shape *s) {
+    layer_item *it = item(d, d->list.count - 1);
+    layer_shape *sh = it && it->kind == IE_LAYER_RASTER && !d->space ? doc_shape_new(s) : NULL;
+    if (!sh) return false;
+    it->shape = sh;
+    it->kind = IE_LAYER_SHAPE;
+    return true;
+}
+
+int ie_doc_shape_at(const ie_doc *d, int x, int y) {
+    const int64_t tx = ie_floordiv(x, IE_TILE_SIZE), ty = ie_floordiv(y, IE_TILE_SIZE);
+    for (int i = d->list.count - 1; i >= 0; i--) {
+        const layer_item *it = &d->list.items[i];
+        if (!it->shape || !it->props.visible) continue;
+        const ie_tile *t = ie_tile_store_get(it->px->store, ie_key(0, tx, ty));
+        const size_t bpp = ie_format_bpp(d->fmt);
+        if (t && px_filled((const uint8_t *)ie_tile_data(t) +
+                               ((size_t)(y - ty * IE_TILE_SIZE) * IE_TILE_SIZE + (size_t)(x - tx * IE_TILE_SIZE)) * bpp,
+                           bpp))
+            return i;
+    }
+    return -1;
+}
+
 /* ---- loading ---- */
 
 bool ie_doc_load_entry(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p, int x, int y, int w, int h,
@@ -421,7 +515,7 @@ bool ie_doc_load_entry_px(ie_doc *d, ie_layer_kind kind, int depth, const ie_lay
     if (depth < 0 || depth > IE_DOC_MAX_DEPTH) return false;
     layer_px *px = doc_px_new(d->fmt);
     if (!px) return false;
-    layer_item it = doc_item_new(px, kind == IE_LAYER_TEXT ? IE_LAYER_RASTER : kind, "");
+    layer_item it = doc_item_new(px, kind == IE_LAYER_TEXT || kind == IE_LAYER_SHAPE ? IE_LAYER_RASTER : kind, "");
     it.props = doc_clean_props(p);
     it.depth = depth;
     if ((!data || doc_px_fill(d, px, x, y, w, h, fmt, data)) && doc_list_insert(&d->list, d->list.count, &it)) {
@@ -570,6 +664,8 @@ bool ie_doc_remove_mask(ie_doc *d, int i, bool apply) {
     it->px = px;
     it->mask = NULL;
     it->text = NULL;
+    doc_shape_unref(it->shape);
+    it->shape = NULL;
     it->kind = IE_LAYER_RASTER;
     return doc_edit_commit(d);
 }

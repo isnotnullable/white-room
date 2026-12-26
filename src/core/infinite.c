@@ -563,6 +563,10 @@ ie_doc *ie_doc_to_infinite(ie_doc *src) {
         const layer_text *text = it.text;
         it.mask = NULL;
         it.text = NULL;
+        if (it.shape) { /* infinite documents have no shape layers: keep the pixels */
+            it.shape = NULL;
+            it.kind = IE_LAYER_RASTER;
+        }
         if (!(it.px = convert_px(d, it.px))) {
             ok = false;
             break;

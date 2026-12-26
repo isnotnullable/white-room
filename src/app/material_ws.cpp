@@ -1172,7 +1172,7 @@ static void apply_image(matws *m, const matws_host *h) {
     const int layer = ie_doc_active(h->doc), w = ie_doc_width(h->doc), ht = ie_doc_height(h->doc);
     const ie_channel ch = ie_doc_layer_channel(h->doc, layer);
     const ie_layer_kind kind = ie_doc_layer_kind(h->doc, layer);
-    if (kind != IE_LAYER_RASTER && kind != IE_LAYER_TEXT) {
+    if (kind != IE_LAYER_RASTER && kind != IE_LAYER_TEXT && kind != IE_LAYER_SHAPE) {
         say(h, "Pick a layer with pixels to apply the shader to.");
         return;
     }
