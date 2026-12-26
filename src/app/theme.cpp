@@ -75,6 +75,17 @@ void theme_apply(ImGuiStyle *st) {
     c[ImGuiCol_ModalWindowDimBg] = grey(0, 0, 0, 0.5f);
 }
 
+void theme_for_fingers(ImGuiStyle *st) {
+    st->FontSizeBase = 16;
+    st->FramePadding = ImVec2(11, 10);
+    st->FrameRounding = 10;
+    st->ItemSpacing = ImVec2(8, 8);
+    st->ItemInnerSpacing = ImVec2(8, 6);
+    st->GrabMinSize = 28;
+    st->ScrollbarSize = 7;
+    st->TouchExtraPadding = ImVec2(3, 3);
+}
+
 /* The panels' own padding already follows the display scale. */
 float theme_gap(void) { return SDL_roundf(ImGui::GetStyle().WindowPadding.x * 0.6f); }
 ImU32 theme_backdrop(void) { return BACKDROP; }

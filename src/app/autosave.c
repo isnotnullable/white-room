@@ -25,6 +25,7 @@ typedef struct job {
     SDL_AtomicInt done;
     SDL_Mutex    *writing;         /* held during each write */
     bool          stop;            /* guarded by it: write nothing more */
+    bool          urgent;          /* somebody waits for it */
     ie_doc       *shot;
     ie_doc_state  state;
     char          base[1100];      /* where a copy goes, "" = make none */
@@ -42,8 +43,9 @@ static struct {
     char         usual[1024];
     slot         now, old;         /* old: in a folder used before, until there is a new copy */
     job         *job;
+    job         *gone;             /* stopped, but its thread has not ended yet */
     Uint64       last;             /* ms of the last look at the document */
-    bool         hurry;
+    bool         hurry, urgent;
     bool         copied;           /* `state` is in the copy */
     ie_doc_state state;
     bool         file_ok;          /* the file is as we know it */
@@ -190,7 +192,8 @@ static void save_copy(job *j) {
 
 static int SDLCALL work(void *user) {
     job *j = (job *)user;
-    SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+    /* A phone that is putting the app away hardly lets quiet threads run. */
+    SDL_SetCurrentThreadPriority(j->urgent ? SDL_THREAD_PRIORITY_HIGH : SDL_THREAD_PRIORITY_LOW);
     if (!(j->to_file && save_file(j)) && j->base[0]) {
         SDL_LockMutex(j->writing);
         const bool stop = j->stop;
@@ -212,7 +215,15 @@ static void job_free(job *j) {
 /* ---- the document in use ---- */
 
 bool autosave_busy(void) { return g.job != NULL; }
-void autosave_hurry(void) { g.hurry = true; }
+
+void autosave_hurry(void) {
+    if (g.job && !g.job->urgent && !g.gone) {      /* slow, and older than what is wanted now */
+        autosave_cancel();
+        g.gone = g.job;
+        g.job = NULL;
+    }
+    g.hurry = g.urgent = true;
+}
 
 bool autosave_due(void) {
     return g.job ? SDL_GetAtomicInt(&g.job->done) != 0 :
@@ -250,9 +261,11 @@ static void job_ended(ie_doc *d) {
 
 const char *autosave_tick(ie_doc *d, const char *path, bool whole, bool simplified) {
     if (g.job && SDL_GetAtomicInt(&g.job->done)) job_ended(d);
+    if (g.gone && SDL_GetAtomicInt(&g.gone->done)) { job_free(g.gone); g.gone = NULL; }
     if (!g.job && autosave_due() && !ie_doc_in_stroke(d)) {
         const app_settings *set = settings();
-        g.hurry = false;
+        const bool urgent = g.urgent;
+        g.hurry = g.urgent = false;
         g.last = SDL_GetTicks();
         const ie_doc_state state = ie_doc_state_now(d);
         const bool to_file = set->autosave_file && path && whole && g.file_ok && !ie_doc_lifted(d);
@@ -265,6 +278,7 @@ const char *autosave_tick(ie_doc *d, const char *path, bool whole, bool simplifi
                 j->writing = SDL_CreateMutex();
                 j->path = path ? SDL_strdup(path) : NULL;
                 j->to_file = to_file;
+                j->urgent = urgent;
                 j->simplified = simplified;
                 j->file_time = g.file_time;
                 j->state = state;
@@ -295,7 +309,7 @@ void autosave_forget(void) {
     autosave_cancel();
     slot_delete(&g.now);
     slot_delete(&g.old);
-    g.copied = g.hurry = false;
+    g.copied = g.hurry = g.urgent = false;
     g.last = SDL_GetTicks();
 }
 
@@ -396,6 +410,7 @@ void autosave_start(const char *folder) {
 
 void autosave_end(void) {
     if (g.job) { autosave_cancel(); job_free(g.job); g.job = NULL; }
+    if (g.gone) { job_free(g.gone); g.gone = NULL; }
     for (int i = 0; i < g.nfound; i++) ie_lock_drop(g.found[i].at.lock, false);
     ie_lock_drop(g.now.lock, false);       /* there only when the document was not dealt with */
     ie_lock_drop(g.old.lock, false);

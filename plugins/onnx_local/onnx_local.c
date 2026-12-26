@@ -159,6 +159,9 @@ static bool bad(const engine *e, OrtStatus *st, char *err, size_t errlen) {
 }
 
 static const OrtApi *load_runtime(char *err, size_t errlen) {
+#if defined(IE_ORT_LINKED)                     /* iPhone: part of the program */
+    const OrtApiBase *b = OrtGetApiBase();
+#else
 #if defined(_WIN32)
     static const char *const NAME = "onnxruntime.dll";
 #elif defined(__APPLE__)
@@ -176,11 +179,15 @@ static const OrtApi *load_runtime(char *err, size_t errlen) {
         snprintf(path, sizeof path, "%s/%s", ip_setting("app_dir", "."), NAME);
         l = ie_dynlib_open(path);
     }
+#if defined(__ANDROID__)
+    if (!l) l = ie_dynlib_open(NAME);          /* part of the app */
+#endif
     if (!l) { snprintf(err, errlen, "Local models need ONNX Runtime. Put %s into the program's folder or the models folder.", NAME); return NULL; }
     const OrtApiBase *(ORT_API_CALL *get)(void);
     void *s = ie_dynlib_symbol(l, "OrtGetApiBase");
     memcpy(&get, &s, sizeof get);
     const OrtApiBase *b = s ? get() : NULL;
+#endif
     /* Older runtimes offer an older interface, which begins the same way.
      * Everything used here exists since version 12. */
     unsigned v = ORT_API_VERSION, minor = 0;

@@ -48,6 +48,16 @@ static void drop(const char *service, const char *name) {
     if (target(service, name, t, 512)) CredDeleteW(t, CRED_TYPE_GENERIC, 0);
 }
 
+#elif defined(__ANDROID__)
+#  include "mobile.h"
+
+/* The phone version never went by the old name. */
+static bool save(const char *service, const char *name, const char *value) { (void)service; return mobile_secret_save(name, value); }
+static bool load(const char *service, const char *name, char *out, size_t cap) {
+    return service[0] == SERVICE[0] && mobile_secret_load(name, out, cap);
+}
+static void drop(const char *service, const char *name) { if (service[0] == SERVICE[0]) mobile_secret_save(name, NULL); }
+
 #elif defined(__APPLE__)
 #  include <CoreFoundation/CoreFoundation.h>
 #  include <Security/Security.h>

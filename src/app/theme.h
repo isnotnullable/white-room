@@ -16,6 +16,8 @@
 
 /* Fill a style with our sizes, at a display scale of 1, and our colours. */
 void  theme_apply(ImGuiStyle *st);
+/* Then, for a touch screen: everything big enough for a finger. */
+void  theme_for_fingers(ImGuiStyle *st);
 
 float theme_gap(void);                  /* between cards, at the current scale */
 ImU32 theme_backdrop(void);             /* behind the cards */

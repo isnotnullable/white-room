@@ -267,6 +267,8 @@ bool colour_panel(ColourPanel *p, float colour[3], float *opacity, bool opacity_
     const bool sample = round_button("##sample", sampling, "Take one colour from the image, then go back to this tool", &m);
     dropper_icon(m, h * 0.26f, line);
     ImGui::SameLine(0, gap);
+    /* On a line of its own where buttons are made for fingers in a narrow panel. */
+    if (wide - (ImGui::GetCursorPosX() - left) < ImGui::CalcTextSize("#FFFFFF").x + st.FramePadding.x * 2) ImGui::NewLine();
     ImGui::SetNextItemWidth(SDL_max(em * 3.0f, wide - (ImGui::GetCursorPosX() - left)));
     const ImGuiID hex_id = ImGui::GetID("##hex");
     if (ImGui::GetActiveID() != hex_id) { p->hex[0] = '#'; ie_colour_to_hex(w->rgb, p->hex + 1); }

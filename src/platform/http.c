@@ -140,8 +140,29 @@ done:
     return ok;
 }
 
+#elif defined(IE_MOBILE) && !defined(IE_PHONE_PREVIEW)
+/* ---- the app's own ---- */
+
+static ie_http_backend g_send;
+static void          (*g_stop)(void);
+
+void ie_http_set_backend(ie_http_backend send, void (*stop)(void)) { g_send = send; g_stop = stop; }
+void ie_http_stop(void) { if (g_stop) g_stop(); }
+
+static bool pass_on(const void *data, size_t n, void *user) { return take((sink_state *)user, data, n); }
+
+bool ie_http_send(const ie_http_request *r, int *status, ie_buf *content, char *err, size_t errlen) {
+    if (!scheme_ok(r->url, err, errlen)) return false;
+    if (!g_send) { snprintf(err, errlen, "There is no network connection."); return false; }
+    sink_state st = { r, content, false };
+    return g_send(r, status, pass_on, &st, err, errlen);
+}
+
 #else
 /* ---- libcurl ---- */
+
+void ie_http_set_backend(ie_http_backend send, void (*stop)(void)) { (void)send; (void)stop; }
+void ie_http_stop(void) {}
 
 /* The few parts of libcurl's stable binary interface used here. */
 enum {

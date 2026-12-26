@@ -45,6 +45,7 @@ struct matws {
 
     bool   open, want_open;
     int    layout;                       /* 0 image, 1 both, 2 model */
+    bool   seen;                         /* was open before */
     float  split;                        /* share of the image in "both" */
 
     /* 3D */
@@ -1377,6 +1378,10 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
     finish_bake(m, h);
     const bool more = update_3d(m, h);
 
+    if (!m->seen) {                      /* two views are too much for an upright phone */
+        m->seen = true;
+        if (area.w < ImGui::GetFontSize() * 36.0f) m->layout = 2;
+    }
     const float share = matws_canvas_share(m), grip = theme_gap();
     const float x0 = area.x + area.w * share;
     const ImGuiWindowFlags fl = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |

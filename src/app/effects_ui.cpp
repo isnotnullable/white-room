@@ -212,7 +212,7 @@ static void window(EdHost *h) {
     char title[96];
     SDL_snprintf(title, sizeof title, "%s###filter", about()->name);
     ImGui::SetNextWindowPos(ImVec2(h->area.x + h->area.w - em, h->area.y + em), ImGuiCond_FirstUseEver, ImVec2(1, 0));
-    ImGui::SetNextWindowSize(ImVec2(em * 24.0f, 0));
+    ImGui::SetNextWindowSize(ImVec2(SDL_min(em * 24.0f, h->area.w - em), 0));
     bool keep = true;
     if (ImGui::Begin(title, &keep, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::TextWrapped("%s", about()->about);
@@ -223,10 +223,11 @@ static void window(EdHost *h) {
         if (centre_at() >= 0) ImGui::TextDisabled("Click the picture to move the centre.");
         if (ie_doc_mode(g.doc) == IE_CANVAS_INFINITE)
             ImGui::TextWrapped("On an infinite canvas this changes %s, as detailed as you see it now.", ie_doc_has_selection(g.doc) ? "the selection" : "what is in view");
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
         bool preview = !g.compare;
         if (ImGui::Checkbox("Show the result", &preview)) { g.compare = !preview; ie_fx_compare(g.fx, g.compare); }
         ImGui::SetItemTooltip("Switch off to compare with the picture before");
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - em * 4.5f);
+        ImGui::SameLine(right - ImGui::CalcTextSize("Defaults").x - ImGui::GetStyle().FramePadding.x * 2.0f);
         if (ImGui::Button("Defaults")) { g.e = ie_effect_default((ie_effect_type)g.e.type); g.dirty = true; }
         ImGui::EndDisabled();
         /* Always there, so that the window keeps its size. */

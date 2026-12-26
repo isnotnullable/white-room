@@ -14,6 +14,7 @@ static struct {
     bool           no_dialog;
 } g;
 
+#if !defined(IE_MOBILE)
 static void SDLCALL folder_chosen(void *, const char *const *files, int) {
     SDL_LockSpinlock(&g.lock);
     if (files && files[0]) { SDL_free(g.folder); g.folder = SDL_strdup(files[0]); }
@@ -21,6 +22,7 @@ static void SDLCALL folder_chosen(void *, const char *const *files, int) {
     SDL_UnlockSpinlock(&g.lock);
     SDL_SetAtomicInt(&g.asking, 0);
 }
+#endif
 
 static bool take_folder(app_settings *s) {
     SDL_LockSpinlock(&g.lock);
@@ -53,6 +55,7 @@ static bool autosave_section(app_settings *s, SDL_Window *win) {
         ImGui::EndCombo();
     }
     ImGui::PopItemWidth();
+#if !defined(IE_MOBILE)                    /* apps there have a folder of their own, and no other */
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Folder:");
     ImGui::SameLine();
@@ -74,6 +77,9 @@ static bool autosave_section(app_settings *s, SDL_Window *win) {
         ImGui::InputText("##folder", s->autosave_folder, sizeof s->autosave_folder);
         if (ImGui::IsItemDeactivatedAfterEdit()) changed = true;
     } else ImGui::TextDisabled("%s", s->autosave_folder[0] ? s->autosave_folder : "With White Room's own settings");
+#else
+    (void)win;
+#endif
     ImGui::EndDisabled();
     ImGui::Spacing();
     if (ImGui::Checkbox("Also save to the file itself", &s->autosave_file)) changed = true;
@@ -107,7 +113,10 @@ const char *settings_ui_frame(SDL_Window *win) {
     const float em = ImGui::GetFontSize();
     bool changed = false;
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    const ImVec2 most(ImGui::GetMainViewport()->WorkSize.x - theme_gap() * 2, ImGui::GetMainViewport()->WorkSize.y - theme_gap() * 2);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), most);
     if (!ImGui::BeginPopupModal("Settings", NULL, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) return NULL;
+    ImGui::PushTextWrapPos(SDL_min(most.x - ImGui::GetStyle().WindowPadding.x, em * 42));
     app_settings *s = settings();
     ImGui::SeparatorText("Autosave");
     changed |= autosave_section(s, win);
@@ -122,6 +131,7 @@ const char *settings_ui_frame(SDL_Window *win) {
     ImGui::SameLine();
     if (ImGui::Button("Reset all")) { settings_reset(); changed = true; }
     ImGui::SetItemTooltip("Put every setting in this window back to how it was at first");
+    ImGui::PopTextWrapPos();
     ImGui::EndPopup();
     if (changed) clipboard_share(s->clipboard_share);
     return changed && !settings_save() ? "The settings could not be saved." : NULL;

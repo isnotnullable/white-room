@@ -1,0 +1,93 @@
+name: phones
+on:
+  push:
+  pull_request:
+concurrency:
+  group: phones-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.14.3 }
+      - name: Android tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" \
+            "ndk;28.2.13676358" "cmake;3.31.6" > /dev/null || true
+      # Signed with the debug key, so it installs but cannot replace a released version.
+      - name: Build
+        run: gradle -p android assembleDebug --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whiteroom-android
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - name: Let the emulator use the processor
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Try it on an emulated phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_5
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: tests/phone/android.sh android/app/build/outputs/apk/debug/app-x86_64-debug.apk pictures
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: pictures-android, path: pictures }
+
+  ios-simulator:
+    runs-on: macos-15-intel              # the ones with Apple silicon are often all taken
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      # Mac machines are scarce: do not build again what has not changed.
+      - uses: actions/cache/restore@v4
+        id: built
+        with:
+          path: sim/Debug-iphonesimulator/WhiteRoom.app
+          key: ios-sim-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'src/**', 'include/**', 'plugins/**', 'third_party/**', 'data/**', 'shaders/**', 'ios/**') }}
+      - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          cmake -S . -B sim -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES=x86_64 -DIE_BUILD_TESTS=OFF
+          cmake --build sim --config Debug --target whiteroom -- -quiet CODE_SIGNING_ALLOWED=NO
+      - uses: actions/cache/save@v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: sim/Debug-iphonesimulator/WhiteRoom.app
+          key: ${{ steps.built.outputs.cache-primary-key }}
+      - name: Use it on a simulated phone
+        timeout-minutes: 20
+        run: tests/phone/ios-use.sh sim/Debug-iphonesimulator/WhiteRoom.app pictures
+      - name: Start it on a phone and a tablet
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25                # simulators hang now and then
+        run: tests/phone/ios.sh sim/Debug-iphonesimulator/WhiteRoom.app pictures
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: pictures-ios, path: pictures }
+
+  ios:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          cmake -S . -B phone -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DIE_BUILD_TESTS=OFF
+          cmake --build phone --config Release --target whiteroom -- -quiet CODE_SIGNING_ALLOWED=NO
+          mkdir Payload && cp -R phone/Release-iphoneos/WhiteRoom.app Payload/
+          zip -qr whiteroom-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: whiteroom-ios-unsigned, path: whiteroom-unsigned.ipa, if-no-files-found: error }

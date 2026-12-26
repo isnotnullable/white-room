@@ -41,7 +41,7 @@
 
 #define MAX_SETTINGS 64
 
-static FILE *g_out;
+static FILE *g_in, *g_out;
 
 /* ---- messages ---- */
 
@@ -59,7 +59,7 @@ static int fail(const char *text) { send_text("FAIL", text); return 1; }
 static bool read_msg(char tag[5], uint8_t **data, uint64_t *len) {
     uint8_t head[12];
     *data = NULL;
-    if (fread(head, 1, 12, stdin) != 12) return false;
+    if (fread(head, 1, 12, g_in) != 12) return false;
     memcpy(tag, head, 4);
     tag[4] = 0;
     *len = 0;
@@ -67,7 +67,7 @@ static bool read_msg(char tag[5], uint8_t **data, uint64_t *len) {
     if (*len > (uint64_t)4 << 30) return false;
     if (!(*data = (uint8_t *)malloc((size_t)*len + 1))) return false;
     (*data)[*len] = 0;
-    if (fread(*data, 1, (size_t)*len, stdin) == *len) return true;
+    if (fread(*data, 1, (size_t)*len, g_in) == *len) return true;
     free(*data);
     *data = NULL;
     return false;
@@ -100,14 +100,19 @@ static bool load(loaded *l, yyjson_val *job, char *err, size_t errlen) {
     const char *path = yyjson_get_str(yyjson_obj_get(job, "plugin"));
     ie_param set[MAX_SETTINGS];
     const uint32_t n = read_params(yyjson_obj_get(job, "settings"), set);
+    ie_plugin_entry_fn entry = NULL;
+#if defined(IE_MOBILE)
+    const void *own = path ? ie_static_plugin(path) : NULL;
+    if (own) memcpy(&entry, own, sizeof entry);
+#else
     if (!path || !(l->lib = ie_dynlib_open(path))) {
         snprintf(err, errlen, "The model plugin could not be loaded. %s", path ? ie_dynlib_error() : "");
         return false;
     }
-    ie_plugin_entry_fn entry;
     void *sym = ie_dynlib_symbol(l->lib, IE_PLUGIN_ENTRY_SYMBOL);
     memcpy(&entry, &sym, sizeof entry);
-    if (!sym || !entry(IE_PLUGIN_API_VERSION, &l->p) || l->p.vtbl->api_version != IE_PLUGIN_API_VERSION) {
+#endif
+    if (!entry || !entry(IE_PLUGIN_API_VERSION, &l->p) || l->p.vtbl->api_version != IE_PLUGIN_API_VERSION) {
         snprintf(err, errlen, "This model plugin does not fit this version of the editor.");
         return false;
     }
@@ -195,7 +200,7 @@ static int run(yyjson_val *job, const uint8_t *img, uint64_t img_len, const uint
     void *session = l.p.vtbl->session_open(l.p.self, id, err, sizeof err);
     if (!session) return fail(err[0] ? err : "The model could not be opened.");
     ie_run_plan plan;
-    if (!ie_run_make_plan(&l.p, session, &m, &r, &plan, err, sizeof err)) return fail(err);
+    if (!ie_run_make_plan(&l.p, session, &m, &r, &plan, err, sizeof err)) { l.p.vtbl->session_close(session); return fail(err); }
 
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
     yyjson_mut_val *o = yyjson_mut_obj(d);
@@ -206,16 +211,17 @@ static int run(yyjson_val *job, const uint8_t *img, uint64_t img_len, const uint
     yyjson_mut_obj_add_bool(d, o, "cost_known", plan.cost_known);
     yyjson_mut_obj_add_real(d, o, "cost", plan.cost);
     yyjson_mut_obj_add_strcpy(d, o, "currency", plan.currency);
-    if (!send_json("PLAN", d)) return 1;
+    const bool told = send_json("PLAN", d);
 
     char tag[5];
     uint8_t *data;
     uint64_t len;
-    if (!read_msg(tag, &data, &len) || memcmp(tag, "GO  ", 4) != 0) return 1;
+    if (!told || !read_msg(tag, &data, &len)) { l.p.vtbl->session_close(session); return 1; }
     free(data);
+    if (memcmp(tag, "GO  ", 4) != 0) { l.p.vtbl->session_close(session); return 1; }
 
     ie_run_result res;
-    if (!ie_run_job(&l.p, session, &m, &r, on_progress, NULL, &res, err, sizeof err)) return fail(err);
+    if (!ie_run_job(&l.p, session, &m, &r, on_progress, NULL, &res, err, sizeof err)) { l.p.vtbl->session_close(session); return fail(err); }
     bool ok = true;
     for (int i = 0; ok && i < res.count; i++) {
         const ie_run_output *t = &res.out[i];
@@ -232,20 +238,12 @@ static int run(yyjson_val *job, const uint8_t *img, uint64_t img_len, const uint
     return ok && send_msg("DONE", NULL, 0) ? 0 : 1;
 }
 
-int ie_host_main(void) {
-    /* Libraries may print to stdout, so keep the real one to ourselves. */
-    const int fd = dup(1);
-    if (fd < 0) return 1;
-    dup2(2, 1);
-#if defined(_WIN32)
-    _setmode(fd, _O_BINARY);
-    _setmode(0, _O_BINARY);
-#endif
-    if (!(g_out = fdopen(fd, "wb"))) return 1;
-
+/* Answers one request from g_in on g_out. */
+static int serve(void) {
     char tag[5];
     uint8_t *data, *job = NULL, *img = NULL, *mask = NULL;
     uint64_t len, job_len = 0, img_len = 0, mask_len = 0;
+    int code = 1;
     while (read_msg(tag, &data, &len)) {
         const bool end = memcmp(tag, "END ", 4) == 0, list = memcmp(tag, "LIST", 4) == 0;
         if (memcmp(tag, "JOB ", 4) == 0) { free(job); job = data; job_len = len; }
@@ -255,11 +253,39 @@ int ie_host_main(void) {
         else free(data);
         if (!end && !list) continue;
         yyjson_doc *doc = job ? yyjson_read((const char *)job, (size_t)job_len, 0) : NULL;
-        if (!doc) return fail("The request was damaged on its way to the model.");
-        /* The operating system cleans up; unloading some GPU runtimes hangs. */
-        const int code = list ? list_models(yyjson_doc_get_root(doc)) : run(yyjson_doc_get_root(doc), img, img_len, mask, mask_len);
+        if (!doc) code = fail("The request was damaged on its way to the model.");
+        else code = list ? list_models(yyjson_doc_get_root(doc)) : run(yyjson_doc_get_root(doc), img, img_len, mask, mask_len);
         fflush(g_out);
-        return code;
+        yyjson_doc_free(doc);
+        break;
     }
-    return 1;
+    if (job) memset(job, 0, (size_t)job_len);      /* it holds the key */
+    free(job); free(img); free(mask);
+    return code;
+}
+
+#if defined(IE_MOBILE)
+int ie_host_serve(int in, int out) {
+    g_in = fdopen(in, "rb");
+    g_out = fdopen(out, "wb");
+    const int code = g_in && g_out ? serve() : 1;
+    if (g_in) fclose(g_in); else close(in);
+    if (g_out) fclose(g_out); else close(out);
+    g_in = g_out = NULL;
+    return code;
+}
+#endif
+
+int ie_host_main(void) {
+    /* Libraries may print to stdout, so keep the real one to ourselves. */
+    const int fd = dup(1);
+    if (fd < 0) return 1;
+    dup2(2, 1);
+#if defined(_WIN32)
+    _setmode(fd, _O_BINARY);
+    _setmode(0, _O_BINARY);
+#endif
+    g_in = stdin;
+    /* The operating system cleans up; unloading some GPU runtimes hangs. */
+    return (g_out = fdopen(fd, "wb")) ? serve() : 1;
 }

@@ -64,6 +64,10 @@ void ie_run_result_free(ie_run_result *res);
 /* Serves one request read from stdin and writes the answer to stdout, see
  * src/infer/host.c for the messages. Returns the process exit code. */
 int  ie_host_main(void);
+/* The same inside this program, for phones, which do not let an app start
+ * another process. Reads and writes the two file descriptors and closes them.
+ * Providers keep their state in static memory, so only one may run at a time. */
+int  ie_host_serve(int in, int out);
 
 #ifdef __cplusplus
 }

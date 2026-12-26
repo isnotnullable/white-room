@@ -1,6 +1,7 @@
 # White Room
 
-A clean-room, MIT-licensed raster image editor for Windows, Linux and macOS.
+A clean-room, MIT-licensed raster image editor for Windows, Linux and macOS,
+with versions for Android, iPhone and iPad.
 
 **Status: 0.17.0-alpha.** You can open an image, paint, select, move and
 transform, crop and resize, heal, smudge, dodge and burn, write text, work with
@@ -48,6 +49,7 @@ contributing.
 | `src/platform/` | OS wrappers (dynamic libraries, HTTP) |
 | `src/render3d/` | The 3D view and the shader compiler, on SDL's GPU interface (Direct3D 12, Vulkan or Metal) |
 | `src/app/` | The application: SDL3 window, canvas drawing, Dear ImGui panels |
+| `src/mobile/`, `android/`, `ios/` | What the phone versions need, see [docs/PHONES.md](docs/PHONES.md) |
 | `shaders/` | What every shader can use, and the examples in the app |
 | `plugins/` | Model connections. `classic_maps` is an example and not used by the app |
 | `packaging/` | What the macOS app bundle needs |

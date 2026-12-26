@@ -6,6 +6,9 @@
 
 #include "ie/ie_platform.h"
 #include "secrets.h"
+#if defined(IE_MOBILE)
+#  include "mobile.h"
+#endif
 #include "yyjson/yyjson.h"
 
 const ai_task_info AI_TASK[AI_TASKS] = {
@@ -135,6 +138,10 @@ void ai_settings_load(ai_settings *s) {
     ai_settings_folder(s->folder, sizeof s->folder);
     SDL_snprintf(s->models_dir, sizeof s->models_dir, "%smodels", s->folder);
     SDL_CreateDirectory(s->models_dir);
+#if defined(IE_MOBILE)
+    (void)exe;
+    SDL_strlcpy(s->app_dir, mobile_data_dir(), sizeof s->app_dir);
+#else
     if (ie_exe_path(exe, sizeof exe)) {
         char *cut = SDL_strrchr(exe, '/'), *back = SDL_strrchr(exe, '\\');
         if (back > cut) cut = back;
@@ -144,6 +151,7 @@ void ai_settings_load(ai_settings *s) {
 #endif
         SDL_strlcpy(s->app_dir, exe, sizeof s->app_dir);
     }
+#endif
     ai_settings_add(s, AI_BUILTIN);
     ai_settings_add(s, AI_LOCAL);
     SDL_snprintf(path, sizeof path, "%sai.json", s->folder);
@@ -220,7 +228,11 @@ char *ai_request_json(const ai_settings *s, ai_connection *c, const ai_request *
     if (!d) return NULL;
     yyjson_mut_val *o = yyjson_mut_obj(d), *set = yyjson_mut_obj(d);
     yyjson_mut_doc_set_root(d, o);
+#if defined(IE_MOBILE)
+    SDL_snprintf(path, sizeof path, "static:%s", t->plugin);
+#else
     SDL_snprintf(path, sizeof path, "%s/plugins/%s" LIB_EXT, s->app_dir, t->plugin);
+#endif
     SDL_snprintf(cat, sizeof cat, "%s/ai_models.json", s->app_dir);
     yyjson_mut_obj_add_str(d, o, "plugin", path);
     yyjson_mut_obj_add_val(d, o, "settings", set);
@@ -295,9 +307,19 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
 }
 
 bool ai_runtime_present(const ai_settings *s) {
+#if defined(IE_ORT_LINKED)
+    (void)s;
+    return true;
+#elif defined(__ANDROID__)
+    static int found = -1;                 /* it comes with the app, under a name the system resolves */
+    (void)s;
+    if (found < 0) found = SDL_LoadObject(RUNTIME) != NULL;
+    return found == 1;
+#else
     char path[1300];
     SDL_snprintf(path, sizeof path, "%s/" RUNTIME, s->models_dir);
     if (SDL_GetPathInfo(path, NULL)) return true;
     SDL_snprintf(path, sizeof path, "%s/" RUNTIME, s->app_dir);
     return SDL_GetPathInfo(path, NULL);
+#endif
 }

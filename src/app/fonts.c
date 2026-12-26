@@ -113,6 +113,8 @@ static void prepare(void) {
     scan("/System/Library/Fonts", "");
     scan("/Library/Fonts", "");
     scan(SDL_getenv("HOME"), "/Library/Fonts");
+#elif defined(SDL_PLATFORM_ANDROID)
+    scan("/system/fonts", "");
 #else
     scan("/usr/share/fonts", "");
     scan("/usr/local/share/fonts", "");
@@ -140,7 +142,7 @@ int fonts_find(const char *name) {
 }
 
 int fonts_default(void) {
-    static const char *const COMMON[] = { "Arial", "Helvetica", "Segoe UI", "DejaVu Sans", "Liberation Sans", "Noto Sans", "Noto Sans Regular" };
+    static const char *const COMMON[] = { "Arial", "Helvetica", "Segoe UI", "DejaVu Sans", "Liberation Sans", "Noto Sans", "Noto Sans Regular", "Roboto", "Roboto Regular" };
     for (int i = 0; i < (int)SDL_arraysize(COMMON); i++) if (fonts_find(COMMON[i]) >= 0) return fonts_find(COMMON[i]);
     return -1;
 }

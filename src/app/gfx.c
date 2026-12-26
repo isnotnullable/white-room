@@ -36,8 +36,8 @@ static struct {
 static const char *preferred(void) {
 #if defined(SDL_PLATFORM_APPLE)
     return "metal";
-#elif defined(SDL_PLATFORM_WINDOWS)
-    return NULL;                       /* SDL starts with Direct3D 11 */
+#elif defined(SDL_PLATFORM_WINDOWS) || defined(SDL_PLATFORM_ANDROID)
+    return NULL;                       /* SDL starts with Direct3D 11 or OpenGL ES */
 #else
     return "vulkan";
 #endif

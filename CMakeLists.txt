@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.24)
 # The oldest macOS the program starts on. Has no effect elsewhere.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET 15.1 CACHE STRING "Oldest supported iOS")
+endif()
 set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "Oldest supported macOS")
 project(whiteroom VERSION 0.17.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
+option(IE_PHONE_PREVIEW "Build the phone version as a desktop program, to try it" OFF)
 option(IE_FETCH_DEPS  "Download missing dependencies (SDL3) at configure time" ON)
 
 set(CMAKE_C_STANDARD 11)
@@ -26,6 +30,13 @@ if(MSVC)
   set(IE_WARNINGS /W4 /permissive- /wd4100)
 else()
   set(IE_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
+endif()
+
+if(ANDROID OR IOS OR IE_PHONE_PREVIEW)
+  set(IE_MOBILE ON)
+endif()
+if(IOS)
+  add_compile_definitions(IE_MSL_IOS=1 IE_ORT_LINKED=1)
 endif()
 
 # ---- core: no OS windowing or GPU calls ----
@@ -183,6 +194,16 @@ if(IE_BUILD_APP)
     FetchContent_MakeAvailable(SDL3)
   endif()
   if(TARGET SDL3::SDL3)
+    if(IE_BUILD_TESTS)
+      add_executable(ie_touch_tests tests/test_touch.c src/app/touch.c)
+      target_include_directories(ie_touch_tests PRIVATE src/app)
+      target_link_libraries(ie_touch_tests PRIVATE SDL3::SDL3)
+      target_compile_options(ie_touch_tests PRIVATE ${IE_WARNINGS})
+      if(MINGW)
+        target_link_options(ie_touch_tests PRIVATE -static)
+      endif()
+      add_test(NAME touch_gestures COMMAND ie_touch_tests)
+    endif()
     set(IMGUI third_party/imgui)
     add_library(ie_imgui STATIC
       ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp
@@ -232,14 +253,23 @@ if(IE_BUILD_APP)
       add_test(NAME metal_shaders COMMAND ie_metal_tests)
     endif()
 
-    add_executable(whiteroom WIN32 src/app/main.cpp src/app/files.c src/app/clipboard.c src/app/canvas.c src/app/gfx.c
+    if(ANDROID)                            # the Java side loads libmain.so
+      add_library(whiteroom SHARED)
+      set_target_properties(whiteroom PROPERTIES OUTPUT_NAME main)
+    else()
+      add_executable(whiteroom WIN32)
+    endif()
+    target_sources(whiteroom PRIVATE src/app/main.cpp src/app/files.c src/app/clipboard.c src/app/canvas.c src/app/gfx.c
       src/app/colour_panel.cpp src/app/theme.cpp src/app/titlebar.cpp
       src/app/edit_tools.cpp src/app/effects_ui.cpp src/app/effect_job.c src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
-      src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c
+      src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c src/app/touch.c
       src/app/settings.c src/app/settings_ui.cpp src/app/autosave.c)
     target_compile_options(whiteroom PRIVATE ${IE_WARNINGS})
     target_compile_definitions(whiteroom PRIVATE IE_VERSION="${PROJECT_VERSION}-alpha")
+    if(IE_MOBILE)
+      include(cmake/mobile.cmake)
+    endif()
     target_link_libraries(whiteroom PRIVATE ie_core ie_infer ie_yyjson ie_render3d ie_imgui SDL3::SDL3)
     add_dependencies(whiteroom ${IE_PROVIDER_TARGETS})
     if(IE_BUILD_TESTS)
@@ -262,7 +292,7 @@ if(IE_BUILD_APP)
     if(MINGW)
       target_link_options(whiteroom PRIVATE -static)
     endif()
-    if(APPLE)
+    if(APPLE AND NOT IOS)
       set_target_properties(whiteroom PROPERTIES MACOSX_BUNDLE ON OUTPUT_NAME "White Room"
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/packaging/macos/Info.plist.in
         MACOSX_BUNDLE_BUNDLE_NAME "White Room"
@@ -275,10 +305,12 @@ if(IE_BUILD_APP)
       set(IE_DATA_DIR .)
     endif()
     install(TARGETS whiteroom RUNTIME DESTINATION . BUNDLE DESTINATION .)
+    if(NOT IE_MOBILE)
     install(TARGETS ${IE_PROVIDER_TARGETS} LIBRARY DESTINATION ${IE_DATA_DIR}/plugins RUNTIME DESTINATION ${IE_DATA_DIR}/plugins)
+    endif()
     install(FILES data/ai_models.json DESTINATION ${IE_DATA_DIR})
     install(FILES LICENSE THIRD_PARTY.md docs/ALPHA_TESTING.md docs/AI_MODELS.md docs/AI_SERVER.md docs/FILE_FORMATS.md DESTINATION .)
-    if(APPLE)
+    if(APPLE AND NOT IOS)
       # Apple silicon starts only signed programs. This signature names nobody;
       # it has to come last, as it covers the plugins and data in the bundle.
       install(CODE [[
