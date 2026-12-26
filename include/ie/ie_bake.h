@@ -13,7 +13,8 @@ extern "C" {
  * of an image. `strength` is the height of white over black in pixels. With
  * `wrap` the image is treated as a repeating tile. */
 void ie_bake_normal_from_height(const uint8_t *rgba, int w, int h, float strength, bool wrap, uint8_t *out);
-/* The same with both images in `fmt`: IE_FMT_RGBA8 or IE_FMT_RGBA16. */
+/* The same with both images in `fmt`: IE_FMT_RGBA8, IE_FMT_RGBA16 or
+ * IE_FMT_RGBA32F. */
 void ie_bake_normal_from_height_px(ie_format fmt, const void *px, int w, int h, float strength, bool wrap, void *out);
 
 typedef enum ie_bake_kind {

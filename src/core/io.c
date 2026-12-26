@@ -121,7 +121,7 @@ int io_jpeg_orientation(const uint8_t *d, size_t n) {
         if (marker == 0xFF) {
             i++;
             continue;
-        }                                            /* fill byte */
+        } /* fill byte */
         if (marker == 0xDA || marker == 0xD9) break; /* image data */
         const size_t len = ((size_t)d[i + 2] << 8) | d[i + 3];
         if (len < 2 || len > n - i - 2) break;
@@ -1150,7 +1150,7 @@ static bool part_empty(const ie_tile_store *s, const bounds *b, int from, bool r
         for (int y = row ? start : 0; y < IE_TILE_SIZE; y++)
             for (int x = row ? 0 : start; x < IE_TILE_SIZE; x++) {
                 const uint8_t *a = p + ((size_t)y * IE_TILE_SIZE + (size_t)x + 1) * bpp; /* the end of its alpha */
-                if (a[-1] || (bpp == 8 && a[-2])) return false;
+                if (a[-1] || (bpp >= 8 && a[-2])) return false;
             }
     }
     return true;

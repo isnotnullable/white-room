@@ -45,10 +45,10 @@ const uint8_t *space_tile(const ie_doc *d, const layer_px *p, int32_t node, uint
 bool space_build_up(ie_doc *d, layer_px *s, const int32_t *nodes, size_t n);
 /* w x h pixels at (x, y), counted from the corner of `node` at its level;
  * p = NULL reads all layers. Fills the whole rectangle. `to` is A8 for an A8
- * store, and otherwise RGBA8 or RGBA16. */
+ * store, and otherwise a colour format. */
 bool space_read(ie_doc *d, const layer_px *p, int32_t node, int64_t x, int64_t y, int w, int h, ie_format to,
                 void *out);
-/* ie_node_render as RGBA8 or RGBA16. */
+/* ie_node_render as a colour format. */
 bool space_render(const ie_doc *d, int32_t node, ie_format fmt, void *px);
 /* The opposite, relative to the frame, into a new store. */
 bool space_fill_store(ie_doc *d, layer_px *s, int x, int y, int w, int h, ie_format from, const void *px);

@@ -850,7 +850,7 @@ uint8_t *ie_doc_copy_selected(ie_doc *d, bool whole_picture, int *x, int *y, int
 }
 
 void *ie_doc_copy_selected_px(ie_doc *d, bool whole_picture, ie_format fmt, int *x, int *y, int *w, int *h) {
-    if ((fmt != IE_FMT_RGBA8 && fmt != IE_FMT_RGBA16) || d->list.active < 0 || !ready(d)) return NULL;
+    if (!colour_format(fmt) || d->list.active < 0 || !ready(d)) return NULL;
     if (d->space) return space_copy(d, whole_picture, fmt, x, y, w, h);
     int x0 = 0, y0 = 0, x1 = d->w, y1 = d->h;
     if (d->sel && !ie_doc_selection_bounds(d, &x0, &y0, &x1, &y1)) return NULL;
@@ -858,8 +858,9 @@ void *ie_doc_copy_selected_px(ie_doc *d, bool whole_picture, ie_format fmt, int 
     if (!whole_picture && ie_tile_store_count(src) == 0) return NULL;
     const size_t bpp = ie_format_bpp(fmt), W = (size_t)(x1 - x0);
     /* The view has 8 bits, so more than that has to be made again. */
-    ie_tile *own = whole_picture && fmt == IE_FMT_RGBA16 && d->fmt == fmt ? ie_tile_new(fmt) : NULL;
-    if (whole_picture && fmt == IE_FMT_RGBA16 && d->fmt == fmt && !own) return NULL;
+    const bool again = whole_picture && fmt != IE_FMT_RGBA8 && d->fmt != IE_FMT_RGBA8;
+    ie_tile *own = again ? ie_tile_new(fmt) : NULL;
+    if (again && !own) return NULL;
     uint8_t *out = (uint8_t *)calloc(W * (size_t)(y1 - y0), bpp);
     bool any = false;
     for (int ty = y0 / IE_TILE_SIZE; out && ty * IE_TILE_SIZE < y1; ty++)

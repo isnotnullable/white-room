@@ -141,7 +141,7 @@ typedef struct source {
     int32_t node;
     int k;    /* enlarged 2^k times; 8 stands for 8 and more */
     int x, y; /* where the node's corner falls in px */
-    int bpp;  /* 4 or 8, or 1 for masks and selections */
+    int bpp;  /* 4, 8 or 16, or 1 for masks and selections */
 } source;
 
 static int px_bpp(const layer_px *p) { return (int)ie_format_bpp(ie_tile_store_format(p->store)); }
@@ -182,8 +182,10 @@ static void source_row(const source *s, int y, uint8_t *out) {
     for (int x = 0; x < T; x += run, row += b) {
         if (b == 4)
             for (int i = 0; i < run; i++) memcpy(out + (size_t)(x + i) * 4, row, 4);
-        else
+        else if (b == 8)
             for (int i = 0; i < run; i++) memcpy(out + (size_t)(x + i) * 8, row, 8);
+        else
+            for (int i = 0; i < run; i++) memcpy(out + (size_t)(x + i) * 16, row, 16);
     }
 }
 
@@ -243,19 +245,22 @@ uint32_t ie_node_version(const ie_doc *d, int32_t node) {
     return h ? h : 1;
 }
 
-/* Layers from a list of sources, bottom first, as RGBA8 or RGBA16. */
+/* Layers from a list of sources, bottom first, in a colour format. */
 static bool blend_sources(const source *src, const ie_layer_props *const *props, int n, ie_format fmt, uint8_t *out) {
     if (n == 0) return false;
-    const ie_format from = src[0].bpp == 8 ? IE_FMT_RGBA16 : IE_FMT_RGBA8;
+    const ie_format from = px_format((size_t)src[0].bpp);
     const bool single = n == 1 && props[0]->opacity >= 1.0f;
     if (single && from == fmt) {
         source_tile(&src[0], out);
         return true;
     }
     float acc[T * 4], line[T * 4];
-    uint8_t px[T * 8], fine[T * 8];
+    /* Of floats, so that they lie where floats may lie. */
+    float px_f[T * 4], fine_f[T * 4];
+    uint8_t *const px = (uint8_t *)px_f, *const fine = (uint8_t *)fine_f;
     const size_t size = T * ie_format_bpp(fmt);
-    const bool noise = from == IE_FMT_RGBA16 && fmt == IE_FMT_RGBA8;
+    const bool noise = from != IE_FMT_RGBA8 && fmt == IE_FMT_RGBA8;
+    const bool hdr = from == IE_FMT_RGBA32F;
     int still = 8; /* rows repeat when every source is enlarged */
     for (int i = 0; i < n; i++)
         if (src[i].k < still) still = src[i].k;
@@ -264,17 +269,19 @@ static bool blend_sources(const source *src, const ie_layer_props *const *props,
         if (y & ((1 << still) - 1)) {
             if (!noise) memcpy(row, row - size, size);
         } else if (single)
-            source_row(&src[0], y, to);
+            source_row(&src[0], y, from == fmt || noise ? to : px);
         else {
             memset(acc, 0, sizeof acc);
             for (int i = 0; i < n; i++) {
                 source_row(&src[i], y, px);
                 ie_channel_load(IE_CH_COLOUR, from, line, px, T);
-                ie_composite_span(acc, line, T, props[i]->blend, props[i]->opacity);
+                (hdr ? ie_composite_row_hdr : ie_composite_row)(acc, line, T, props[i]->blend, props[i]->opacity, false,
+                                                                0);
             }
             ie_channel_store(IE_CH_COLOUR, noise ? from : fmt, to, acc, T);
         }
-        if (noise) ie_rgba16_dither(row, (const uint16_t *)(const void *)fine, T, 0, y);
+        if (single && !noise && !(y & ((1 << still) - 1))) ie_rgba_convert(fmt, to, from, px, T);
+        if (noise) ie_rgba_dither(row, from, fine, T, 0, y);
     }
     return true;
 }
@@ -356,7 +363,8 @@ static void shrink(const uint8_t *c, size_t bpp, int x0, int y0, int x1, int y1,
 
 /* Put the average of child q's tile into its quarter of the parent. */
 static void shrink_into(const uint8_t *child, int bpp, int q, uint8_t *out) {
-    uint8_t box[T / 2 * T / 2 * 8];
+    float space[T / 2 * T / 2 * 4];
+    uint8_t *const box = (uint8_t *)space;
     const size_t b = (size_t)bpp;
     shrink(child, b, 0, 0, T / 2, T / 2, box);
     for (size_t y = 0; y < T / 2; y++)
@@ -385,7 +393,7 @@ static bool propagate_step(ie_doc *d, ie_undo *u, layer_px *s, const dirty_list 
         int x0 = c.x0 / 2, y0 = c.y0 / 2, x1 = (c.x1 + 1) / 2, y1 = (c.y1 + 1) / 2;
         const source old = find_source(sp, s, p);
         shrink((const uint8_t *)ie_tile_data(ct), b, x0, y0, x1, y1, box);
-        const uint8_t none[8] = { s->outside, 0, 0, 0, 0, 0, 0, 0 };
+        const uint8_t none[PX_MOST] = { s->outside };
         bool same = true;
         for (int y = y0; y < y1 && same; y++)
             for (int x = x0; x < x1 && same; x++) {
@@ -434,7 +442,7 @@ static bool propagate_step(ie_doc *d, ie_undo *u, layer_px *s, const dirty_list 
  * Uses up the list. */
 static bool propagate(ie_doc *d, ie_undo *u, layer_px *s, dirty_list *l) {
     dirty_list next = { NULL, 0, 0 };
-    uint8_t *box = (uint8_t *)malloc(T / 2 * T / 2 * 8);
+    uint8_t *box = (uint8_t *)malloc(T / 2 * T / 2 * PX_MOST);
     bool ok = box != NULL;
     while (ok && l->n) {
         next.n = 0;
@@ -451,7 +459,7 @@ static bool propagate(ie_doc *d, ie_undo *u, layer_px *s, dirty_list *l) {
 
 bool space_build_up(ie_doc *d, layer_px *s, const int32_t *nodes, size_t n) {
     dirty_list cur = { NULL, 0, 0 }, next = { NULL, 0, 0 };
-    uint8_t *box = (uint8_t *)malloc(T / 2 * T / 2 * 8);
+    uint8_t *box = (uint8_t *)malloc(T / 2 * T / 2 * PX_MOST);
     bool ok = box != NULL;
     size_t i = 0;
     int32_t level = n ? d->space->v[nodes[0]].level : 0;
@@ -844,7 +852,7 @@ bool space_pick(ie_doc *d, int x, int y, uint8_t rgba[4]) {
  * reads all layers. */
 bool space_read(ie_doc *d, const layer_px *s, int32_t node, int64_t x, int64_t y, int w, int h, ie_format to,
                 void *data) {
-    uint8_t *px = (uint8_t *)malloc(T * T * 8), *out = (uint8_t *)data;
+    uint8_t *px = (uint8_t *)malloc(T * T * PX_MOST), *out = (uint8_t *)data;
     if (!px) return false;
     const ie_format fmt = s ? ie_tile_store_format(s->store) : to;
     const size_t b = ie_format_bpp(to), sb = ie_format_bpp(fmt);

@@ -176,7 +176,7 @@ static bool bounds_with(ie_doc *d, const layer_px *p, const marks *m, space_rect
     *r = (space_rect){ DBL_MAX, DBL_MAX, -DBL_MAX, -DBL_MAX };
     if (m->top < 0 || !ie_view_from(d, m->top, &at.s, &at.x, &at.y)) return false;
     spots st = { NULL, 0, 0 };
-    uint8_t *buf = (uint8_t *)malloc(IE_TILE_PIXELS * 8);
+    uint8_t *buf = (uint8_t *)malloc(IE_TILE_PIXELS * PX_MOST);
     bool ok = buf && spot_push(&st, at);
     while (ok && st.n) {
         const spot s = st.v[--st.n];
@@ -350,7 +350,10 @@ static void fn_inverse(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *
 }
 static void fn_alpha(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) {
     (void)b;
-    if (bpp == 8)
+    if (bpp == 16)
+        for (int i = 0; i < IE_TILE_PIXELS; i++)
+            o[i] = (uint8_t)(fminf(px_alpha_f32(a + (size_t)i * 16), 1.0f) * 255.0f + 0.5f);
+    else if (bpp == 8)
         for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = ie_to8(((const uint16_t *)(const void *)a)[i * 4 + 3]);
     else
         for (int i = 0; i < IE_TILE_PIXELS; i++) o[i] = a[i * 4 + 3];
@@ -362,7 +365,7 @@ static void fn_in(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) { 
 static void fn_rest(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) { weigh(a, b, 255, bpp, o); }
 static void fn_over(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) {
     memcpy(o, a, IE_TILE_PIXELS * bpp);
-    px_over(bpp == 8 ? IE_FMT_RGBA16 : IE_FMT_RGBA8, o, b, IE_TILE_PIXELS);
+    px_over(px_format(bpp), o, b, IE_TILE_PIXELS);
 }
 static void fn_max(const uint8_t *a, const uint8_t *b, size_t bpp, uint8_t *o) {
     (void)bpp;
@@ -626,7 +629,7 @@ static ie_tile *warp_tile(warp *w, const spot *at, int32_t j, int32_t finest_her
             }
         }
         if (point) continue;
-        const float scale = 1.0f / (float)(sx * sy);
+        const float scale = 1.0f / (float)(sx * sy), most = fmt == IE_FMT_RGBA32F ? 1e9f : 1.0f;
         uint8_t *q = out + (size_t)y * T * bytes;
         if (b == 1) {
             for (int x = 0; x < T; x++) q[x] = (uint8_t)lrintf(fminf(fmaxf(acc[x] * scale, 0), 255));
@@ -635,7 +638,7 @@ static ie_tile *warp_tile(warp *w, const spot *at, int32_t j, int32_t finest_her
         for (int x = 0; x < T; x++) {
             float *p = acc + x * 4;
             const float a = fminf(fmaxf(p[3] * scale, 0), 1);
-            for (int c = 0; c < 3; c++) p[c] = fminf(fmaxf(p[c] * scale, 0), a);
+            for (int c = 0; c < 3; c++) p[c] = fminf(fmaxf(p[c] * scale, 0), a * most);
             p[3] = a;
         }
         ie_channel_store(IE_CH_COLOUR, fmt, q, acc, T);

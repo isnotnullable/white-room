@@ -40,9 +40,11 @@ static float dodge_tone(const ie_brush *b, float v, float a) {
 /* p is premultiplied and linear, unless `plain`. */
 static void dodge_pixel(const ie_brush *b, float *p, float a, bool plain) {
     if (p[3] <= 0.0f) return;
+    /* What is brighter than white is scaled down to it meanwhile. */
+    const float peak = fmaxf(1.0f, fmaxf(p[0], fmaxf(p[1], p[2])) / p[3]);
     float v[3];
     for (int c = 0; c < 3; c++) {
-        v[c] = unit(p[c] / p[3]);
+        v[c] = unit(p[c] / p[3] / peak);
         if (!plain) v[c] = sqrtf(v[c]);
     }
     if (b->keep_colour) {
@@ -57,7 +59,7 @@ static void dodge_pixel(const ie_brush *b, float *p, float a, bool plain) {
             for (int c = 0; c < 3; c++) v[c] = to + (v[c] - to) * (1.0f - to) / (top - to);
     } else
         for (int c = 0; c < 3; c++) v[c] = dodge_tone(b, v[c], a);
-    for (int c = 0; c < 3; c++) p[c] = (plain ? v[c] : v[c] * v[c]) * p[3];
+    for (int c = 0; c < 3; c++) p[c] = (plain ? v[c] : v[c] * v[c]) * peak * p[3];
 }
 
 void retouch_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0, int y0, int x1, int y1) {
@@ -70,7 +72,7 @@ void retouch_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0
     const float scale = (br->mode == IE_BRUSH_SMUDGE ? 1.0f : br->opacity) / 65535.0f;
     const size_t bpp = ie_format_bpp(in->fmt), n = (size_t)(x1 - x0);
     float a[T], f[T * 4], to[T * 4];
-    uint8_t line[T * 8];
+    _Alignas(8) uint8_t line[T * 16];
     for (int y = y0; y < y1; y++) {
         const size_t row = (size_t)(in->cy + (y >> in->k)) * T + (size_t)in->cx, at = (size_t)y * T + (size_t)x0;
         bool any = false;
@@ -252,7 +254,7 @@ static void to_tones(const retouch_host *h, float *p, size_t n) {
         if (p[3] <= 0.0f) continue;
         for (int c = 0; c < 3; c++) {
             p[c] /= p[3];
-            if (!plain) p[c] = sqrtf(p[c]);
+            if (!plain) p[c] = sqrtf(fmaxf(p[c], 0.0f));
         }
     }
 }
@@ -333,7 +335,7 @@ static bool area_write(healer *q, const area *a, const uint8_t *hole) {
                 const float *f = a->px + at * 4;
                 float p[4] = { 0, 0, 0, unit(f[3]) };
                 for (int c = 0; c < 3; c++) {
-                    const float v = unit(f[c]);
+                    const float v = o->fmt == IE_FMT_RGBA32F ? fminf(fmaxf(f[c], 0.0f), 64.0f) : unit(f[c]);
                     p[c] = (plain ? v : v * v) * p[3];
                 }
                 ie_channel_store(o->ch, o->fmt, px + ((size_t)ly * T + (size_t)(lx + k)) * bpp, p, 1);
@@ -409,7 +411,8 @@ static bool smooth(float *v, uint8_t *is, int w, int h) {
         k++;                                                                                                           \
     }
                 ADD(x > 0, at - 1)
-                ADD(x + 1 < w, at + 1) ADD(y > 0, at - W) ADD(y + 1 < h, at + W)
+                ADD(x + 1 < w, at + 1)
+                ADD(y > 0, at - W) ADD(y + 1 < h, at + W)
 #undef ADD
                     for (int c = 0; k && c < 4; c++) v[at * 4 + (size_t)c] = sum[c] / (float)k;
             }
@@ -791,7 +794,7 @@ bool heal_area(const retouch_host *h, int x0, int y0, int x1, int y1, float size
     q.ny = (q.h_ + q.cell - 1) / q.cell;
     q.state = (uint8_t *)calloc((size_t)q.nx * (size_t)q.ny, 1);
     uint8_t *edge = (uint8_t *)calloc((size_t)q.nx * (size_t)q.ny, 1); /* has known pixels inside */
-    q.tile = (uint8_t *)malloc(T * T * 8);
+    q.tile = (uint8_t *)malloc(T * T * 16);
     q.in = (uint8_t *)malloc(T * T);
     bool ok = q.state && edge && q.tile && q.in;
     for (int j = 0, nj; ok && j < q.h_; j += nj)

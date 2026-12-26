@@ -65,12 +65,14 @@ void ie_doc_free(ie_doc *d);
 int ie_doc_width(const ie_doc *d);
 int ie_doc_height(const ie_doc *d);
 
-/* How finely colours are stored: IE_FMT_RGBA8 or IE_FMT_RGBA16, the same for
+/* How finely colours are stored: IE_FMT_RGBA8, IE_FMT_RGBA16 or
+ * IE_FMT_RGBA32F, the same for
  * all layers. Masks and selections always have 8 bits. Functions here that take
  * or give RGBA8 convert as needed; the ones ending in _px take a format. */
 ie_format ie_doc_format(const ie_doc *d);
-/* Convert all layers. One undo step, or none before the first layer. From 16
- * bits to 8, fine noise hides the bands that rounding would show. */
+/* Convert all layers. One undo step, or none before the first layer. Going down
+ * to 8 bits, fine noise hides the bands that rounding would show. Going down from
+ * 32, colours brighter than white become white. */
 bool ie_doc_set_format(ie_doc *d, ie_format fmt);
 /* The same without history, for file loaders. After a failure only free it. */
 bool ie_doc_load_format(ie_doc *d, ie_format fmt);
@@ -236,7 +238,7 @@ uint32_t ie_doc_attachment_version(const ie_doc *d); /* changes with any of them
 
 bool ie_doc_pick(ie_doc *d, int x, int y, uint8_t rgba[4]);
 bool ie_doc_flatten(ie_doc *d, uint8_t *rgba); /* W*H*4 bytes, straight alpha */
-/* The same as RGBA8 or RGBA16. */
+/* The same in any of the three formats. */
 bool ie_doc_flatten_px(ie_doc *d, ie_format fmt, void *px);
 
 #ifdef __cplusplus
