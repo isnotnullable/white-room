@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "edit_tools.h"
+#include "shape_ui.h"
 
 #include "ai_select.h"
 #include "effects_ui.h"
@@ -27,7 +28,8 @@ enum Drag {
     DRAG_PICK,
     DRAG_CORNER, /* a corner or side of a skewed or distorted box */
     DRAG_POINT,  /* a control point of a warp */
-    DRAG_BEND    /* the warped picture itself */
+    DRAG_BEND,   /* the warped picture itself */
+    DRAG_VECTOR  /* the Shape and Pen tools */
 };
 /* What dragging does with the transform tool. */
 enum TMode { T_FREE, T_SKEW, T_DISTORT, T_PERSPECTIVE, T_WARP };
@@ -90,6 +92,8 @@ struct Editor {
     float smudge, exposure;            /* strength, 0..1 */
     int tones;                         /* ie_tones */
     bool keep_colour;
+
+    ShapeUi *shapes; /* the Shape and Pen tools */
 
     bool text_on, text_focus;
     int text_layer; /* -1 until there is something to show */
@@ -213,12 +217,16 @@ const char *ed_paint_problem(const ie_doc *d) {
     if (ie_doc_target(d) != IE_TARGET_NONE) return NULL;
     switch (ie_doc_layer_kind(d, a)) {
     case IE_LAYER_TEXT: return "This is a text layer. Use Layer > Turn text into pixels to paint on it.";
+    case IE_LAYER_SHAPE: return "This is a shape layer. Use Layer > Turn shape into pixels to paint on it.";
     case IE_LAYER_GROUP: return "A group has no pixels. Pick a layer in it, or add a mask to the group.";
     default: return "An adjustment layer has no pixels. Add a mask to it to paint where it applies.";
     }
 }
 
 /* Choose the repeat that a new piece of work at (x, y) belongs to. */
+static bool shape_tool(EditTool t) { return t == ED_SHAPE || t == ED_PEN; }
+static ImVec2 shape_to_win(const void *e, double x, double y) { return to_win((const Editor *)e, x, y); }
+
 static void set_repeat(Editor *e, float x, float y) {
     e->repeat = Vec{ 0, 0 };
     if (ie_doc_mode(e->h.doc) != IE_CANVAS_WRAP) return;
@@ -234,6 +242,11 @@ Editor *ed_new(const EdHost *host) {
     Editor *e = (Editor *)SDL_calloc(1, sizeof *e);
     if (!e) return NULL;
     e->h = *host;
+    e->shapes = shape_new();
+    if (!e->shapes) {
+        SDL_free(e);
+        return NULL;
+    }
     e->tolerance = 24;
     e->connected = true;
     e->feather = 5;
@@ -263,6 +276,7 @@ void ed_free(Editor *e) {
     if (!e) return;
     fx_ui_abort();
     drop_texture(e);
+    shape_free(e->shapes);
     SDL_free(e->path);
     clipboard_quit();
     SDL_free(e->ants);
@@ -283,6 +297,7 @@ void ed_reset(Editor *e, ie_doc *doc) {
     fx_ui_abort();
     e->crop_on = e->text_on = false;
     e->text_layer = -1;
+    shape_reset(e->shapes);
     e->clone_have = e->clone_set = false;
     e->ants_doc = NULL;
     e->repeat = Vec{ 0, 0 };
@@ -576,12 +591,15 @@ void ed_settle(Editor *e) {
         session_end(e, true);
     }
     text_end(e);
+    if (e->drag == DRAG_VECTOR) e->drag = DRAG_NONE;
+    shape_settle(e->shapes, &e->h);
     let_go(e);
 }
 
 bool ed_has_texture(const Editor *e) { return e->s.tex != NULL; }
 bool ed_pending(const Editor *e) {
-    return e->drag != DRAG_NONE || e->text_on || fx_ui_is_open() || (e->s.on && session_changed(&e->s));
+    return e->drag != DRAG_NONE || e->text_on || shape_pending(e->shapes) || fx_ui_is_open() ||
+           (e->s.on && session_changed(&e->s));
 }
 
 bool ed_abort(Editor *e) {
@@ -590,7 +608,8 @@ bool ed_abort(Editor *e) {
         let_go(e);
         return true;
     }
-    const bool busy = e->drag != DRAG_NONE || e->crop_on || e->text_on || (e->s.on && session_changed(&e->s));
+    const bool shaped = shape_abort(e->shapes, &e->h);
+    const bool busy = shaped || e->drag != DRAG_NONE || e->crop_on || e->text_on || (e->s.on && session_changed(&e->s));
     e->drag = DRAG_NONE;
     session_end(e, false);
     e->crop_on = false;
@@ -1090,7 +1109,8 @@ static void stroke_press(Editor *e, SDL_Keymod mod, float pressure) {
 void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
     /* Not while something is on screen that was placed before. A brush stroke
      * goes on in main.cpp, with positions as they are. */
-    if (!ed_strokes(e->h.tool) && e->h.tool != ED_TRANSFORM && !e->s.on && !e->crop_on && !e->text_on)
+    if (!ed_strokes(e->h.tool) && e->h.tool != ED_TRANSFORM && !e->s.on && !e->crop_on && !e->text_on &&
+        !shape_pending(e->shapes))
         set_repeat(e, x, y);
     e->from = e->to = to_doc(e, x, y);
     if (!finite_vec(e->from)) return;
@@ -1152,6 +1172,12 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
     case ED_SMUDGE:
     case ED_DODGE:
     case ED_BURN: stroke_press(e, mod, pressure); break;
+    case ED_SHAPE:
+    case ED_PEN:
+        e->drag = DRAG_VECTOR;
+        shape_press(e->shapes, &e->h, e->h.tool == ED_PEN, e->from.x, e->from.y, 7.0 * e->h.density / scale_now(e),
+                    mod);
+        break;
     case ED_TEXT:
         if (e->text_on)
             text_end(e); /* the click only finishes that text */
@@ -1207,6 +1233,7 @@ void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
     const double dx = e->to.x - e->from.x, dy = e->to.y - e->from.y;
     if (e->s.on) e->s.unit = SDL_min(e->s.unit, move_unit(e));
     switch (e->drag) {
+    case DRAG_VECTOR: shape_motion(e->shapes, &e->h, e->to.x, e->to.y, mod); break;
     case DRAG_CENTRE: move_centre(e); break;
     case DRAG_LASSO: path_add(e, e->to); break;
     case DRAG_MOVE:
@@ -1302,7 +1329,9 @@ void ed_release(Editor *e) {
     e->drag = DRAG_NONE;
     ie_doc *d = e->h.doc;
     bool ok = true;
-    if (was == DRAG_PICK) {
+    if (was == DRAG_VECTOR)
+        shape_release(e->shapes, &e->h);
+    else if (was == DRAG_PICK) {
         const bool shift = (e->mod & SDL_KMOD_SHIFT) != 0, ctrl = (e->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
         const int W = ie_doc_width(d), H = ie_doc_height(d);
         double b[4] = { SDL_clamp(SDL_min(e->from.x, e->to.x), 0.0, (double)W),
@@ -1381,6 +1410,7 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
         return true;
     } /* typing belongs to the text */
     if (e->drag != DRAG_NONE) return true; /* busy until the button is released */
+    if (!cmd && shape_tool(e->h.tool) && shape_key(e->shapes, &e->h, k->key)) return true;
     if (cmd) {
         if (k->repeat) return false;
         switch (k->key) {
@@ -1597,7 +1627,8 @@ void ed_layer_menu(Editor *e) {
         mask_items(e);
         ImGui::EndMenu();
     }
-    if (ImGui::MenuItem("Turn text into pixels", NULL, false, kind == IE_LAYER_TEXT)) {
+    if (ImGui::MenuItem(kind == IE_LAYER_SHAPE ? "Turn shape into pixels" : "Turn text into pixels", NULL, false,
+                        kind == IE_LAYER_TEXT || kind == IE_LAYER_SHAPE)) {
         ed_settle(e);
         ie_doc_rasterize(d, a);
     }
@@ -1983,6 +2014,8 @@ void ed_options(Editor *e) {
     case ED_DODGE:
     case ED_BURN: stroke_options(e); break;
     case ED_TEXT: text_options(e); break;
+    case ED_SHAPE:
+    case ED_PEN: shape_options(e->shapes, &e->h, e->h.tool == ED_PEN); break;
     default: break;
     }
 }
@@ -2387,7 +2420,7 @@ void ed_row_begin(Editor *e, int i) {
 }
 
 void ed_row_end(Editor *e, int i) {
-    static const char *const KIND[] = { "", "group", "adjust", "text" };
+    static const char *const KIND[] = { "", "group", "adjust", "text", "shape" };
     ie_doc *d = e->h.doc;
     const ie_layer_kind kind = ie_doc_layer_kind(d, i);
     const bool mask = ie_doc_has_mask(d, i);
@@ -2426,6 +2459,7 @@ void ed_update(Editor *e, bool idle) {
     if (idle && e->s.on && e->drag == DRAG_NONE && !session_changed(&e->s) &&
         (!frame(e, &f) || f.k > 16 || f.k < 1.0 / 16))
         session_end(e, false);
+    if (shape_tool(e->h.tool)) shape_update(e->shapes, &e->h, idle && !ie_doc_in_stroke(e->h.doc));
     if (e->h.tool == ED_SMART)
         if (const char *text = ai_select_update(e->h.doc, idle && !ie_doc_in_stroke(e->h.doc))) say(e, text);
 }
@@ -2634,6 +2668,7 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
         two_lines(dl, h, 2, false);
         two_lines(dl, v, 2, false);
     }
+    if (shape_tool(e->h.tool)) shape_overlay(e->shapes, &e->h, e->h.tool == ED_PEN, dl, shape_to_win, e, mx, my);
     if (e->text_on) { /* where the text starts */
         const ImVec2 p[2] = { to_win(e, e->text.x, e->text.y), to_win(e, e->text.x, e->text.y - e->text.size * 0.8) };
         two_lines(dl, p, 2, false);
