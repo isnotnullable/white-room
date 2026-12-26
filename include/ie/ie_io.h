@@ -68,7 +68,8 @@ void ie_dib_write(const uint8_t *rgba, int w, int h, uint8_t *out);
  * and PNG gets 16. ORA, IEM, PNG, JPEG, TIFF, PSD and WebP files say which
  * profile the colours have; for the others they are converted to sRGB. *complete (may be NULL) tells whether the file
  * holds the whole document: no layers were flattened, and no transparency or
- * depth was dropped. */
+ * depth was dropped. On success err holds a remark on what the file could not
+ * take as it is, or nothing. */
 bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, char *err, size_t errlen);
 
 /* A flat TIFF file in the colours of a printer or in Lab, for print shops: `to`

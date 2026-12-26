@@ -1,13 +1,21 @@
 /* SPDX-License-Identifier: MIT */
 /* PSD and PSB documents. Source: Adobe's published "Photoshop File Formats
- * Specification" (2019). Layers, groups, masks and the simple adjustments are
- * kept; what the editor has no equivalent for is reported. */
+ * Specification" (2019). Layers, groups, masks, type layers, layer effects and
+ * adjustments are kept, and smart objects travel along; what the editor has no
+ * equivalent for is reported.
+ *
+ * Two blocks are our own and other programs skip them: "wrAd" holds an
+ * adjustment as the editor has it, "wrLy" a text or shape. Each names a
+ * checksum of what other programs see, so that their changes win. */
 #include "formats.h"
 #include "deflate.h"
+#include "psd_int.h"
 #include "ie/ie_edit.h"
+#include "ie/ie_shape.h"
 
 #include <limits.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -307,6 +315,14 @@ typedef struct chan {
     uint64_t len;
     rd data;
 } chan;
+#define KEPT "psd-keep" /* the attachment that smart objects travel in */
+#define SMART_BLOCKS 4
+
+typedef struct keyed {
+    char key[5];
+    rd data;
+} keyed;
+
 typedef struct record {
     int32_t x0, y0, x1, y1;
     int nch;
@@ -318,10 +334,47 @@ typedef struct record {
     int32_t mx0, my0, mx1, my1;
     int mask_default;
     char name[IE_LAYER_NAME_MAX];
-    bool adjust, effects, missing, solid, vector;
+    bool adjust, missing, solid, vector, old_effects, rough_adjust;
     uint8_t rgb[3];
     ie_adjust adj;
+    rd effects, type, own, own_adjust; /* "lfx2", "TySh", "wrLy", "wrAd"; empty when absent */
+    uint32_t native;                   /* checksum of the adjustment other programs see */
+    keyed smart[SMART_BLOCKS];
+    int nsmart;
 } record;
+
+/* What the file had that the document does not, for the message. */
+typedef struct losses {
+    int text, rough_text, fx_group, fx_fill, fx_old, smart, shapes, adjust, rough_adjust, fill_layers, other;
+    unsigned fx; /* PSD_FX_... */
+    const char *why_text;
+    float angle, altitude; /* of the light that effects share */
+    ie_buf keep;           /* entries for the "psd-keep" attachment */
+    uint32_t nkeep;
+} losses;
+
+/* FNV-1a */
+static uint32_t checksum(uint32_t h, const void *data, size_t n) {
+    const uint8_t *p = (const uint8_t *)data;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
+    return h;
+}
+#define CHECK_START 2166136261u
+
+/* Of what shows of a w x h picture at (x0, y0): where and, in 8 bits, what. */
+static uint32_t pixels_checksum(ie_format fmt, const void *px, int x0, int y0, int w, int h) {
+    uint32_t sum = CHECK_START;
+    const size_t bpp = ie_format_bpp(fmt);
+    for (int y = 0; px && y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint8_t c[4];
+            ie_rgba_convert(IE_FMT_RGBA8, c, fmt, (const uint8_t *)px + ((size_t)y * (size_t)w + (size_t)x) * bpp, 1);
+            if (!c[3]) continue;
+            const int32_t at[2] = { x0 + x, y0 + y };
+            sum = checksum(checksum(sum, at, sizeof at), c, 4);
+        }
+    return sum;
+}
 
 static void put_char(char *s, size_t cap, size_t *n, uint32_t c) {
     char b[4];
@@ -376,21 +429,19 @@ static double desc_num(const rd *r, const char *key8, double def) {
 
 static void read_adjust(record *l, const char *key, rd b) {
     ie_adjust a;
-    if (!memcmp(key, "wrAd", 4)) {
-        memset(&a, 0, sizeof a);
-        a.type = (int32_t)u32(&b);
-        a.npts = (int32_t)u32(&b);
-        for (int i = 0; i < IE_ADJUST_VALUES + IE_CURVE_MAX; i++) {
-            const uint32_t u = u32(&b);
-            memcpy(i < IE_ADJUST_VALUES ? &a.v[i] : &a.px[i - IE_ADJUST_VALUES], &u, 4);
+    l->native = checksum(checksum(CHECK_START, key, 4), b.p, left_of(&b));
+    if (psd_adjust_key(key)) {
+        if (!psd_adjust_read(key, b.p, left_of(&b), &a)) {
+            l->missing = true;
+            return;
         }
-        if (b.bad || a.type <= IE_ADJUST_POSTERIZE || a.type >= IE_ADJUST_COUNT) return;
+        l->rough_adjust = true;
     } else if (!memcmp(key, "nvrt", 4))
         a = ie_adjust_default(IE_ADJUST_INVERT);
     else if (!memcmp(key, "post", 4)) {
         a = ie_adjust_default(IE_ADJUST_POSTERIZE);
         a.v[0] = (float)u16(&b);
-        if (a.v[0] > 64) l->odd = true;
+        if (a.v[0] > 64) l->rough_adjust = true;
     } else if (!memcmp(key, "thrs", 4)) {
         a = ie_adjust_default(IE_ADJUST_THRESHOLD);
         a.v[0] = (float)u16(&b) / 255;
@@ -407,7 +458,7 @@ static void read_adjust(record *l, const char *key, rd b) {
                 a.v[3] = v[2] / 255;
                 a.v[4] = v[3] / 255;
             } else if (v[0] != 0 || v[1] != 255 || v[2] != 0 || v[3] != 255 || v[4] != 100)
-                l->odd = true; /* one channel only */
+                l->rough_adjust = true; /* one channel only */
         }
     } else if (!memcmp(key, "curv", 4)) {
         a = ie_adjust_default(IE_ADJUST_CURVES);
@@ -415,7 +466,7 @@ static void read_adjust(record *l, const char *key, rd b) {
         const unsigned version = u16(&b);
         const uint32_t bits = u32(&b);
         if (map || version > 4)
-            l->odd = true;
+            l->rough_adjust = true;
         else
             for (int c = 0; c < 32; c++) {
                 const bool on = version == 1 ? (bits >> c & 1) != 0 : (uint32_t)c < bits;
@@ -431,19 +482,19 @@ static void read_adjust(record *l, const char *key, rd b) {
                         a.npts = (int32_t)i + 1;
                     }
                 }
-                if (c ? !plain : n > IE_CURVE_MAX) l->odd = true;
+                if (c ? !plain : n > IE_CURVE_MAX) l->rough_adjust = true;
             }
     } else if (!memcmp(key, "hue2", 4)) {
         a = ie_adjust_default(IE_ADJUST_HUE);
         u16(&b);
-        if (u8(&b)) l->odd = true; /* colorize */
+        if (u8(&b)) l->rough_adjust = true; /* colorize */
         take(&b, 7);
         a.v[0] = (float)s16(&b);
         a.v[1] = (float)s16(&b) / 100;
         a.v[2] = (float)s16(&b) / 100;
         for (int i = 0; i < 6; i++) {
             take(&b, 8);
-            if (s16(&b) | s16(&b) | s16(&b)) l->odd = true;
+            if (s16(&b) | s16(&b) | s16(&b)) l->rough_adjust = true;
         }
     } else { /* "brit", or its newer form in a descriptor */
         const bool desc = !memcmp(key, "CgEd", 4);
@@ -453,10 +504,31 @@ static void read_adjust(record *l, const char *key, rd b) {
                      co = desc ? desc_num(&b, "Cntrlong", 0) : s16(&b);
         a.v[0] = (float)br / 255;
         a.v[1] = (float)co / 100;
-        l->odd = true; /* close, but not the same maths */
+        l->rough_adjust = true; /* close, but not the same maths */
     }
     l->adj = ie_adjust_clean(&a);
     l->adjust = true;
+}
+
+/* "wrAd", our own: the settings as the editor has them. They count unless the
+ * block that other programs see has changed since. */
+static void read_own_adjust(record *l) {
+    rd b = l->own_adjust;
+    if (!left_of(&b)) return;
+    ie_adjust a;
+    memset(&a, 0, sizeof a);
+    a.type = (int32_t)u32(&b);
+    a.npts = (int32_t)u32(&b);
+    for (int i = 0; i < IE_ADJUST_VALUES + IE_CURVE_MAX; i++) {
+        const uint32_t u = u32(&b);
+        memcpy(i < IE_ADJUST_VALUES ? &a.v[i] : &a.px[i - IE_ADJUST_VALUES], &u, 4);
+    }
+    if (b.bad || a.type < 0 || a.type >= IE_ADJUST_COUNT) return;
+    const uint32_t seen = left_of(&b) >= 4 ? u32(&b) : 0;
+    if (l->adjust && seen != l->native) return;
+    l->adj = ie_adjust_clean(&a);
+    l->adjust = true;
+    l->missing = l->rough_adjust = false;
 }
 
 static bool is_key(const char *k, const char *list) {
@@ -500,9 +572,13 @@ static void read_blocks(record *l, const head *f, rd *r) {
             l->fill = (int)u8(&b);
         else if (!strcmp(key, "clbl"))
             l->apart = left_of(&b) && u8(&b) == 0;
-        else if (is_key(key, "nvrtpostthrslevlcurvhue2britCgEdwrAd"))
+        else if (!strcmp(key, "wrAd"))
+            l->own_adjust = b;
+        else if (!strcmp(key, "wrLy"))
+            l->own = b;
+        else if (is_key(key, "nvrtpostthrslevlcurvhue2britCgEd") || psd_adjust_key(key))
             read_adjust(l, key, b);
-        else if (is_key(key, "blncmixrphflvibAblwhgrdmselcexpAclrLGdFlPtFl"))
+        else if (is_key(key, "PtFlGdFlclrL"))
             l->missing = true;
         else if (!strcmp(key, "SoCo")) {
             const double c[3] = { desc_num(&b, "Rd  doub", -1), desc_num(&b, "Grn doub", -1),
@@ -511,16 +587,24 @@ static void read_blocks(record *l, const head *f, rd *r) {
             if (!l->solid) l->missing = true;
             for (int i = 0; i < 3; i++) l->rgb[i] = (uint8_t)(c[i] <= 0 ? 0 : c[i] >= 255 ? 255 : c[i] + 0.5);
             l->odd = true;
-        } else if (is_key(key, "vmskvsms"))
-            l->vector = l->odd = true;
-        else if (is_key(key, "TyShSoLdPlLdSoLE"))
-            l->odd = true; /* these come with their pixels */
-        else if (is_key(key, "lfx2lrFXlmfx"))
-            l->effects = true;
+        } else if (is_key(key, "vmskvsmsvstkvscg"))
+            l->vector = true;
+        else if (!strcmp(key, "TySh"))
+            l->type = b;
+        else if (is_key(key, "SoLdPlLdSoLEplLd")) { /* these come with their pixels */
+            if (l->nsmart < SMART_BLOCKS) {
+                memcpy(l->smart[l->nsmart].key, key, 5);
+                l->smart[l->nsmart++].data = b;
+            }
+        } else if (!strcmp(key, "lfx2") || (!strcmp(key, "lmfx") && !left_of(&l->effects)))
+            l->effects = b;
+        else if (!strcmp(key, "lrFX"))
+            l->old_effects = true;
         /* Ids, label colours, locks and defaults. Anything else would be lost. */
         else if (!is_key(key, "lnsrlyidinfxknkolspflclrshmdfxrpfcmybrsttslylmgmvmgm"))
             l->odd = true;
     }
+    read_own_adjust(l);
 }
 
 static void read_record(record *l, const head *f, rd *r) {
@@ -768,8 +852,104 @@ static bool add_flat(ie_doc *d, const char *name, bool visible, ie_format fmt, c
            ie_doc_load_entry_px(d, IE_LAYER_RASTER, 0, &p, 0, 0, ie_doc_width(d), ie_doc_height(d), fmt, px);
 }
 
+static char *own_string(rd *b) {
+    const uint32_t n = u32(b);
+    const uint8_t *p = take(b, n);
+    char *s = p ? (char *)malloc((size_t)n + 1) : NULL;
+    if (s) {
+        memcpy(s, p, n);
+        s[n] = 0;
+    }
+    return s;
+}
+
+static float own_float(rd *b) {
+    const uint32_t u = u32(b);
+    float f;
+    memcpy(&f, &u, 4);
+    return f;
+}
+
+/* "wrLy": a text or a shape as the editor has it. False when it is not there, or
+ * another program changed the layer since. */
+static bool read_own(const record *l, uint32_t shown, ie_text *t, bool *is_text, ie_shape *shape,
+                     ie_anchor **anchors) {
+    rd b = l->own;
+    if (u32(&b) != 1) return false;
+    const uint32_t seen = u32(&b), kind = u32(&b);
+    const rd type = l->type;
+    if (b.bad || seen != (left_of(&type) ? checksum(CHECK_START, type.p, left_of(&type)) : shown)) return false;
+    if (kind == 2) {
+        char *s = own_string(&b);
+        const bool ok = s && ie_shape_read(s, shape, anchors);
+        free(s);
+        *is_text = false;
+        return ok;
+    }
+    if (kind != 1) return false;
+    char *text = own_string(&b), *font = own_string(&b), *rich = own_string(&b);
+    bool ok = text && font && rich && strlen(text) < sizeof t->text && strlen(font) < sizeof t->font;
+    if (ok) {
+        memset(t, 0, sizeof *t);
+        memcpy(t->text, text, strlen(text) + 1);
+        memcpy(t->font, font, strlen(font) + 1);
+        const double x = own_float(&b), x2 = own_float(&b), y = own_float(&b), y2 = own_float(&b);
+        t->x = x + x2;
+        t->y = y + y2;
+        t->size = own_float(&b);
+        t->line = own_float(&b);
+        t->align = (int32_t)u32(&b);
+        for (int i = 0; i < 3; i++) t->rgb[i] = (uint8_t)u8(&b);
+        ok = !b.bad && (!rich[0] || ie_text_read(rich, t));
+    }
+    free(text);
+    free(font);
+    free(rich);
+    *is_text = true;
+    return ok;
+}
+
+/* The last entry is a text or shape layer again, if the file says so. */
+static void load_text_or_shape(ie_doc *d, const record *l, uint32_t shown, losses *lost) {
+    ie_text *t = (ie_text *)malloc(sizeof *t);
+    ie_shape shape;
+    ie_anchor *anchors = NULL;
+    bool is_text = false, done = false;
+    rd type = l->type;
+    if (t && left_of(&l->own) && read_own(l, shown, t, &is_text, &shape, &anchors))
+        done = is_text ? ie_doc_load_text(d, t) : ie_doc_load_shape(d, &shape);
+    if (!done && left_of(&type)) {
+        const char *why = "damaged text";
+        bool rough = false;
+        done = t && psd_text_read(type.p, left_of(&type), t, &why, &rough) && ie_doc_load_text(d, t);
+        if (done)
+            lost->rough_text += rough;
+        else {
+            lost->text++;
+            lost->why_text = why;
+        }
+    } else if (!done && l->vector)
+        lost->shapes++;
+    free(anchors);
+    free(t);
+}
+
+/* Keeps the blocks of a smart object for saving, found again by its pixels. */
+static void keep_smart(const record *l, uint32_t shown, losses *lost) {
+    lost->smart++;
+    pd_w32(&lost->keep, shown);
+    pd_w32(&lost->keep, (uint32_t)l->nsmart);
+    for (int i = 0; i < l->nsmart; i++) {
+        const rd b = l->smart[i].data;
+        ie_buf_append(&lost->keep, l->smart[i].key, 4);
+        pd_w32(&lost->keep, (uint32_t)left_of(&b));
+        ie_buf_append(&lost->keep, b.p, left_of(&b));
+    }
+    lost->nkeep++;
+}
+
 /* All layers into a new document, or NULL. */
-static ie_doc *load_layers(const head *f, record *rec, int count, bool *odd) {
+static ie_doc *load_layers(const head *f, record *rec, int count, losses *lost, bool *odd) {
     ie_doc *d = ie_doc_new(f->w, f->h);
     const size_t n = (size_t)f->w * (size_t)f->h;
     int depth = 0;
@@ -794,10 +974,29 @@ static ie_doc *load_layers(const head *f, record *rec, int count, bool *odd) {
         p.adjust = l->adj;
         p.pass_through = group && !memcmp(l->blend, "pass", 4);
         if (!blend_of(l->blend, &p.blend)) *odd = true;
-        if (l->odd || l->missing || l->effects) *odd = true;
+        if (l->odd) lost->other++;
+        if (l->adjust && l->rough_adjust) lost->rough_adjust++;
+        if (l->old_effects && !left_of(&l->effects)) lost->fx_old++;
+        if (left_of(&l->effects)) {
+            ie_style style;
+            unsigned fx = 0;
+            psd_fx_read(l->effects.p, left_of(&l->effects), lost->angle, lost->altitude, &style, &fx);
+            lost->fx |= fx;
+            if (kind == IE_LAYER_RASTER) {
+                p.style = style;
+                if (l->fill < 255 && ie_style_any(&style)) lost->fx_fill++;
+            } else if (ie_style_any(&style))
+                lost->fx_group++;
+        }
         if (depth > IE_DOC_MAX_DEPTH) {
             ok = false;
             break;
+        }
+        if (l->missing) {
+            if (l->solid || sized)
+                lost->fill_layers++;
+            else
+                lost->adjust++;
         }
         if (l->missing && !sized) {
             if (!l->clip) skipped[depth] = true;
@@ -839,6 +1038,11 @@ static ie_doc *load_layers(const head *f, record *rec, int count, bool *odd) {
         } else
             x = y = 0;
         ok = ie_doc_load_entry_px(d, kind, depth, &p, x, y, w, h, fmt, px);
+        if (ok && kind == IE_LAYER_RASTER && (left_of(&l->own) || left_of(&l->type) || l->vector || l->nsmart)) {
+            const uint32_t shown = pixels_checksum(fmt, px, x, y, w, h);
+            load_text_or_shape(d, l, shown, lost);
+            if (l->nsmart) keep_smart(l, shown, lost);
+        }
 
         const int at = ok ? ie_doc_layer_count(d) - 1 : 0;
         if (ok && l->clip && ie_doc_clip_base(d, at) < 0) *odd = true;
@@ -860,6 +1064,66 @@ static ie_doc *load_layers(const head *f, record *rec, int count, bool *odd) {
         return NULL;
     }
     return d;
+}
+
+/* ---- what to tell ---- */
+
+static void add(char *note, size_t cap, const char *fmt, ...) {
+    const size_t n = strlen(note);
+    if (n + 3 >= cap) return;
+    if (n) memcpy(note + n, "; ", 3);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(note + strlen(note), cap - strlen(note), fmt, ap);
+    va_end(ap);
+}
+static const char *s_of(int n) { return n == 1 ? "" : "s"; }
+
+/* The list of what was not taken over, or an empty string. */
+static void told(const losses *l, char *note, size_t cap) {
+    note[0] = 0;
+    if (l->text) add(note, cap, "%d text layer%s now pixels (%s)", l->text, s_of(l->text), l->why_text);
+    if (l->rough_text)
+        add(note, cap, "editing the text of %d layer%s drops some of its formatting", l->rough_text,
+            s_of(l->rough_text));
+    if (l->fx & PSD_FX_GRADIENT) add(note, cap, "gradient effects left out");
+    if (l->fx & PSD_FX_PATTERN) add(note, cap, "pattern overlays left out");
+    if (l->fx & PSD_FX_SATIN) add(note, cap, "satin left out");
+    if (l->fx & PSD_FX_COPIES) add(note, cap, "only one of each kind of effect on a layer");
+    if (l->fx & PSD_FX_DETAIL) add(note, cap, "some effect settings simplified");
+    if (l->fx & PSD_FX_DAMAGED || l->fx_old) add(note, cap, "effects that could not be read left out");
+    if (l->fx_group) add(note, cap, "effects on groups left out");
+    if (l->fx_fill) add(note, cap, "fill opacity also fades effects");
+    if (l->shapes) add(note, cap, "%d vector shape%s or mask%s now pixels", l->shapes, s_of(l->shapes), s_of(l->shapes));
+    if (l->smart)
+        add(note, cap, "%d smart object%s shown as pixels, kept in the PSD while you leave %s unpainted", l->smart,
+            s_of(l->smart), l->smart == 1 ? "it" : "them");
+    if (l->adjust) add(note, cap, "%d adjustment%s left out", l->adjust, s_of(l->adjust));
+    if (l->rough_adjust)
+        add(note, cap, "%d adjustment%s close to the original, not exact", l->rough_adjust, s_of(l->rough_adjust));
+    if (l->fill_layers) add(note, cap, "%d fill layer%s simplified", l->fill_layers, s_of(l->fill_layers));
+    if (l->other) add(note, cap, "other settings on %d layer%s left out", l->other, s_of(l->other));
+}
+
+/* Anything that makes the document less than the file. Smart objects travel
+ * along, and adjustments of the editor's own maths are still adjustments. */
+static bool any_lost(const losses *l) {
+    return l->text || l->rough_text || l->fx || l->fx_group || l->fx_fill || l->fx_old || l->shapes || l->adjust ||
+           l->rough_adjust || l->fill_layers || l->other;
+}
+
+/* The smart objects and what they hold become an attachment of the document. */
+static void attach_smart(ie_doc *d, const losses *l, const ie_buf *global, uint32_t nglobal) {
+    if (!l->nkeep || l->keep.failed || global->failed) return;
+    ie_buf b;
+    memset(&b, 0, sizeof b);
+    ie_buf_append(&b, "PSDK", 4);
+    pd_w32(&b, nglobal);
+    ie_buf_append(&b, global->data, global->len);
+    pd_w32(&b, l->nkeep);
+    ie_buf_append(&b, l->keep.data, l->keep.len);
+    if (!b.failed) (void)ie_doc_load_attachment(d, KEPT, b.data, b.len);
+    ie_buf_free(&b);
 }
 
 /* The block with the layer records: its own length is not part of r. */
@@ -913,6 +1177,13 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
     rd icc = { NULL, NULL, false };
     double dpi = 0;
     bool real = true; /* does the file hold the picture as a whole? */
+    losses lost;
+    memset(&lost, 0, sizeof lost);
+    lost.angle = 120;
+    lost.altitude = 30;
+    ie_buf global;
+    memset(&global, 0, sizeof global);
+    uint32_t nglobal = 0;
     for (rd res = part(&r, u32(&r)); left_of(&res) >= 12;) {
         take(&res, 4);
         const unsigned id = u16(&res);
@@ -930,6 +1201,11 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
             rd q = b;
             const double v = u32(&q) / 65536.0;
             if (!q.bad) dpi = v;
+        }
+        if (id == 1037 || id == 1049) {
+            rd q = b;
+            const int32_t v = s32(&q);
+            if (!q.bad && v >= -360 && v <= 360) *(id == 1037 ? &lost.angle : &lost.altitude) = (float)v;
         }
         if (id == 1057) {
             u32(&b);
@@ -959,7 +1235,7 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
         rd info = part(&sec, len_of(&sec, f.psb));
         if (left_of(&info) > 2) rec = read_layers(&f, &info, &count, &see_through);
         part(&sec, u32(&sec));                /* the global mask */
-        while (!rec && left_of(&sec) >= 12) { /* deep documents have their layers here */
+        while (left_of(&sec) >= 12) { /* deep documents have their layers here */
             if (memcmp(sec.p, "8BIM", 4) && memcmp(sec.p, "8B64", 4)) {
                 sec.p++;
                 continue;
@@ -970,8 +1246,14 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
             sec.p += 4;
             rd b = part(&sec,
                         len_of(&sec, f.psb && is_key(key, "LMskLr16Lr32LayrMt16Mt32MtrnAlphFMsklnk2FEidFXidPxSD")));
-            if (is_key(key, "Lr16Lr32Layr"))
-                rec = read_layers(&f, &b, &count, &see_through);
+            if (is_key(key, "Lr16Lr32Layr")) {
+                if (!rec) rec = read_layers(&f, &b, &count, &see_through);
+            } else if (is_key(key, "lnk2lnkDlnk3lnkE")) { /* what smart objects hold */
+                ie_buf_append(&global, key, 4);
+                pd_w32(&global, (uint32_t)left_of(&b));
+                ie_buf_append(&global, b.p, left_of(&b));
+                nglobal++;
+            }
             else if (is_key(key, "Mt16Mt32Mtrn"))
                 see_through = true;
         }
@@ -984,7 +1266,7 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
     ie_doc *d = NULL;
     bool odd = false, too_many = shown > IE_DOC_MAX_LAYERS;
     if (rec && !too_many && f.mode != INDEXED && f.mode != BITMAP && f.mode != MULTI)
-        d = load_layers(&f, rec, count, &odd);
+        d = load_layers(&f, rec, count, &lost, &odd);
     free(rec);
     fmt_err quiet = { NULL, 0 };
     uint8_t *px = real || !d ? merged(&f, r, see_through, d ? quiet : e) : NULL;
@@ -997,14 +1279,21 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
             ie_doc_set_srgb_blending(d, light);
             if (!(same = looks_same(d, fmt_of(&f), px))) ie_doc_set_srgb_blending(d, !light);
         }
+        if (any_lost(&lost)) odd = true;
+        char list[600];
+        told(&lost, list, sizeof list);
+        attach_smart(d, &lost, &global, nglobal);
         if (!same) {
             const int top = ie_doc_layer_count(d) - 1;
             odd = true;
             if (add_flat(d, "Original look", false, fmt_of(&f), px)) {
                 ie_doc_set_active(d, top);
-                snprintf(note, notelen, "Some features are missing. The hidden layer \"Original look\" shows them.");
+                snprintf(note, notelen, "It looks different here; the hidden layer \"Original look\" shows it as it was%s%s.",
+                         list[0] ? ": " : "", list);
             }
-        } else if (odd)
+        } else if (list[0])
+            snprintf(note, notelen, "Changed on opening: %s.", list);
+        else if (odd)
             snprintf(note, notelen, "Some of its layers use features that were simplified.");
     } else if (px) {
         if (f.channels > colours_of(&f) + (see_through ? 1 : 0)) *simplified = true; /* saved selections */
@@ -1028,6 +1317,8 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
     }
     free(px);
     ie_convert_free(ink);
+    ie_buf_free(&lost.keep);
+    ie_buf_free(&global);
     if (odd) *simplified = true;
     if (d) {
         (void)ie_doc_load_profile(d, profile);
@@ -1155,10 +1446,21 @@ static void block(ie_buf *b, const char *key, const ie_buf *data) {
     ie_buf_append(b, "\0\0\0", pad);
 }
 
+/* Writes the block and frees the data. Its checksum is what a reader will see. */
+static uint32_t put_block(ie_buf *to, const char *key, ie_buf *data, uint32_t start) {
+    while (data->len & 3) ie_buf_append(data, "", 1);
+    const uint32_t sum = checksum(start, data->data, data->failed ? 0 : data->len);
+    block(to, key, data);
+    if (data->failed) to->failed = true;
+    ie_buf_free(data);
+    return sum;
+}
+
 static unsigned q(float v, float k) { return (unsigned)(int)lrintf(v * k); }
 
-/* Returns whether the setting survives as what it is. */
-static bool write_adjust(ie_buf *rec, const ie_adjust *in) {
+/* The adjustment as other programs have it, then, where that is not the same
+ * here, as the editor has it. */
+static void write_adjust(ie_buf *rec, const ie_adjust *in) {
     const ie_adjust a = ie_adjust_clean(in);
     ie_adjust c = a;
     ie_buf b;
@@ -1166,21 +1468,9 @@ static bool write_adjust(ie_buf *rec, const ie_adjust *in) {
     const char *key = "curv";
     bool same = true;
     if (a.type > IE_ADJUST_POSTERIZE) {
-        /* Our own block, which other programs skip: PSD's forms of these mean
-         * other maths. White Room reads the settings back as they were. */
-        w32(&b, (uint32_t)a.type);
-        w32(&b, (uint32_t)a.npts);
-        for (int i = 0; i < IE_ADJUST_VALUES + IE_CURVE_MAX; i++) {
-            const float v = i < IE_ADJUST_VALUES ? a.v[i] : a.px[i - IE_ADJUST_VALUES];
-            uint32_t u;
-            memcpy(&u, &v, 4);
-            w32(&b, u);
-        }
-        block(rec, "wrAd", &b);
-        if (b.failed) rec->failed = true;
-        ie_buf_free(&b);
-        return false;
-    }
+        key = psd_adjust_write(&a, &b);
+        same = false;
+    } else
     switch (a.type) {
     case IE_ADJUST_INVERT: key = "nvrt"; break;
     case IE_ADJUST_POSTERIZE:
@@ -1256,10 +1546,24 @@ static bool write_adjust(ie_buf *rec, const ie_adjust *in) {
         }
         break;
     }
-    block(rec, key, &b);
-    if (b.failed) rec->failed = true;
-    ie_buf_free(&b);
-    return same;
+    uint32_t seen = 0;
+    if (key)
+        seen = put_block(rec, key, &b, checksum(CHECK_START, key, 4));
+    else
+        ie_buf_free(&b);
+    if (same) return;
+    ie_buf own;
+    memset(&own, 0, sizeof own);
+    w32(&own, (uint32_t)a.type);
+    w32(&own, (uint32_t)a.npts);
+    for (int i = 0; i < IE_ADJUST_VALUES + IE_CURVE_MAX; i++) {
+        const float v = i < IE_ADJUST_VALUES ? a.v[i] : a.px[i - IE_ADJUST_VALUES];
+        uint32_t u;
+        memcpy(&u, &v, 4);
+        w32(&own, u);
+    }
+    w32(&own, seen);
+    put_block(rec, "wrAd", &own, CHECK_START);
 }
 
 static void write_name(ie_buf *rec, const char *name) { /* UTF-8 to UTF-16 */
@@ -1297,8 +1601,8 @@ typedef struct pixels {
     ie_format fmt;
     int x, y, w, h;
 } pixels;
-static bool write_record(ie_buf *rec, ie_buf *data, const ie_layer_props *p, const char *blend, pixels im, pixels mask,
-                         int section, const ie_adjust *adj, int bytes, uint8_t *tmp) {
+static void write_record(ie_buf *rec, ie_buf *data, const ie_layer_props *p, const char *blend, pixels im, pixels mask,
+                         int section, const ie_adjust *adj, const ie_buf *more, int bytes, uint8_t *tmp) {
     static const int ID[5] = { -1, 0, 1, 2, -2 }, FROM[5] = { 3, 0, 1, 2, 0 };
     ie_buf rows;
     memset(&rows, 0, sizeof rows);
@@ -1369,13 +1673,161 @@ static bool write_record(ie_buf *rec, ie_buf *data, const ie_layer_props *p, con
         if (b.failed) rec->failed = true;
         ie_buf_free(&b);
     }
-    const bool same = !adj || write_adjust(rec, adj);
+    if (adj) write_adjust(rec, adj);
+    if (more) ie_buf_append(rec, more->data, more->len);
     patch32(rec, extra);
     ie_buf_free(&rows);
-    return same;
 }
 
-bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) {
+static void own_string_out(ie_buf *b, const char *s) {
+    w32(b, (uint32_t)strlen(s));
+    wstr(b, s);
+}
+static void own_float_out(ie_buf *b, float v) {
+    uint32_t u;
+    memcpy(&u, &v, 4);
+    w32(b, u);
+}
+
+/* What saving could not write as it is. */
+typedef struct written {
+    int paths, shapes, filters, blends, smart_gone;
+    bool recipes, extras, local;
+} written;
+
+/* The "TySh" and "wrLy" blocks of a text or shape layer, or nothing. */
+static void write_text_or_shape(const ie_doc *d, int i, uint32_t shown, ie_buf *more, written *w) {
+    const ie_text *t = ie_doc_text(d, i);
+    const ie_shape *shape = ie_doc_shape(d, i);
+    if (!t && !shape) return;
+    uint32_t seen = shown;
+    ie_buf b;
+    memset(&b, 0, sizeof b);
+    if (t) {
+        if (psd_text_write(t, &b))
+            seen = put_block(more, "TySh", &b, CHECK_START);
+        else {
+            if (b.failed) more->failed = true;
+            ie_buf_free(&b);
+            w->paths++;
+        }
+    } else
+        w->shapes++;
+    memset(&b, 0, sizeof b);
+    w32(&b, 1);
+    w32(&b, seen);
+    w32(&b, t ? 1 : 2);
+    bool failed = false;
+    if (t) {
+        char *rich = ie_text_write(t, &failed);
+        own_string_out(&b, t->text);
+        own_string_out(&b, t->font);
+        own_string_out(&b, rich ? rich : "");
+        free(rich);
+        /* Each place as two floats, the second what the first one lost. */
+        const double at[2] = { t->x, t->y };
+        for (int k = 0; k < 2; k++) {
+            own_float_out(&b, (float)at[k]);
+            own_float_out(&b, (float)(at[k] - (float)at[k]));
+        }
+        own_float_out(&b, t->size);
+        own_float_out(&b, t->line);
+        w32(&b, (uint32_t)t->align);
+        for (int k = 0; k < 3; k++) w8(&b, t->rgb[k]);
+    } else {
+        char *s = ie_shape_write(shape);
+        failed = !s;
+        own_string_out(&b, s ? s : "");
+        free(s);
+    }
+    if (failed) more->failed = true;
+    put_block(more, "wrLy", &b, CHECK_START);
+}
+
+/* The smart objects that came with the file. */
+typedef struct kept {
+    rd global, entries;
+    uint32_t nglobal, count;
+    uint8_t *used;
+    bool any;
+} kept;
+
+static void open_kept(const ie_doc *d, kept *k) {
+    memset(k, 0, sizeof *k);
+    size_t n = 0;
+    const uint8_t *p = (const uint8_t *)ie_doc_attachment(d, KEPT, &n);
+    rd r = { p, p ? p + n : NULL, false };
+    if (!p || n < 12 || memcmp(take(&r, 4), "PSDK", 4)) return;
+    k->nglobal = u32(&r);
+    const uint8_t *from = r.p;
+    for (uint32_t i = 0; i < k->nglobal && !r.bad; i++) {
+        take(&r, 4);
+        take(&r, u32(&r));
+    }
+    k->global.p = from;
+    k->global.end = r.p;
+    k->count = u32(&r);
+    k->entries = r;
+    if (r.bad || k->count > 100000 || !(k->used = (uint8_t *)calloc(k->count + 1, 1))) k->count = k->nglobal = 0;
+}
+
+/* The blocks of the smart object that has these pixels. */
+static void write_smart(kept *k, uint32_t shown, ie_buf *more) {
+    rd r = k->entries;
+    for (uint32_t i = 0; i < k->count && !r.bad; i++) {
+        const uint32_t sum = u32(&r), n = u32(&r);
+        const bool mine = sum == shown && !k->used[i];
+        for (uint32_t j = 0; j < n && !r.bad; j++) {
+            const uint8_t *key = take(&r, 4);
+            const uint32_t len = u32(&r);
+            const uint8_t *body = take(&r, len);
+            if (mine && key && body) {
+                wstr(more, "8BIM");
+                ie_buf_append(more, key, 4);
+                w32(more, len);
+                ie_buf_append(more, body, len);
+            }
+        }
+        if (mine) {
+            k->used[i] = 1;
+            k->any = true;
+            return;
+        }
+    }
+}
+
+static void write_global(const kept *k, ie_buf *out) {
+    rd r = k->global;
+    for (uint32_t i = 0; k->any && i < k->nglobal && !r.bad; i++) {
+        const uint8_t *key = take(&r, 4);
+        const uint32_t len = u32(&r);
+        const uint8_t *body = take(&r, len);
+        if (!key || !body) return;
+        const uint32_t pad = (4 - (len & 3)) & 3;
+        wstr(out, "8BIM");
+        ie_buf_append(out, key, 4);
+        w32(out, len + pad);
+        ie_buf_append(out, body, len);
+        ie_buf_append(out, "\0\0\0", pad);
+    }
+}
+
+static void told_saving(const written *w, char *note, size_t cap) {
+    char list[500] = "";
+    if (w->paths) add(list, sizeof list, "text on a path is pixels to other programs");
+    if (w->shapes) add(list, sizeof list, "shapes are pixels to other programs");
+    if (w->filters) add(list, sizeof list, "editable filters are now part of the pixels");
+    if (w->blends) add(list, sizeof list, "%d blend mode%s PSD lacks replaced by the nearest", w->blends, s_of(w->blends));
+    if (w->smart_gone)
+        add(list, sizeof list, "%d painted smart object%s saved as pixels", w->smart_gone, s_of(w->smart_gone));
+    if (w->extras) add(list, sizeof list, "3D models, shaders and the like are not in a PSD");
+    if (w->recipes) add(list, sizeof list, "AI generation settings are not in a PSD");
+    if (w->local) add(list, sizeof list, "the keep-on-this-computer mark is not in a PSD");
+    note[0] = 0;
+    if (list[0]) snprintf(note, cap, "In the PSD: %s.", list);
+}
+
+bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole, char *note, size_t notelen) {
     const int w = ie_doc_width(d), h = ie_doc_height(d), layers = ie_doc_layer_count(d);
     const size_t n = (size_t)w * (size_t)h;
     const ie_format fmt = ie_doc_format(d);
@@ -1390,7 +1842,11 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
     memset(&light, 0, sizeof light);
     if (real && !fmt_light_open(&light, ie_doc_profile(d))) return false;
     const int channels = alpha ? 4 : 3;
-    *whole = ie_doc_attachment_count(d) == 0 && !ie_doc_local_only(d);
+    written report;
+    memset(&report, 0, sizeof report);
+    report.local = ie_doc_local_only(d);
+    report.extras = ie_doc_attachment_count(d) > (ie_doc_attachment(d, KEPT, NULL) ? 1 : 0);
+    *whole = !report.extras && !report.local;
 
     ie_buf_append(out, "8BPS\0\1\0\0\0\0\0\0", 12);
     w16(out, (unsigned)channels);
@@ -1450,6 +1906,8 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
     memset(&data, 0, sizeof data);
     uint8_t *tmp = (uint8_t *)malloc((size_t)IE_DOC_MAX_SIDE * 5);
     ok = tmp != NULL;
+    kept smart;
+    open_kept(d, &smart);
     const pixels none = { NULL, IE_FMT_RGBA8, 0, 0, 0, 0 };
     for (int i = 0; ok && i < layers; i++) {
         /* The lower ends of all groups that start here, outermost first. */
@@ -1460,28 +1918,53 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
             snprintf(end.name, sizeof end.name, "</Layer group>");
             end.opacity = 1;
             end.visible = true;
-            write_record(out, &data, &end, "norm", none, none, 3, NULL, bytes, tmp);
+            write_record(out, &data, &end, "norm", none, none, 3, NULL, NULL, bytes, tmp);
         }
         const ie_layer_kind kind = ie_doc_layer_kind(d, i);
         ie_layer_props own = *ie_doc_layer(d, i);
         const ie_layer_props *p = &own;
         own.clip = ie_doc_clip_base(d, i) >= 0; /* elsewhere the mark could mean something else */
-        if (p->blend >= IE_BLEND_SOFT_DARKEN) *whole = false;
+        if (p->blend >= IE_BLEND_SOFT_DARKEN) report.blends++;
         pixels im = none, mask = none;
         im.fmt = fmt;
         uint8_t *px = NULL, *mx = NULL;
-        if (kind == IE_LAYER_RASTER || kind == IE_LAYER_TEXT || kind == IE_LAYER_SHAPE)
+        const bool drawn = kind == IE_LAYER_RASTER || kind == IE_LAYER_TEXT || kind == IE_LAYER_SHAPE;
+        const bool filtered = drawn && ie_filters_any(&p->filters);
+        if (drawn)
             ok = (im.px = px = io_store_pixels(d, ie_doc_layer_filtered((ie_doc *)(uintptr_t)d, i), &im.x, &im.y, &im.w,
                                                &im.h)) != NULL;
+        ie_buf more;
+        memset(&more, 0, sizeof more);
+        if (ok && drawn) {
+            const uint32_t shown = pixels_checksum(fmt, px, im.x, im.y, im.w, im.h);
+            if (filtered)
+                report.filters++; /* a text made again from its letters would lose them */
+            else
+                write_text_or_shape(d, i, shown, &more, &report);
+            if (kind == IE_LAYER_RASTER) write_smart(&smart, shown, &more);
+            ie_buf fx;
+            memset(&fx, 0, sizeof fx);
+            if (psd_fx_write(&p->style, &fx))
+                put_block(&more, "lfx2", &fx, CHECK_START);
+            else
+                ie_buf_free(&fx);
+            for (int k = 0; k < IE_STYLE_COUNT; k++)
+                if (p->style.item[k].on &&
+                    (p->style.item[k].blend >= IE_BLEND_SOFT_DARKEN ||
+                     p->style.item[k].shade_blend >= IE_BLEND_SOFT_DARKEN))
+                    *whole = false;
+        }
         if (px && real) fmt_light_rows(&light, (float *)(void *)px, (size_t)im.w * (size_t)im.h);
         if (ok && ie_doc_has_mask(d, i))
             ok = (mask.px = mx = io_store_pixels(d, ie_doc_mask_store(d, i), &mask.x, &mask.y, &mask.w, &mask.h)) !=
                  NULL;
-        if (kind == IE_LAYER_TEXT || kind == IE_LAYER_SHAPE || ie_doc_layer_recipe(d, i)) *whole = false;
-        if (ok && !write_record(out, &data, p, kind == IE_LAYER_GROUP && p->pass_through ? "pass" : BLEND_KEY[p->blend],
-                                im, mask, kind == IE_LAYER_GROUP ? 1 : 0, kind == IE_LAYER_ADJUST ? &p->adjust : NULL,
-                                bytes, tmp))
-            *whole = false;
+        if (ie_doc_layer_recipe(d, i)) report.recipes = true;
+        if (ok && !more.failed)
+            write_record(out, &data, p, kind == IE_LAYER_GROUP && p->pass_through ? "pass" : BLEND_KEY[p->blend], im,
+                         mask, kind == IE_LAYER_GROUP ? 1 : 0, kind == IE_LAYER_ADJUST ? &p->adjust : NULL, &more,
+                         bytes, tmp);
+        ok = ok && !more.failed;
+        ie_buf_free(&more);
         free(px);
         free(mx);
         if (data.failed || out->failed || data.len > 0x7FFFFFFF) ok = false; /* the format ends at 2 GB */
@@ -1491,7 +1974,12 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
     while ((out->len - info) & (bytes > 1 ? 3 : 1)) w8(out, 0);
     patch32(out, info);
     if (bytes == 1) w32(out, 0); /* no global mask */
+    write_global(&smart, out);
     patch32(out, sec);
+    for (uint32_t i = 0; i < smart.count; i++) report.smart_gone += !smart.used[i];
+    free(smart.used);
+    if (report.paths || report.filters || report.blends || report.smart_gone || report.recipes) *whole = false;
+    told_saving(&report, note, notelen);
 
     /* The whole picture; what is see-through goes on white, as is usual. */
     ie_buf body;

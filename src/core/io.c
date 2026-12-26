@@ -1882,6 +1882,7 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
         set_err(err, errlen, "Out of memory.");
         return false;
     }
+    char remark[640] = "";
     bool ok = false, whole = kind == IE_FILE_ORA || (ie_doc_is_flat(d) && room && (tagged || !profile));
     switch (kind) {
     case IE_FILE_ORA:
@@ -1900,9 +1901,7 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
     }
     case IE_FILE_TGA: ok = stbi_write_tga_to_func(stb_sink, out, w, h, 4, px); break;
     case IE_FILE_PSD:
-        ok = psd_encode(d, px, out, &whole);
-        for (int i = 0; i < ie_doc_layer_count(d); i++) /* effects are not written */
-            if (ie_style_any(&ie_doc_layer(d, i)->style)) whole = false;
+        ok = psd_encode(d, px, out, &whole, remark, sizeof remark);
         break;
     case IE_FILE_TIFF: {
         tiff_picture pic = { px, fmt, IE_PROFILE_RGB, w, h, ie_doc_dpi(d), profile };
@@ -1974,6 +1973,7 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
         return false;
     }
     if (complete) *complete = whole;
+    set_err(err, errlen, "%s", remark);
     return true;
 }
 

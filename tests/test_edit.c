@@ -384,7 +384,7 @@ static void test_adjustment_files(void) {
         memset(&b, 0, sizeof b);
         bool whole = true, simplified = true;
         char err[200] = "";
-        CHECK(ie_io_encode(d, TYPES[f], &b, &whole, NULL, 0) && whole == (TYPES[f] != IE_FILE_PSD));
+        CHECK(ie_io_encode(d, TYPES[f], &b, &whole, NULL, 0) && whole);
         ie_doc *e = ie_io_decode(b.data, b.len, NULL, &simplified, err, sizeof err);
         CHECK(e && ie_doc_layer_count(e) == ie_doc_layer_count(d));
         for (int i = 1; e && i < ie_doc_layer_count(e) && i < ie_doc_layer_count(d); i++) {
