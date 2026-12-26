@@ -3,6 +3,7 @@
  * files and memory at 8, 16 and 32 bits, and the upscale models.
  *
  *   ie_benchmark picture <8|16|32> [width height]
+ *   ie_benchmark brush <8|16|32> [width height]      the painting part only
  *   ie_benchmark upscale <plugins folder> <models folder> <catalog> <auto|cpu> <side> <model id>
  *
  * Painting covers the brush and the composite of what is in view, not the
@@ -263,6 +264,8 @@ static void files(ie_doc *d, const char *bits) {
 }
 
 /* One depth per process, or the memory of the one before would be used again and not counted. */
+static bool g_brush_only;
+
 static int pictures(int w, int h, ie_format fmt, const char *bits) {
     printf("picture\t%s\t%d x %d\t%d filter threads\n", bits, w, h, workers());
     int level = 0; /* the whole picture in a window of 2560 x 1440 */
@@ -297,6 +300,10 @@ static int pictures(int w, int h, ie_format fmt, const char *bits) {
     paint(d, bits, "at 100%", 0, 200, 0.5f);
     paint(d, bits, "at 100%", 0, 1000, 0.0f);
     paint(d, bits, "whole picture", level, 200, 0.5f);
+    if (g_brush_only) {
+        ie_doc_free(d);
+        return 0;
+    }
     for (int e = 0; e < IE_EFFECT_COUNT; e++) {
         double ms[3];
         bool ok = true;
@@ -392,7 +399,8 @@ static int upscale(char **a) {
 
 int main(int argc, char **argv) {
     if (argc == 8 && strcmp(argv[1], "upscale") == 0) return upscale(argv + 2);
-    if ((argc == 3 || argc == 5) && strcmp(argv[1], "picture") == 0) {
+    g_brush_only = argc > 1 && strcmp(argv[1], "brush") == 0;
+    if ((argc == 3 || argc == 5) && (g_brush_only || strcmp(argv[1], "picture") == 0)) {
         const int w = argc == 5 ? atoi(argv[3]) : 6000, h = argc == 5 ? atoi(argv[4]) : 4000, bits = atoi(argv[2]);
         if (w >= 64 && h >= 64 && ie_doc_size_ok(w, h)) {
             if (bits == 8) return pictures(w, h, IE_FMT_RGBA8, "8-bit");

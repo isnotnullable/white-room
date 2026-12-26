@@ -499,6 +499,8 @@ ie_doc *ie_doc_new_infinite(const uint8_t paper[4]) {
     if (!d) return NULL;
     for (int l = 0; l < d->nlevels; l++) {
         free(d->levels[l].valid);
+        free(d->levels[l].stale);
+        free(d->levels[l].made);
         free(d->levels[l].version);
     }
     memset(d->levels, 0, sizeof d->levels);

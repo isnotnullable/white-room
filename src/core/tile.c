@@ -226,59 +226,78 @@ void ie_tile_store_foreach(const ie_tile_store *s, ie_tile_visit_fn fn, void *us
 
 /* ---- level of detail ---- */
 
-bool ie_tile_store_build_parent(ie_tile_store *s, ie_tile_key parent) {
-    if (s->fmt != IE_FMT_RGBA8 && s->fmt != IE_FMT_RGBA32F && s->fmt != IE_FMT_A8) return false;
-    const ie_tile *kids[4];
+/* The part [x0, x1) x [y0, y1) of a parent from its four children. */
+static void shrink(ie_format fmt, uint8_t *out, const ie_tile *const kids[4], int x0, int y0, int x1, int y1) {
+    const int half = IE_TILE_SIZE / 2;
+    const size_t bpp = ie_format_bpp(fmt);
+    for (int q = 0; q < 4; q++) {
+        const int ox = (q & 1) * half, oy = (q >> 1) * half;
+        const int ax = x0 > ox ? x0 : ox, bx = x1 < ox + half ? x1 : ox + half;
+        const int ay = y0 > oy ? y0 : oy, by = y1 < oy + half ? y1 : oy + half;
+        if (ax >= bx) continue;
+        for (int y = ay; y < by; y++) {
+            uint8_t *o = out + ((size_t)y * IE_TILE_SIZE + (size_t)ax) * bpp;
+            if (!kids[q]) { /* transparent */
+                memset(o, 0, (size_t)(bx - ax) * bpp);
+                continue;
+            }
+            const uint8_t *p = (const uint8_t *)ie_tile_data(kids[q]) +
+                               ((size_t)(y - oy) * 2 * IE_TILE_SIZE + (size_t)(ax - ox) * 2) * bpp;
+            const size_t line = IE_TILE_SIZE * bpp;
+            for (int x = ax; x < bx; x++, o += bpp, p += bpp * 2) {
+                if (fmt == IE_FMT_RGBA32F) {
+                    const float *a = (const float *)p, *b = (const float *)(p + line);
+                    for (size_t c = 0; c < 4; c++) ((float *)o)[c] = 0.25f * (a[c] + a[c + 4] + b[c] + b[c + 4]);
+                } else if (fmt == IE_FMT_A8)
+                    *o = (uint8_t)((p[0] + p[1] + p[line] + p[line + 1] + 2) / 4);
+                else {
+                    /* Box filter with rounding. RGBA8 is straight alpha, so
+                     * colour is weighted by alpha to avoid dark fringes. */
+                    const uint8_t *k[4] = { p, p + 4, p + line, p + line + 4 };
+                    unsigned a = 0, s[3] = { 0, 0, 0 };
+                    for (int i = 0; i < 4; i++) {
+                        a += k[i][3];
+                        for (int c = 0; c < 3; c++) s[c] += (unsigned)k[i][c] * k[i][3];
+                    }
+                    if (a == 4 * 255) /* the usual case, without a slow division */
+                        for (int c = 0; c < 3; c++) o[c] = (uint8_t)((k[0][c] + k[1][c] + k[2][c] + k[3][c] + 2) / 4);
+                    else
+                        for (int c = 0; c < 3; c++) o[c] = (uint8_t)(a ? (s[c] + a / 2) / a : 0u);
+                    o[3] = (uint8_t)((a + 2) / 4);
+                }
+            }
+        }
+    }
+}
+
+static bool kids_of(ie_tile_store *s, ie_tile_key parent, const ie_tile *kids[4]) {
     bool any = false;
     for (int q = 0; q < 4; q++) {
         kids[q] = ie_tile_store_get(s, ie_key(parent.level + 1, parent.tx * 2 + (q & 1), parent.ty * 2 + (q >> 1)));
         any |= kids[q] != NULL;
     }
-    if (!any) {
-        ie_tile_unref(ie_tile_store_swap(s, parent, NULL));
-        return true;
-    }
-    const int half = IE_TILE_SIZE / 2;
-    const size_t ch = (s->fmt == IE_FMT_A8) ? 1 : 4;
-    ie_tile *out = ie_tile_new(s->fmt);
-    if (!out) return false;
-    for (int q = 0; q < 4; q++) {
-        if (!kids[q]) continue; /* transparent quadrant */
-        const int ox = (q & 1) * half, oy = (q >> 1) * half;
-        for (int y = 0; y < half; y++) {
-            for (int x = 0; x < half; x++) {
-                const size_t sx = (size_t)x * 2, sy = (size_t)y * 2;
-                const size_t i00 = sy * IE_TILE_SIZE + sx, i10 = i00 + 1;
-                const size_t i01 = i00 + IE_TILE_SIZE, i11 = i01 + 1;
-                const size_t o = (size_t)(oy + y) * IE_TILE_SIZE + (size_t)(ox + x);
-                if (s->fmt == IE_FMT_RGBA32F) {
-                    const float *p = (const float *)ie_tile_data(kids[q]);
-                    float *d = (float *)tile_pixels(out);
-                    for (size_t c = 0; c < 4; c++)
-                        d[o * 4 + c] = 0.25f * (p[i00 * 4 + c] + p[i10 * 4 + c] + p[i01 * 4 + c] + p[i11 * 4 + c]);
-                } else {
-                    /* 8-bit: box filter with rounding. RGBA8 is straight alpha,
-                     * so colour is weighted by alpha to avoid dark fringes. */
-                    const uint8_t *p = (const uint8_t *)ie_tile_data(kids[q]);
-                    uint8_t *d = (uint8_t *)tile_pixels(out);
-                    if (ch == 1) {
-                        d[o] = (uint8_t)((p[i00] + p[i10] + p[i01] + p[i11] + 2) / 4);
-                    } else {
-                        const size_t idx[4] = { i00, i10, i01, i11 };
-                        unsigned asum = 0, csum[3] = { 0, 0, 0 };
-                        for (int k = 0; k < 4; k++) {
-                            unsigned a = p[idx[k] * 4 + 3];
-                            asum += a;
-                            for (int c = 0; c < 3; c++) csum[c] += p[idx[k] * 4 + (size_t)c] * a;
-                        }
-                        for (int c = 0; c < 3; c++)
-                            d[o * 4 + (size_t)c] = (uint8_t)(asum ? (csum[c] + asum / 2) / asum : 0u);
-                        d[o * 4 + 3] = (uint8_t)((asum + 2) / 4);
-                    }
-                }
-            }
-        }
+    return any;
+}
+
+bool ie_tile_store_build_parent(ie_tile_store *s, ie_tile_key parent) {
+    if (s->fmt != IE_FMT_RGBA8 && s->fmt != IE_FMT_RGBA32F && s->fmt != IE_FMT_A8) return false;
+    const ie_tile *kids[4];
+    ie_tile *out = NULL;
+    if (kids_of(s, parent, kids)) {
+        if (!(out = ie_tile_new(s->fmt))) return false;
+        shrink(s->fmt, (uint8_t *)tile_pixels(out), kids, 0, 0, IE_TILE_SIZE, IE_TILE_SIZE);
     }
     ie_tile_unref(ie_tile_store_swap(s, parent, out));
+    return true;
+}
+
+bool ie_tile_store_build_part(ie_tile_store *s, ie_tile_key parent, int x0, int y0, int x1, int y1) {
+    const ie_tile *kids[4];
+    if (!ie_tile_store_get(s, parent) || !kids_of(s, parent, kids)) return ie_tile_store_build_parent(s, parent);
+    if (s->fmt != IE_FMT_RGBA8 && s->fmt != IE_FMT_RGBA32F && s->fmt != IE_FMT_A8) return false;
+    uint8_t *out = (uint8_t *)ie_tile_store_write(s, parent);
+    if (!out) return false;
+    /* Writing may have moved the list of tiles, but not the tiles. */
+    shrink(s->fmt, out, kids, x0, y0, x1, y1);
     return true;
 }

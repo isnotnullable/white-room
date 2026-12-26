@@ -56,6 +56,8 @@ void ie_tile_store_foreach(const ie_tile_store *s, ie_tile_visit_fn fn, void *us
  * transparent. Removes the parent if all four children are missing.
  * Supported formats: RGBA8, RGBA32F, A8. Returns false for others. */
 bool ie_tile_store_build_parent(ie_tile_store *s, ie_tile_key parent);
+/* The same when only the children of [x0, x1) x [y0, y1) have changed. */
+bool ie_tile_store_build_part(ie_tile_store *s, ie_tile_key parent, int x0, int y0, int x1, int y1);
 
 #ifdef __cplusplus
 }

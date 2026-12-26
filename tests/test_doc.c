@@ -521,7 +521,111 @@ static void test_snapshot(void) {
     ie_buf_free(&copy);
 }
 
+/* Every tile of every level, one after another. Colour that nobody sees is
+ * left out. */
+static uint8_t *all_views(ie_doc *d, size_t *len) {
+    uint8_t *out = NULL;
+    *len = 0;
+    for (int l = 0; l >= ie_doc_min_level(d); l--) {
+        const int w = (ie_doc_width(d) + (1 << -l) - 1) >> -l, h = (ie_doc_height(d) + (1 << -l) - 1) >> -l;
+        for (int ty = 0; ty * IE_TILE_SIZE < h; ty++)
+            for (int tx = 0; tx * IE_TILE_SIZE < w; tx++) {
+                int budget = 1000;
+                CHECK(ie_doc_view_prepare(d, l, tx, ty, &budget));
+                const uint8_t *p = ie_doc_view_tile(d, l, tx, ty);
+                out = (uint8_t *)realloc(out, *len + IE_TILE_PIXELS * 4);
+                uint8_t *o = out + *len;
+                memset(o, 0, IE_TILE_PIXELS * 4);
+                for (int i = 0; p && i < IE_TILE_PIXELS; i++)
+                    if (p[i * 4 + 3]) memcpy(o + i * 4, p + i * 4, 4);
+                *len += IE_TILE_PIXELS * 4;
+            }
+    }
+    return out;
+}
+
+/* A view that was kept up to date piece by piece must be the same as one made
+ * from nothing. Showing another channel and back throws all of it away. */
+static bool same_views(ie_doc *d) {
+    size_t n, m;
+    uint8_t *kept = all_views(d, &n);
+    ie_doc_set_view_channel(d, IE_CH_TEXTURE1);
+    ie_doc_set_view_channel(d, IE_CH_COLOUR);
+    uint8_t *fresh = all_views(d, &m);
+    const bool same = n == m && memcmp(kept, fresh, n) == 0;
+    free(kept);
+    free(fresh);
+    return same;
+}
+
+static void test_partial_views(void) {
+    static const ie_format DEPTH[] = { IE_FMT_RGBA8, IE_FMT_RGBA16, IE_FMT_RGBA32F };
+    const int w = 700, h = 530;
+    uint8_t *px = (uint8_t *)malloc((size_t)w * (size_t)h * 4);
+    for (int i = 0; i < w * h; i++) {
+        px[i * 4] = (uint8_t)i;
+        px[i * 4 + 1] = (uint8_t)(i / w);
+        px[i * 4 + 2] = (uint8_t)(i % 251);
+        px[i * 4 + 3] = (uint8_t)((i % w) * 3 + i / w); /* some of it is clear but has colour */
+    }
+    for (int f = 0; f < 3; f++) {
+        ie_doc *d = ie_doc_new(w, h);
+        CHECK(ie_doc_load_format(d, DEPTH[f]));
+        CHECK(ie_doc_add_image_layer(d, "below", 0, 0, w, h, px));
+        CHECK(ie_doc_add_image_layer(d, "above", 100, 70, 300, 200, px)); /* one tile has two layers, others one */
+        for (int i = 0; i < 4; i++) {
+            ie_brush b = hard(i & 1 ? 25 : 120);
+            b.hardness = 0.2f;
+            b.opacity = 0.6f;
+            b.erase = i == 2;
+            ie_doc_set_active(d, i & 1 ? 0 : 1);
+            CHECK(same_views(d));
+            CHECK(ie_doc_stroke_begin(d, &b, 20, 40 + 90 * i, 1));
+            for (int k = 1; k <= 20; k++) {
+                ie_doc_stroke_add(d, 20 + k * 33.0, 40 + 90 * i + (k % 5) * 11.0, 1);
+                if (k % 3) continue; /* several places between two pictures */
+                ie_doc_stroke_flush(d);
+                CHECK(same_views(d));
+            }
+            CHECK(ie_doc_stroke_end(d));
+            CHECK(same_views(d));
+        }
+        CHECK(ie_doc_undo(d));
+        CHECK(same_views(d));
+        ie_doc_free(d);
+    }
+    free(px);
+}
+
+/* The quick curves for 32 bits agree with the exact ones. */
+static void test_quick_curves(void) {
+    float in[64 * 4], out[64 * 4];
+    float worst = 0.0f;
+    for (int k = 0; k < 4000; k++) {
+        for (int i = 0; i < 64; i++) {
+            const float v = (float)(k * 64 + i) / 32000.0f - 0.5f; /* -0.5 to 7.5 */
+            in[i * 4] = v;
+            in[i * 4 + 1] = v / 1000.0f;
+            in[i * 4 + 2] = v * 500.0f;
+            in[i * 4 + 3] = 1.0f;
+        }
+        for (int way = 0; way < 2; way++) {
+            (way ? ie_linear_to_rgba32f : ie_rgba32f_to_linear)(out, in, 64);
+            for (int i = 0; i < 64 * 4; i++) {
+                if (i % 4 == 3) continue;
+                float e = way ? ie_linear_to_srgb(in[i]) : ie_srgb_to_linear(in[i]);
+                if (e > IE_F32_MOST && way) e = IE_F32_MOST;
+                const float off = fabsf(out[i] - e) / (fabsf(e) > 1.0f ? fabsf(e) : 1.0f);
+                if (off > worst) worst = off;
+            }
+        }
+    }
+    CHECK(worst < 2e-6f);
+}
+
 int main(void) {
+    test_partial_views();
+    test_quick_curves();
     test_generated();
     test_generated_places();
     test_tables();

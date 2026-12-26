@@ -46,11 +46,22 @@ typedef struct extra_list { /* small files that travel with the document */
     int count;
 } extra_list;
 
+typedef struct tile_part { /* a rectangle inside a tile, without x1 and y1 */
+    int16_t x0, y0, x1, y1;
+} tile_part;
+
 typedef struct view_level {
-    int nx, ny; /* size in tiles */
-    uint8_t *valid;
+    int nx, ny;       /* size in tiles */
+    uint8_t *valid;   /* a view_state */
+    uint8_t *made;    /* level 0: how the tile was made, a view_made */
+    tile_part *stale; /* what VIEW_PART has to renew */
     uint32_t *version;
 } view_level;
+
+typedef enum view_state { VIEW_STALE = 0, VIEW_VALID, VIEW_PART } view_state;
+
+/* A part of a tile can only be renewed when the rest was made the same way. */
+typedef enum view_made { MADE_FROM_ONE = 1, MADE_COMPOSED } view_made;
 
 typedef struct view_size { /* the parts of ie_doc that follow from the canvas size */
     int w, h;              /* pixels */
@@ -227,6 +238,8 @@ void px_over(ie_format fmt, uint8_t *o, const uint8_t *s, size_t n);
 
 /* doc.c */
 void doc_invalidate_tile(ie_doc *d, int64_t tx, int64_t ty);
+/* The same when only this part of it has changed. */
+void doc_invalidate_part(ie_doc *d, int64_t tx, int64_t ty, tile_part p);
 void doc_invalidate_all(ie_doc *d);
 void doc_invalidate_entry(ie_doc *d, int i); /* everything entry i can influence */
 void doc_copy_tile_out(const ie_doc *d, const ie_tile *t, int tx, int ty, ie_format to, void *px);
@@ -294,6 +307,9 @@ bool doc_needs_tree(const ie_doc *d);
  * is empty; that is never so when based. */
 bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel ch, bool based, ie_format fmt,
                  void *out);
+/* The same for a part of the tile; the rest of `out` stays as it is. NULL: all. */
+bool doc_compose_part(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel ch, bool based, ie_format fmt,
+                      void *out, const tile_part *part);
 /* The same for every tile there is, into a new store. */
 layer_px *doc_compose_px(ie_doc *d, int lo, int hi, bool clip, ie_channel ch);
 

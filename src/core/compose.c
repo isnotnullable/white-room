@@ -8,6 +8,7 @@
  *
  * Entries clipped to another one are blended onto a solid copy of its colours,
  * which then gets the coverage of the original back. */
+#include "ie/ie_platform.h"
 #include "infinite.h"
 
 #include <math.h>
@@ -20,7 +21,7 @@ typedef struct comp {
     const uint8_t *hide[IE_DOC_MAX_LAYERS]; /* mask tile, or NULL */
     const ie_adjust_prog *adj[IE_DOC_MAX_LAYERS];
     const uint8_t *sel; /* for lifted pixels */
-    int w;              /* pixels per row */
+    int x0, w;          /* first pixel and pixels per row */
     ie_channel channel;
     int16_t base[IE_DOC_MAX_LAYERS]; /* what the entry is clipped to, or -1 */
 } comp;
@@ -107,7 +108,7 @@ static int head_of(const comp *c, int i, int hi, int depth) {
 
 /* The pixels of a layer, or of a group on its own, with the mask. */
 static bool entry_row(const comp *c, int first, int i, int depth, const float *weight, float *buf, int y) {
-    const size_t row = (size_t)y * IE_TILE_SIZE, n = (size_t)c->w;
+    const size_t row = (size_t)y * IE_TILE_SIZE + (size_t)c->x0, n = (size_t)c->w;
     const layer_item *it = &c->d->list.items[i];
     if (it->kind == IE_LAYER_GROUP) {
         if (first == i) return false;
@@ -130,7 +131,7 @@ static bool entry_row(const comp *c, int first, int i, int depth, const float *w
 
 /* Blend entry i, whose lowest child is `first`, with everything clipped to it. */
 static void draw_entry(const comp *c, int first, int i, int hi, int depth, float *acc, int y) {
-    const size_t row = (size_t)y * IE_TILE_SIZE, n = (size_t)c->w;
+    const size_t row = (size_t)y * IE_TILE_SIZE + (size_t)c->x0, n = (size_t)c->w;
     const layer_item *it = &c->d->list.items[i];
     const bool encoded = doc_mix_encoded(c->d, c->channel);
     if (!shown(it)) return;
@@ -213,19 +214,58 @@ static const uint8_t *layer_tile(const ie_doc *d, const layer_px *p, ie_tile_key
     return t;
 }
 
+typedef struct compose_job {
+    const comp *c;
+    int lo, hi, depth, y0, y1, h;
+    ie_format fmt;
+    uint8_t *out;
+    float base[4];
+} compose_job;
+
+enum { BAND = 16 }; /* rows per piece of work */
+
+static void compose_band(void *user, int band) {
+    const compose_job *j = (const compose_job *)user;
+    const comp *c = j->c;
+    const size_t bpp = ie_format_bpp(j->fmt), n = (size_t)c->w;
+    float acc[IE_TILE_SIZE * 4];
+    const int from = j->y0 + band * BAND, to = from + BAND < j->y1 ? from + BAND : j->y1;
+    for (int y = from; y < to; y++) {
+        uint8_t *line = j->out + (size_t)y * IE_TILE_SIZE * bpp, *o = line + (size_t)c->x0 * bpp;
+        if (y >= j->h) {
+            memset(line, 0, IE_TILE_SIZE * bpp);
+            continue;
+        }
+        for (size_t x = 0; x < n; x++) memcpy(acc + x * 4, j->base, sizeof j->base);
+        compose_range(c, j->lo, j->hi, j->depth, acc, y);
+        if (j->fmt == IE_FMT_RGBA8 && c->d->fmt != IE_FMT_RGBA8) {
+            uint16_t fine[IE_TILE_SIZE * 4];
+            doc_from_f32(c->d, c->channel, IE_FMT_RGBA16, fine, acc, n);
+            ie_rgba16_dither(o, fine, n, c->x0, y);
+        } else
+            doc_from_f32(c->d, c->channel, j->fmt, o, acc, n);
+    }
+}
+
 bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel ch, bool based, ie_format fmt,
                  void *out) {
+    return doc_compose_part(d, lo, hi, k, clip, ch, based, fmt, out, NULL);
+}
+
+bool doc_compose_part(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel ch, bool based, ie_format fmt,
+                      void *out, const tile_part *part) {
     comp c;
     made *extra = NULL;
     if (d->space) clip = false;
     c.channel = ch;
     c.d = d;
-    c.w = IE_TILE_SIZE;
+    c.x0 = part ? part->x0 : 0;
+    int x1 = part ? part->x1 : IE_TILE_SIZE;
     c.sel = d->lift_on && d->lift_sel ? layer_tile(d, d->sel, k, &extra) : NULL;
     int h = IE_TILE_SIZE;
     if (clip) {
         if (k.tx < 0 || k.ty < 0 || k.tx >= d->nx || k.ty >= d->ny) return false;
-        if (d->w - k.tx * IE_TILE_SIZE < c.w) c.w = (int)(d->w - k.tx * IE_TILE_SIZE);
+        if (d->w - k.tx * IE_TILE_SIZE < x1) x1 = (int)(d->w - k.tx * IE_TILE_SIZE);
         if (d->h - k.ty * IE_TILE_SIZE < h) h = (int)(d->h - k.ty * IE_TILE_SIZE);
     }
     bool any = false;
@@ -245,6 +285,7 @@ bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel
             c.px[i] = layer_tile(d, it->px, k, &extra);
             any |= c.px[i] != NULL;
         }
+        if (it->props.blend == IE_BLEND_DISSOLVE) c.x0 = 0; /* its grain counts from the start of a row */
         if (it->mask && !it->props.mask_off) c.hide[i] = layer_tile(d, it->mask, k, &extra);
     }
 #define DROP_EXTRA()                                                                                                   \
@@ -259,29 +300,22 @@ bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel
     } /* adjusting nothing gives nothing */
     /* The range may be the inside of a group. */
     int depth = d->list.items[hi - 1].depth;
-    float acc[IE_TILE_SIZE * 4], base[4] = { 0, 0, 0, 0 };
+    c.w = x1 - c.x0;
+    compose_job j = {
+        &c, lo, hi, depth, part ? part->y0 : 0, part ? part->y1 : IE_TILE_SIZE, h, fmt, (uint8_t *)out, { 0, 0, 0, 0 }
+    };
     if (based) {
         uint8_t def[4];
         ie_channel_default(ch, def);
-        doc_to_f32(d, ch, IE_FMT_RGBA8, base, def, 1);
+        doc_to_f32(d, ch, IE_FMT_RGBA8, j.base, def, 1);
     }
     const size_t bpp = ie_format_bpp(fmt);
-    for (int y = 0; y < IE_TILE_SIZE; y++) {
-        uint8_t *o = (uint8_t *)out + (size_t)y * IE_TILE_SIZE * bpp;
-        if (y >= h) {
-            memset(o, 0, IE_TILE_SIZE * bpp);
-            continue;
-        }
-        for (int x = 0; x < IE_TILE_SIZE; x++) memcpy(acc + x * 4, base, sizeof base);
-        compose_range(&c, lo, hi, depth, acc, y);
-        if (fmt == IE_FMT_RGBA8 && d->fmt != IE_FMT_RGBA8) {
-            uint16_t fine[IE_TILE_SIZE * 4];
-            doc_from_f32(d, ch, IE_FMT_RGBA16, fine, acc, (size_t)c.w);
-            ie_rgba16_dither(o, fine, (size_t)c.w, 0, y);
-        } else
-            doc_from_f32(d, ch, fmt, o, acc, (size_t)c.w);
-        memset(o + (size_t)c.w * bpp, 0, (size_t)(IE_TILE_SIZE - c.w) * bpp);
-    }
+    if (x1 < IE_TILE_SIZE && !part) /* right of the canvas */
+        for (int y = 0; y < h; y++)
+            memset((uint8_t *)out + ((size_t)y * IE_TILE_SIZE + (size_t)x1) * bpp, 0,
+                   (size_t)(IE_TILE_SIZE - x1) * bpp);
+    const int bands = (j.y1 - j.y0 + BAND - 1) / BAND;
+    if (c.w > 0) ie_parallel(bands, compose_band, &j);
     DROP_EXTRA();
 #undef DROP_EXTRA
     return true;

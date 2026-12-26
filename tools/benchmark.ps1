@@ -51,6 +51,12 @@ for ($i = 0; $i -le 10; $i++) {
 }
 if (Test-Path $part) { Remove-Item $part }
 
+# Whole frames while painting, in a maximised window. Do not touch the mouse.
+$p = Start-Process -FilePath $exe -ArgumentList '--paint-time', "`"$part`"" -PassThru
+if (-not $p.WaitForExit(300000)) { $p.Kill(); Note "frames`tFAILED: still running after five minutes" }
+elseif (Test-Path $part) { Get-Content $part | ForEach-Object { Note "frames`t$_" }; Remove-Item $part }
+else { Note "frames`tFAILED: no times written" }
+
 # What the open window takes, before any picture is loaded.
 $p = Start-Process -FilePath $exe -PassThru
 Start-Sleep -Seconds 6

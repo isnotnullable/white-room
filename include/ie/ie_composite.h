@@ -80,6 +80,14 @@ static inline uint16_t ie_to16(uint8_t v) { return (uint16_t)(v * 257u); }
  * or infinities in a document. */
 #define IE_F32_MOST 4096.0f /* far brighter than any file format needs */
 
+/* Straight sRGB pixels of 32 bits to premultiplied linear ones and back, as
+ * exact as the two functions for single values but several times faster. */
+void ie_rgba32f_to_linear(float *dst, const float *src, size_t npix);
+void ie_linear_to_rgba32f(float *dst, const float *src, size_t npix);
+
+/* Fill all lookup tables, so that several threads may use what is in here. */
+void ie_composite_prepare(void);
+
 /* Between RGBA8, RGBA16 and RGBA32F, any way or none. dst and src must not overlap. */
 void ie_rgba_convert(ie_format to, void *dst, ie_format from, const void *src, size_t npix);
 

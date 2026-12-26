@@ -128,6 +128,82 @@ uint16_t ie_linear_to_srgb16(float v) {
     return (uint16_t)(lut[i] + (lut[i + 1] - lut[i]) * ((float)(at & 0x7FFF) / 32768.0f));
 }
 
+/* x to a fixed power: 2^e and the middle of one of 128 pieces of 1..2 come from
+ * tables, and four terms of the series for (1 + r)^p, |r| < 1/256, do the rest. */
+typedef struct power {
+    float e[256], m[128], k1, k2, k3;
+} power;
+static power g_decode, g_encode;
+static float g_middle[128]; /* 1 / the middle of each piece */
+
+static void power_make(power *t, double p) {
+    for (int i = 0; i < 256; i++) t->e[i] = (float)pow(2.0, (i - 127) * p);
+    for (int i = 0; i < 128; i++) t->m[i] = (float)pow(1.0 + (i + 0.5) / 128.0, p);
+    t->k1 = (float)p;
+    t->k2 = (float)(p * (p - 1.0) / 2.0);
+    t->k3 = (float)(p * (p - 1.0) * (p - 2.0) / 6.0);
+}
+
+static inline float power_of(const power *t, float x) { /* x > 0 */
+    uint32_t bits;
+    memcpy(&bits, &x, 4);
+    const uint32_t at = bits >> 16 & 127, one = (bits & 0x7FFFFF) | 0x3F800000;
+    float m;
+    memcpy(&m, &one, 4);
+    const float r = (m - (1.0f + ((float)at + 0.5f) / 128.0f)) * g_middle[at];
+    const float s = t->m[at] * t->e[bits >> 23 & 255];
+    return s + s * (r * (t->k1 + r * (t->k2 + r * t->k3)));
+}
+
+static void curves_ready(void) {
+    static bool ready = false;
+    if (ready) return;
+    for (int i = 0; i < 128; i++) g_middle[i] = (float)(1.0 / (1.0 + (i + 0.5) / 128.0));
+    power_make(&g_decode, 2.4);
+    power_make(&g_encode, 1.0 / 2.4);
+    ready = true;
+}
+
+void ie_rgba32f_to_linear(float *dst, const float *src, size_t npix) {
+    curves_ready();
+    for (size_t i = 0; i < npix; i++, dst += 4, src += 4) {
+        const float a = src[3];
+        for (int c = 0; c < 3; c++) {
+            const float v = src[c];
+            dst[c] = !(a > 0.0f)     ? 0.0f
+                     : v <= 0.04045f ? v / 12.92f * a
+                                     : power_of(&g_decode, (v + 0.055f) / 1.055f) * a;
+        }
+        dst[3] = a;
+    }
+}
+
+void ie_linear_to_rgba32f(float *dst, const float *src, size_t npix) {
+    curves_ready();
+    for (size_t i = 0; i < npix; i++, dst += 4, src += 4) {
+        const float a = src[3];
+        if (!(a > 0.0f)) {
+            memset(dst, 0, 4 * sizeof *dst);
+            continue;
+        }
+        for (int c = 0; c < 3; c++) {
+            const float u = src[c] / a;
+            /* A NaN fails every comparison and becomes 0. */
+            const float v = u > 0.0031308f ? 1.055f * power_of(&g_encode, u) - 0.055f : u * 12.92f;
+            dst[c] = v > -IE_F32_MOST ? (v < IE_F32_MOST ? v : IE_F32_MOST) : v < 0.0f ? -IE_F32_MOST : 0.0f;
+        }
+        dst[3] = a < 1.0f ? a : 1.0f;
+    }
+}
+
+void ie_composite_prepare(void) {
+    (void)ie_srgb8_to_linear_table();
+    (void)ie_linear_to_srgb8_table();
+    (void)ie_srgb16_to_linear_table();
+    (void)ie_linear_to_srgb16(0.5f);
+    curves_ready();
+}
+
 void ie_rgba_convert(ie_format to, void *dst, ie_format from, const void *src, size_t npix) {
     if (to == from) {
         memcpy(dst, src, npix * ie_format_bpp(to));
