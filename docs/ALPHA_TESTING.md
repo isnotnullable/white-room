@@ -163,7 +163,8 @@ Rainy window, to use them on your own picture.
 9. Save as `.ora` and reopen it: the model, the shader and its settings come back.
 10. The shader text is coloured and numbered, and the line of an error turns red.
     Rest the mouse on a colour written as numbers, such as `float3(1, 0.5, 0)`,
-    or on the name of a colour setting, to see it.
+    or on the name of a colour setting, to see it. "Colours" above the text
+    lists them all; pick one to go to its line.
 
 ## Canvas types
 

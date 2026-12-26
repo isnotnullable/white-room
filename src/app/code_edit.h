@@ -6,9 +6,22 @@
 #include "ie/ie_shader.h"
 #include "imgui.h"
 
+/* A line to point out, such as the one of a colour picked from the list. */
+struct code_mark {
+    int line;  /* from 1; 0 for none */
+    bool jump; /* bring it into view, once */
+};
+
 /* True when the text changed. `shader` (may be NULL) gives the settings, whose
- * colours show on their names. `error_line` counts from 1; 0 for none.
+ * colours show on their names. `error_line` counts from 1; 0 for none. The mark
+ * goes away when the text changes or is clicked.
  * Like any item, it can be asked IsItemActive afterwards. */
-bool code_edit(const char *id, char *text, size_t cap, ImVec2 size, const ie_shader *shader, int error_line);
+bool code_edit(const char *id, char *text, size_t cap, ImVec2 size, const ie_shader *shader, int error_line,
+               code_mark *mark);
+
+/* Every colour of the shader in one list: the colour settings with what they
+ * are set to, then the colours written in the text, each once. Picking one
+ * marks its line. */
+void code_colours(const char *text, const ie_shader *shader, code_mark *mark);
 
 #endif
