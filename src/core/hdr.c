@@ -3,6 +3,7 @@
  * OpenEXR, through TinyEXR, and Radiance RGBE. Reading the latter is stb's work;
  * writing follows Greg Ward's description of the format ("Real Pixels", Graphics
  * Gems II, and the file format notes that come with Radiance). */
+#include "ie/ie_platform.h"
 #include "formats.h"
 
 #include "exr_vendor.h"
@@ -23,12 +24,39 @@ static float kept(float v) { /* a NaN fails both comparisons */
     return v > -IE_F32_MOST ? (v < IE_F32_MOST ? v : IE_F32_MOST) : v < 0.0f ? -IE_F32_MOST : 0.0f;
 }
 
-void fmt_from_light(float *px, size_t n) {
-    for (size_t i = 0; i < n; i++, px += 4) {
+/* A picture of floats a piece at a time, on every core. */
+#define LIGHT_PIECE 65536
+typedef struct light_job {
+    float *px;
+    size_t n;
+} light_job;
+
+static size_t light_piece(const light_job *j, int i, float **px) {
+    const size_t from = (size_t)i * LIGHT_PIECE;
+    *px = j->px + from * 4;
+    return j->n - from < LIGHT_PIECE ? j->n - from : LIGHT_PIECE;
+}
+
+static void light_all(float *px, size_t n, ie_parallel_fn work) {
+    light_job j = { px, n };
+    ie_parallel((int)((n + LIGHT_PIECE - 1) / LIGHT_PIECE), work, &j);
+}
+
+static void from_piece(void *user, int i) {
+    float *px;
+    for (size_t k = light_piece((const light_job *)user, i, &px); k; k--, px += 4) {
         px[3] = px[3] > 0.0f ? (px[3] < 1.0f ? px[3] : 1.0f) : 0.0f;
-        for (int c = 0; c < 3; c++) px[c] = px[3] > 0.0f ? kept(ie_linear_to_srgb(px[c])) : 0.0f;
+        for (int c = 0; c < 3; c++) px[c] = px[3] > 0.0f ? kept(ie_linear_to_srgb_quick(px[c])) : 0.0f;
     }
 }
+
+static void to_piece(void *user, int i) {
+    float *px;
+    for (size_t k = light_piece((const light_job *)user, i, &px); k; k--, px += 4)
+        for (int c = 0; c < 3; c++) px[c] = ie_srgb_to_linear_quick(px[c]);
+}
+
+void fmt_from_light(float *px, size_t n) { light_all(px, n, from_piece); }
 
 bool fmt_light_open(fmt_light *l, const ie_profile *p) {
     memset(l, 0, sizeof *l);
@@ -47,8 +75,7 @@ void fmt_light_rows(const fmt_light *l, float *px, size_t n) {
         memcpy(line, px, k * 16);
         ie_convert_row(l->c, px, line, k);
     }
-    for (size_t i = 0; !l->c && i < n; i++, px += 4)
-        for (int c = 0; c < 3; c++) px[c] = ie_srgb_to_linear(px[c]);
+    if (!l->c && n) light_all(px, n, to_piece);
 }
 
 void fmt_light_close(fmt_light *l) {

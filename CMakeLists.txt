@@ -88,15 +88,9 @@ add_library(ie_core STATIC
   src/core/examples.c
   src/core/export.c
   src/platform/dynlib.c
-  src/platform/lock.c
-  src/platform/parallel.c)
+  src/platform/lock.c)
 target_sources(ie_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/icc_data.c) # by cmake/formats.cmake
 target_include_directories(ie_core PUBLIC include PRIVATE src/core)
-if(NOT WIN32)
-  set(THREADS_PREFER_PTHREAD_FLAG ON)
-  find_package(Threads REQUIRED)
-  target_link_libraries(ie_core PUBLIC Threads::Threads)
-endif()
 target_compile_options(ie_core PRIVATE ${IE_WARNINGS})
 
 if(IE_BUILD_TESTS)
@@ -105,10 +99,21 @@ endif()
 
 include(cmake/formats.cmake)
 
+# The threads that share out work, used by the codecs too.
+add_library(ie_parallel STATIC src/platform/parallel.c)
+target_include_directories(ie_parallel PUBLIC include)
+target_compile_options(ie_parallel PRIVATE ${IE_WARNINGS})
+if(NOT WIN32)
+  set(THREADS_PREFER_PTHREAD_FLAG ON)
+  find_package(Threads REQUIRED)
+  target_link_libraries(ie_parallel PUBLIC Threads::Threads)
+endif()
+
 # ---- vendored codecs and model readers, kept apart so our warnings do not apply ----
 add_library(ie_stb STATIC src/core/stb_impl.c src/core/deflate.c src/core/truetype.c
   src/core/mesh_vendor.c third_party/ufbx/ufbx.c third_party/mikktspace/mikktspace.c)
 target_include_directories(ie_stb SYSTEM PUBLIC third_party)
+target_link_libraries(ie_stb PUBLIC ie_parallel)
 if(NOT MSVC)
   # Both rely on how processors shift by a whole word or more, and mask the result.
   set_source_files_properties(third_party/mikktspace/mikktspace.c third_party/ufbx/ufbx.c PROPERTIES COMPILE_OPTIONS "-fno-sanitize=shift")

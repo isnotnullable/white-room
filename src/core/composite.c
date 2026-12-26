@@ -196,6 +196,18 @@ void ie_linear_to_rgba32f(float *dst, const float *src, size_t npix) {
     }
 }
 
+float ie_srgb_to_linear_quick(float v) {
+    if (!(v > 0.04045f && v < 1e6f)) return ie_srgb_to_linear(v);
+    curves_ready();
+    return power_of(&g_decode, (v + 0.055f) / 1.055f);
+}
+
+float ie_linear_to_srgb_quick(float v) {
+    if (!(v > 0.0031308f && v < 1e6f)) return ie_linear_to_srgb(v);
+    curves_ready();
+    return 1.055f * power_of(&g_encode, v) - 0.055f;
+}
+
 void ie_composite_prepare(void) {
     (void)ie_srgb8_to_linear_table();
     (void)ie_linear_to_srgb8_table();
