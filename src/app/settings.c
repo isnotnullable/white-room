@@ -25,6 +25,17 @@ static const struct {
     { "clipboard.other_programs", BOOL, AT(clipboard_share), 1, 0, 1 },
     { "new.bits", INT, AT(new_bits), 8, 8, 32 },
     { "screen.profile", BOOL, AT(screen_profile), 0, 0, 1 },
+    { "view.rulers", BOOL, AT(show_rulers), 0, 0, 1 },
+    { "view.grid", BOOL, AT(show_grid), 0, 0, 1 },
+    { "view.guides", BOOL, AT(show_guides), 1, 0, 1 },
+    { "view.guides.locked", BOOL, AT(lock_guides), 0, 0, 1 },
+    { "view.grid.size", INT, AT(grid_size), 64, 2, 4096 },
+    { "view.grid.parts", INT, AT(grid_parts), 4, 1, 32 },
+    { "snap", BOOL, AT(snap), 1, 0, 1 },
+    { "snap.guides", BOOL, AT(snap_guides), 1, 0, 1 },
+    { "snap.grid", BOOL, AT(snap_grid), 1, 0, 1 },
+    { "snap.canvas", BOOL, AT(snap_canvas), 1, 0, 1 },
+    { "snap.layers", BOOL, AT(snap_layers), 1, 0, 1 },
 #undef AT
 };
 

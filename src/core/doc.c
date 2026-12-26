@@ -4,6 +4,7 @@
  * Structural edits are undone by swapping whole layer lists. A list only
  * holds references to layers, so a snapshot costs a few hundred bytes and one
  * command type covers add, delete, reorder, merge and property changes. */
+#include "ie/ie_layout.h"
 #include "ie/ie_platform.h"
 #include "infinite.h"
 #include "infinite_io.h"
@@ -541,12 +542,10 @@ bool ie_doc_load_attachment(ie_doc *d, const char *name, const void *data, size_
     return true;
 }
 
-bool ie_doc_set_attachment(ie_doc *d, const char *name, const void *data, size_t len, const char *label) {
-    if (doc_busy(d)) return false;
+bool doc_attachment_record(ie_doc *d, const char *name, const void *data, size_t len) {
     size_t have = 0;
     const void *cur = ie_doc_attachment(d, name, &have);
     if (cur ? data && have == len && !memcmp(cur, data, len) : !data) return true; /* no change */
-    ie_doc_commit_preview(d, NULL);
     extra_cmd *c = (extra_cmd *)calloc(1, sizeof *c);
     if (!c) return false;
     c->doc = d;
@@ -554,14 +553,21 @@ bool ie_doc_set_attachment(ie_doc *d, const char *name, const void *data, size_t
         free(c);
         return false;
     }
-    ie_undo_begin(d->undo, label);
-    if (!ie_undo_record_command(d->undo, &EXTRA_CMD, c)) {
-        ie_undo_end(d->undo);
-        return false;
-    }
+    if (!ie_undo_record_command(d->undo, &EXTRA_CMD, c)) return false;
     extra_cmd_swap(c);
-    ie_undo_end(d->undo);
     return true;
+}
+
+bool ie_doc_set_attachment(ie_doc *d, const char *name, const void *data, size_t len, const char *label) {
+    if (doc_busy(d)) return false;
+    size_t have = 0;
+    const void *cur = ie_doc_attachment(d, name, &have);
+    if (cur ? data && have == len && !memcmp(cur, data, len) : !data) return true; /* no change */
+    ie_doc_commit_preview(d, NULL);
+    ie_undo_begin(d->undo, label);
+    const bool ok = doc_attachment_record(d, name, data, len);
+    ie_undo_end(d->undo);
+    return ok;
 }
 
 const void *ie_doc_attachment(const ie_doc *d, const char *name, size_t *len) {
@@ -689,7 +695,9 @@ int ie_doc_height(const ie_doc *d) { return d->h; }
 ie_format ie_doc_format(const ie_doc *d) { return d->fmt; }
 int ie_doc_layer_count(const ie_doc *d) { return d->list.count; }
 bool ie_doc_is_flat(const ie_doc *d) {
-    if (d->space || d->list.count != 1 || d->extra.count > 0) return false;
+    /* Guides only help with editing; a flat file may go without them. */
+    const int extras = d->extra.count - (extra_find(&d->extra, IE_GUIDES_ATTACHMENT) >= 0);
+    if (d->space || d->list.count != 1 || extras > 0) return false;
     const layer_item *it = &d->list.items[0];
     const ie_layer_props *p = &it->props;
     return ie_channel_of_layer(p->name) == d->channel && it->kind == IE_LAYER_RASTER && !it->mask && !it->px->wide &&
@@ -711,6 +719,7 @@ void ie_doc_set_active(ie_doc *d, int i) {
     if (!valid_index(d, i) || doc_busy(d)) return;
     if (d->list.active != i) d->edit_mask = false;
     d->list.active = i;
+    doc_unpick(d);
 }
 
 /* ---- structural undo ---- */
@@ -977,6 +986,7 @@ int doc_insert_place(const ie_doc *d, int *depth) {
 
 bool doc_insert(ie_doc *d, const layer_item *it, int at, const char *label) {
     if (!doc_edit_begin(d, label)) return false;
+    doc_unpick(d);
     if (!doc_list_insert(&d->list, at, it)) return doc_edit_abort(d);
     d->list.active = at;
     d->edit_mask = false;
@@ -1114,19 +1124,18 @@ static layer_px *px_copy(const layer_px *src) {
     return NULL;
 }
 
-bool ie_doc_duplicate_layer(ie_doc *d, int i) {
-    if (!valid_index(d, i)) return false;
+bool doc_duplicate_entry(ie_doc *d, int i) {
     const int lo = ie_doc_layer_first(d, i), n = i - lo + 1;
     const int at = doc_clip_top(d, i) + 1;
-    if (d->list.count + n > IE_DOC_MAX_LAYERS || !doc_edit_begin(d, "Duplicate layer")) return false;
     for (int k = 0; k < n; k++) {
         layer_item it = d->list.items[lo + k];
         layer_px *mask = it.mask;
+        it.picked = false;
         it.px = px_copy(it.px);
-        if (!it.px) return doc_edit_abort(d);
+        if (!it.px) return false;
         if (mask && !(it.mask = px_copy(mask))) {
             doc_px_unref(it.px);
-            return doc_edit_abort(d);
+            return false;
         }
         if (it.text) it.text->refs++;
         if (it.shape) it.shape->refs++;
@@ -1134,9 +1143,19 @@ bool ie_doc_duplicate_layer(ie_doc *d, int i) {
         if (k == n - 1 && strlen(it.props.name) + sizeof suffix <= sizeof it.props.name) strcat(it.props.name, suffix);
         if (!doc_list_insert(&d->list, at + k, &it)) {
             doc_item_unref(&it);
-            return doc_edit_abort(d);
+            return false;
         }
     }
+    return true;
+}
+
+bool ie_doc_duplicate_layer(ie_doc *d, int i) {
+    if (!valid_index(d, i)) return false;
+    const int n = i - ie_doc_layer_first(d, i) + 1;
+    const int at = doc_clip_top(d, i) + 1;
+    if (d->list.count + n > IE_DOC_MAX_LAYERS || !doc_edit_begin(d, "Duplicate layer")) return false;
+    doc_unpick(d);
+    if (!doc_duplicate_entry(d, i)) return doc_edit_abort(d);
     d->list.active = at + n - 1;
     d->edit_mask = false;
     doc_invalidate_entry(d, at + n - 1);

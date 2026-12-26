@@ -74,10 +74,15 @@ FOGRA39 for CMYK files without one. Saving over such a file is not offered.
 GIF, BMP, TGA, PDF, EXR and HDR files are converted to sRGB colours when they are
 saved. Pictures that are added to an image are converted to its profile.
 
+## Guides
+
+`.ora` projects and PSD files keep them. Other types leave them out, also when
+Ctrl+S writes straight back to a PNG.
+
 ## PSD
 
 Kept in both directions: layers, groups, layer masks, names, opacity,
-visibility, clipping, all blend modes that Photoshop has, and levels, curves, invert,
+visibility, clipping, guides, all blend modes that Photoshop has, and levels, curves, invert,
 threshold and posterize adjustments. Hue/saturation is kept too; brightness and
 contrast is written as a curve with the same effect.
 
