@@ -3071,6 +3071,7 @@ int main(int argc, char **argv) {
     const char *driver = NULL;
     static App app;
     int phone_w = 0, phone_h = 0; /* a window that looks like a phone, for trying that layout */
+    bool aside = false;           /* --other-monitor: for timing runs that should not be in the way */
     for (int i = 1; i < argc; i++) {
         if (!SDL_strcmp(argv[i], "--renderer") && i + 1 < argc)
             driver = argv[++i];
@@ -3080,6 +3081,8 @@ int main(int argc, char **argv) {
             paint_to = argv[++i];
         else if (!SDL_strcmp(argv[i], "--shader-time") && i + 1 < argc)
             shader_to = argv[++i];
+        else if (!SDL_strcmp(argv[i], "--other-monitor"))
+            aside = true;
         else if (!SDL_strcmp(argv[i], "--phone") && i + 2 < argc) {
             phone_w = SDL_atoi(argv[i + 1]);
             phone_h = SDL_atoi(argv[i + 2]);
@@ -3211,6 +3214,19 @@ int main(int argc, char **argv) {
     }
     update_title(a);
     startup_step("interface");
+    if (aside) {
+        /* A monitor other than the main one, and without taking the keyboard. */
+        int n = 0;
+        SDL_DisplayID *ids = SDL_GetDisplays(&n);
+        for (int i = 0; ids && i < n; i++) {
+            if (ids[i] == SDL_GetPrimaryDisplay()) continue;
+            SDL_SetWindowPosition(a->win, SDL_WINDOWPOS_CENTERED_DISPLAY(ids[i]),
+                                  SDL_WINDOWPOS_CENTERED_DISPLAY(ids[i]));
+            SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+            break;
+        }
+        SDL_free(ids);
+    }
     SDL_ShowWindow(a->win);
     startup_step("show window");
     SDL_AddEventWatch(while_resizing, a);
