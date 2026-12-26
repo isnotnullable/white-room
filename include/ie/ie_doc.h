@@ -145,7 +145,19 @@ const char *ie_doc_undo_label(const ie_doc *d);
 bool        ie_doc_modified(const ie_doc *d);
 void        ie_doc_mark_saved(ie_doc *d);
 void        ie_doc_mark_unsaved(ie_doc *d);      /* content that no file holds yet */
+/* The same for a state from earlier on, such as that of a snapshot. */
+typedef struct ie_doc_state { uint64_t id; double dpi; bool local_only; } ie_doc_state;
+ie_doc_state ie_doc_state_now(const ie_doc *d);
+bool        ie_doc_state_is(const ie_doc *d, const ie_doc_state *s);   /* not counting an open preview */
+void        ie_doc_mark_saved_as(ie_doc *d, const ie_doc_state *s);
 void        ie_doc_set_undo_budget(ie_doc *d, size_t bytes);
+
+/* A copy of what a file would hold, for encoding on another thread while this
+ * document changes. Shares the pixels until one side writes to them, so it is
+ * cheap. It has no history and no selection. NULL during a stroke or without
+ * memory. Of an open preview it has the state before, which is what
+ * ie_doc_state_now tells. */
+ie_doc     *ie_doc_snapshot(const ie_doc *d);
 
 /* ---- composited result ---- */
 /* Levels run from 0 (full size) down to ie_doc_min_level (one tile). */

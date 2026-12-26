@@ -402,6 +402,77 @@ static void test_generated(void) {
     ie_doc_free(d);
 }
 
+/* A snapshot keeps its content while the document changes, and a recovery copy
+ * of it holds everything. */
+static void test_snapshot(void) {
+    ie_doc *d = doc_white(700, 500);
+    ie_brush b = hard(30);
+    ie_adjust inv = ie_adjust_default(IE_ADJUST_INVERT);
+    CHECK(ie_doc_add_layer(d, "Paint") && ie_doc_stroke_begin(d, &b, 100, 100, 1));
+    CHECK(ie_doc_snapshot(d) == NULL);
+    ie_doc_stroke_end(d);
+    CHECK(ie_doc_add_mask(d, 1, IE_MASK_SHOW_ALL) && ie_doc_add_adjustment(d, "Invert", &inv));
+    CHECK(ie_doc_set_attachment(d, "note", "hello", 5, "Note"));
+    ie_doc_set_dpi(d, 300);
+    const ie_doc_state state = ie_doc_state_now(d);
+    uint8_t *want = flat(d);
+    ie_doc *s = ie_doc_snapshot(d);
+    CHECK(s && !ie_doc_modified(s) && same(s, want) && ie_doc_layer_count(s) == 3);
+
+    ie_doc_set_active(d, 1);
+    ie_doc_edit_mask(d, false);
+    CHECK(ie_doc_state_is(d, &state));
+    b.rgb[1] = 255;
+    CHECK(ie_doc_stroke_begin(d, &b, 105, 105, 1));      /* into a shared tile */
+    ie_doc_stroke_end(d);
+    CHECK(!ie_doc_state_is(d, &state) && !same(d, want) && same(s, want));
+    ie_doc_mark_saved_as(d, &state);
+    CHECK(ie_doc_modified(d) && ie_doc_undo(d) && !ie_doc_modified(d));
+    /* What is only a preview is left out, and stays open. */
+    ie_layer_props p = *ie_doc_layer(d, 2);
+    p.visible = false;
+    CHECK(ie_doc_preview_props(d, 2, &p) && ie_doc_state_is(d, &state) && !same(d, want));
+    ie_doc *q = ie_doc_snapshot(d);
+    CHECK(q && same(q, want) && ie_doc_modified(d));
+    ie_doc_free(q);
+    ie_doc_free(d);                                      /* the snapshot outlives it */
+
+    ie_buf copy = { 0 }, whole = { 0 };
+    char err[200] = "";
+    CHECK(ie_io_encode_copy(s, &copy, err, sizeof err) && ie_io_encode(s, IE_FILE_ORA, &whole, NULL, err, sizeof err));
+    CHECK(copy.len < whole.len);
+    ie_doc *r = ie_io_decode(copy.data, copy.len, "x", NULL, err, sizeof err);
+    size_t n = 0;
+    CHECK(r && same(r, want) && ie_doc_layer_count(r) == 3 && ie_doc_has_mask(r, 1) && ie_doc_dpi(r) == 300);
+    CHECK(r && ie_doc_attachment(r, "note", &n) && n == 5);
+    ie_doc_free(r);
+    ie_buf_free(&copy);
+    ie_buf_free(&whole);
+    ie_doc_free(s);
+    free(want);
+
+    /* Infinite: the tree is copied too. */
+    d = ie_doc_new_infinite(WHITE);
+    CHECK(d && ie_doc_load_solid_layer(d, "Layer 1", CLEAR));
+    ie_view_resize(d, 800, 600);
+    b = hard(40);
+    CHECK(ie_doc_stroke_begin(d, &b, 400, 300, 1));
+    ie_doc_stroke_end(d);
+    s = ie_doc_snapshot(d);
+    ie_view_zoom(d, 64, 400, 300);                       /* new nodes, only in the original */
+    b.rgb[0] = 0;
+    CHECK(ie_doc_stroke_begin(d, &b, 400, 300, 1));
+    ie_doc_stroke_end(d);
+    ie_doc_free(d);
+    CHECK(s && ie_io_encode_copy(s, &copy, err, sizeof err));
+    ie_doc_free(s);
+    r = ie_io_decode(copy.data, copy.len, "x", NULL, err, sizeof err);
+    CHECK(r && ie_doc_mode(r) == IE_CANVAS_INFINITE);
+    if (r) { ie_view_resize(r, 800, 600); CHECK(px_is(r, 400, 300, RED, 0)); }
+    ie_doc_free(r);
+    ie_buf_free(&copy);
+}
+
 int main(void) {
     test_generated();
     test_generated_places();
@@ -415,6 +486,7 @@ int main(void) {
     test_merge_looks_same();
     test_mip_edges();
     test_what_files_keep();
+    test_snapshot();
     CHECK(ie_tile_live_count() == 0);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
