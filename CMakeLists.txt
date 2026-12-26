@@ -48,6 +48,7 @@ add_library(ie_core STATIC
   src/core/doc.c
   src/core/effects.c
   src/core/effects_doc.c
+  src/core/brushes.c
   src/core/paint.c
   src/core/retouch.c
   src/core/infinite.c
@@ -149,6 +150,11 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_doc_tests PRIVATE ie_core)
   target_compile_options(ie_doc_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME documents_and_files COMMAND ie_doc_tests)
+
+  add_executable(ie_brush_tests tests/test_brush.c)
+  target_link_libraries(ie_brush_tests PRIVATE ie_core)
+  target_compile_options(ie_brush_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME brushes COMMAND ie_brush_tests)
 
   add_executable(ie_material_tests tests/test_material.c)
   target_link_libraries(ie_material_tests PRIVATE ie_core)
@@ -298,7 +304,8 @@ if(IE_BUILD_APP)
       src/app/edit_tools.cpp src/app/effects_ui.cpp src/app/style_ui.cpp src/app/effect_job.c src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/code_edit.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_select.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
       src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c src/app/touch.c
-      src/app/settings.c src/app/settings_ui.cpp src/app/autosave.c)
+      src/app/settings.c src/app/settings_ui.cpp src/app/autosave.c
+      src/app/brush_presets.c src/app/brush_ui.cpp)
     target_compile_options(whiteroom PRIVATE ${IE_WARNINGS})
     target_compile_definitions(whiteroom PRIVATE IE_VERSION="${PROJECT_VERSION}-alpha")
     if(IE_MOBILE)
@@ -307,6 +314,15 @@ if(IE_BUILD_APP)
     target_link_libraries(whiteroom PRIVATE ie_core ie_infer ie_yyjson ie_render3d ie_imgui SDL3::SDL3)
     add_dependencies(whiteroom ${IE_PROVIDER_TARGETS})
     if(IE_BUILD_TESTS)
+      add_executable(ie_preset_tests tests/test_presets.c src/app/brush_presets.c src/app/files.c)
+      target_include_directories(ie_preset_tests PRIVATE src/app)
+      target_link_libraries(ie_preset_tests PRIVATE ie_core ie_yyjson SDL3::SDL3)
+      target_compile_options(ie_preset_tests PRIVATE ${IE_WARNINGS})
+      if(MINGW)
+        target_link_options(ie_preset_tests PRIVATE -static)
+      endif()
+      add_test(NAME brush_presets COMMAND $<TARGET_FILE:ie_preset_tests>)
+
       add_executable(ie_autosave_tests tests/test_autosave.c src/app/autosave.c src/app/settings.c src/app/files.c)
       target_include_directories(ie_autosave_tests PRIVATE src/app)
       target_link_libraries(ie_autosave_tests PRIVATE ie_core ie_yyjson SDL3::SDL3)

@@ -2,6 +2,7 @@
 #ifndef IE_DOC_H
 #define IE_DOC_H
 
+#include "ie/ie_brush.h"
 #include "ie_adjust.h"
 #include "ie_colour.h"
 #include "ie_composite.h"
@@ -60,6 +61,22 @@ typedef struct ie_brush {
     ie_brush_mode mode;
     ie_tones tones;   /* dodge and burn: what they change most */
     bool keep_colour; /* dodge and burn: change the brightness, not the hue */
+    /* The shape of the brush, all 0 for a plain round one. Painting, erasing,
+     * cloning, dodge and burn use these; smudge and heal are always round, and
+     * so is a stroke whose coverage the caller works out. */
+    const ie_tip *tip;     /* stamped instead of a circle, hardness is then not used; NULL = circle */
+    const ie_tip *texture; /* grain that stays put on the canvas; NULL = none */
+    float texture_scale;   /* document pixels for each amount of the texture, 0 = 1 */
+    float texture_depth;   /* how much the grain takes away, 0..1 */
+    float spacing;         /* between dabs, as a part of the size; 0 = 0.05 */
+    float roundness;       /* height of the tip against its width, 0 = 1 */
+    float angle;           /* degrees, clockwise on the screen */
+    bool follow;           /* the angle counts from the direction of the stroke */
+    float scatter;         /* dabs stray up to this far from the line, as a part of the size */
+    float size_jitter, angle_jitter, opacity_jitter; /* 0..1, chance variation from dab to dab */
+    /* The paint trails the pointer by up to this many document pixels, which
+     * steadies a shaky line. It catches up when the stroke ends. */
+    float smoothing;
 } ie_brush;
 
 bool ie_doc_size_ok(int64_t w, int64_t h);
