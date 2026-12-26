@@ -8,6 +8,7 @@
 #include "ie/ie_export.h"
 #include "ie/ie_io.h"
 #include "ie/ie_mesh.h"
+#include "ie/ie_hlsl.h"
 #include "ie/ie_shader.h"
 
 #include <math.h>
@@ -473,6 +474,63 @@ static void test_bakes(void) {
     ie_mesh_free(t);
 }
 
+/* The token that starts where `word` first does has this kind and length. */
+static bool token_is(const char *text, const char *word, ie_hlsl_kind kind, size_t len) {
+    const size_t at = (size_t)(strstr(text, word) - text);
+    size_t pos = 0;
+    ie_hlsl_token t;
+    while (ie_hlsl_next(text, strlen(text), &pos, &t))
+        if (t.start == at) return t.kind == kind && t.len == len;
+    return false;
+}
+
+static void test_hlsl_tokens(void) {
+    const char *s = "  #define A 1 // why\n"
+                    "/* two\nlines */ float4x4 m; if (x) Mine(lerp(0.5.xxx, 1e-3f, .5)); \"a\\\"b\" caf\xc3\xa9";
+    CHECK(token_is(s, "#define", IE_HLSL_DIRECTIVE, 12));
+    CHECK(token_is(s, "// why", IE_HLSL_COMMENT, 6));
+    CHECK(token_is(s, "/* two", IE_HLSL_COMMENT, 15));
+    CHECK(token_is(s, "float4x4", IE_HLSL_TYPE, 8));
+    CHECK(token_is(s, "if", IE_HLSL_KEYWORD, 2));
+    CHECK(token_is(s, "Mine", IE_HLSL_FUNCTION, 4));
+    CHECK(token_is(s, "lerp", IE_HLSL_BUILTIN, 4));
+    CHECK(token_is(s, "0.5", IE_HLSL_NUMBER, 3));
+    CHECK(token_is(s, "1e-3f", IE_HLSL_NUMBER, 5));
+    CHECK(token_is(s, ".5)", IE_HLSL_NUMBER, 2));
+    CHECK(token_is(s, "\"a", IE_HLSL_STRING, 6));
+    CHECK(token_is(s, "caf", IE_HLSL_NAME, 5));
+    /* Cut off anywhere, it still comes to an end inside the text. */
+    for (size_t n = 0; n <= strlen(s); n++) {
+        size_t pos = 0;
+        ie_hlsl_token t;
+        while (ie_hlsl_next(s, n, &pos, &t)) CHECK(t.len && t.start + t.len <= n);
+    }
+}
+
+static void test_hlsl_colours(void) {
+    const char *s = "uniform float3 Tint < label = \"Tint\"; type = \"color\"; > = { 1, 0.5, 0 };\n"
+                    "uniform float3 Way < label = \"Way\"; > = { 0, 1, 0 };\n"
+                    "// float3(1, 1, 1)\n"
+                    "a = float3(0.25, /* g */ 0.5f, 2.0) + float4(0, 0, 0, 0.5) + half3(0.6);\n"
+                    "b = float3(-1, 0, 0) + float3(x, 0, 0) + float3(1, 2) + float2(1, 1) + float4(1);\n"
+                    "c = srgbToLinear(float3(1, 0, 1));";
+    ie_hlsl_colour c[8];
+    size_t pos = 0;
+    int n = 0;
+    while (n < 8 && ie_hlsl_next_colour(s, strlen(s), &pos, &c[n])) n++;
+    CHECK(n == 5);
+    if (n != 5) return;
+    CHECK(s[c[0].start] == '{' && c[0].rgba[1] == 0.5f && !c[0].srgb);
+    CHECK(c[1].rgba[0] == 0.25f && c[1].rgba[2] == 2.0f && !c[1].has_alpha && c[1].rgba[3] == 1.0f);
+    CHECK(c[2].has_alpha && c[2].rgba[3] == 0.5f);
+    CHECK(c[3].rgba[0] == 0.6f && c[3].rgba[2] == 0.6f);
+    CHECK(c[4].srgb && !strncmp(s + c[4].start, "float3(1, 0, 1)", c[4].len));
+
+    CHECK(ie_hlsl_error_line("shader(12): missing ;") == 12);
+    CHECK(ie_hlsl_error_line("ERROR: shader:7: 'x' : undeclared identifier") == 7);
+    CHECK(ie_hlsl_error_line("The graphics driver refused this shader: no memory") == 0);
+}
+
 static void test_shader_text(void) {
     char err[300] = "";
     int line = 0;
@@ -718,6 +776,8 @@ int main(void) {
     test_examples();
     test_export();
     test_channel_tree();
+    test_hlsl_tokens();
+    test_hlsl_colours();
     test_shader_text();
     test_channel_names();
     test_channel_view();
