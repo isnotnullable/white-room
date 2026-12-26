@@ -378,6 +378,46 @@ static void text_name(char name[IE_LAYER_NAME_MAX], const char *text) {
         memcpy(name, "Text", 5);
 }
 
+typedef struct changes {
+    ie_doc *d;
+    const ie_tile_store *other;
+    bool gone; /* looking for tiles that only the old pixels have */
+} changes;
+
+/* Mark the rectangle of a tile in which two sets of pixels differ. */
+static void changed_visit(ie_tile_key k, const ie_tile *t, void *user) {
+    const changes *c = (const changes *)user;
+    const ie_tile *other = ie_tile_store_get(c->other, k);
+    if (other == t || (c->gone && other)) return;
+    static const uint8_t NONE[PX_MOST];
+    const size_t bpp = ie_format_bpp(c->d->fmt);
+    const uint8_t *a = (const uint8_t *)ie_tile_data(t);
+    const uint8_t *b = other ? (const uint8_t *)ie_tile_data(other) : NULL;
+    int x0 = IE_TILE_SIZE, y0 = IE_TILE_SIZE, x1 = 0, y1 = 0;
+    for (int y = 0; y < IE_TILE_SIZE; y++) {
+        const size_t row = (size_t)y * IE_TILE_SIZE * bpp;
+        if (b && !memcmp(a + row, b + row, IE_TILE_SIZE * bpp)) continue;
+        for (int x = 0; x < IE_TILE_SIZE; x++) {
+            const size_t at = row + (size_t)x * bpp;
+            if (!memcmp(a + at, b ? b + at : NONE, bpp)) continue;
+            if (x < x0) x0 = x;
+            if (x + 1 > x1) x1 = x + 1;
+            if (y < y0) y0 = y;
+            y1 = y + 1;
+        }
+    }
+    const tile_part p = { (int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1 };
+    if (x0 < x1) doc_invalidate_part(c->d, k.tx, k.ty, p);
+}
+
+static void invalidate_changed(ie_doc *d, const ie_tile_store *was, const ie_tile_store *now) {
+    changes c = { d, was, false };
+    ie_tile_store_foreach(now, changed_visit, &c);
+    c.other = now;
+    c.gone = true;
+    ie_tile_store_foreach(was, changed_visit, &c);
+}
+
 bool ie_doc_preview_text(ie_doc *d, int i, const ie_text *t, const uint8_t *font, size_t len, int index) {
     const ie_font_data one = { font, len, index };
     return ie_doc_preview_text_fonts(d, i, t, &one, 1);
@@ -406,12 +446,17 @@ bool ie_doc_preview_text_fonts(ie_doc *d, int i, const ie_text *t, const ie_font
     char was[IE_LAYER_NAME_MAX];
     text_name(was, it->text->t.text);
     if (!strcmp(was, it->props.name)) text_name(it->props.name, tx->t.text); /* unless renamed by hand */
-    doc_invalidate_entry(d, i);
-    doc_px_unref(it->px);
+    /* Only what looks different is made again, so that typing stays quick. */
+    if (d->space) doc_invalidate_entry(d, i);
+    layer_px *was_px = it->px;
     doc_text_unref(it->text);
     it->px = px;
     it->text = tx;
-    doc_invalidate_entry(d, i);
+    if (d->space)
+        doc_invalidate_entry(d, i);
+    else
+        invalidate_changed(d, was_px->store, px->store);
+    doc_px_unref(was_px);
     return true;
 fail:
     doc_px_unref(px);

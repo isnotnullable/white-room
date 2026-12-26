@@ -210,6 +210,34 @@ static void test_drawing(void) {
     ie_doc_free(d);
 }
 
+static void test_carets(void) {
+    ie_text *t = malloc(sizeof *t);
+    ie_text_caret c[64];
+    const ie_font_data f = { g_font, g_len, 0 };
+    plain(t, "ab\ncd");
+    int n = ie_text_carets(t, &f, 1, c, 64);
+    CHECK(n == 6 && c[0].at == 0 && c[5].at == 5 && c[0].line == 0 && c[3].line == 1);
+    CHECK(c[0].top[0] == 100 && c[0].top[1] < 150 && c[0].bottom[1] > 150);
+    CHECK(c[1].top[0] == c[0].far_top[0] && c[2].far_top[0] == c[2].top[0] && c[3].top[0] == 100);
+    plain(t, "");
+    CHECK(ie_text_carets(t, &f, 1, c, 64) == 1 && c[0].top[0] == 100);
+    plain(t, "a\n");
+    CHECK(ie_text_carets(t, &f, 1, c, 64) == 3 && c[2].line == 1 && c[2].top[0] == 100);
+    /* A box wraps the carets with the words. */
+    plain(t, "HH HH");
+    t->box_w = 100;
+    n = ie_text_carets(t, &f, 1, c, 64);
+    CHECK(n == 6 && c[3].line == 1 && c[3].top[0] == 100 && c[2].line == 0);
+    /* On a path down the page the caret lies across it. */
+    plain(t, "HH");
+    t->path_n = 2;
+    const ie_anchor line[2] = { { 400, 50, 400, 50, 400, 50, 0 }, { 400, 450, 400, 450, 400, 450, 0 } };
+    memcpy(t->path, line, sizeof line);
+    CHECK(ie_text_carets(t, &f, 1, c, 64) == 3 && fabs(c[0].top[1] - c[0].bottom[1]) < 0.01 &&
+          c[1].top[1] > c[0].top[1]);
+    free(t);
+}
+
 static void all_of_it(ie_text *t) {
     plain(t, "Hello styled\nworld");
     ie_text_style s;
@@ -322,6 +350,7 @@ int main(void) {
     test_runs();
     if (g_font) {
         test_drawing();
+        test_carets();
         test_files();
     } else
         printf("no known font on this machine: drawing not tested\n");

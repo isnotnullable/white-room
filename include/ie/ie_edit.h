@@ -199,6 +199,18 @@ typedef struct ie_font_data {
     int index;
 } ie_font_data;
 bool ie_doc_preview_text_fonts(ie_doc *d, int i, const ie_text *t, const ie_font_data *fonts, int nfonts);
+
+/* Where a caret stands before each character and at the end of the text, for
+ * typing on the picture. Positions are those of the document. */
+typedef struct ie_text_caret {
+    int at, line;                     /* the byte of the text, and the line it is on */
+    double top[2], bottom[2];         /* the two ends of the caret */
+    double far_top[2], far_bottom[2]; /* the other side of the character after it */
+} ie_text_caret;
+/* Returns how many it wrote, at most `cap`, in the order of the text. What a
+ * box or a path leaves out has none. */
+int ie_text_carets(const ie_text *t, const ie_font_data *fonts, int nfonts, ie_text_caret *out, int cap);
+
 bool ie_doc_load_text(ie_doc *d, const ie_text *t); /* for loaders: mark the top entry */
 bool ie_font_ok(const uint8_t *font, size_t len, int index);
 

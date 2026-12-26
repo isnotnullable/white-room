@@ -1173,8 +1173,9 @@ static matws_host material_host(App *a) {
 }
 
 static void canvas_press(App *a, const SDL_MouseButtonEvent *b, float pressure) {
-    /* A click that ends text entry does only that; the field keeps its text. */
-    if (ImGui::GetIO().WantTextInput) {
+    /* A click that ends text entry does only that; the field keeps its text. A
+     * text on the picture is different: clicks in it move its caret. */
+    if (ImGui::GetIO().WantTextInput && !(a->tool == TOOL_EDIT + ED_TEXT && ed_pending(a->ed))) {
         ed_settle(a->ed);
         return;
     } /* Dear ImGui sees the click too and ends it */
@@ -3280,6 +3281,7 @@ int main(int argc, char **argv) {
     host.status_cap = sizeof a->status;
     host.fit_wanted = &a->fit_wanted;
     host.tool = ED_NONE;
+    host.touch = a->touch_ui; /* set before this and not changed */
     a->ed = ed_new(&host);
     if (!a->ed) return fatal("Out of memory.");
     ai_ui_init(a->ren);
