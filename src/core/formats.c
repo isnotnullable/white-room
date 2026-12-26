@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 /* Finds the right reader for a file, and what those readers share. */
 #include "formats.h"
+#include "ie/ie_composite.h"
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 bool fmt_fail(fmt_err e, const char *fmt, ...) {
@@ -35,20 +37,55 @@ int fmt_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e) {
         ok = tiff_decode(data, len, im, e);
     else if (svg_is(data, len))
         ok = svg_decode(data, len, im, e);
+    else if (exr_is(data, len))
+        ok = exr_decode(data, len, im, e);
+    else if (hdr_is(data, len))
+        ok = hdr_decode(data, len, im, e);
     else
         return 0;
-    return ok ? 1 : -1;
+    if (ok) return 1;
+    ie_profile_unref(im->profile);
+    im->profile = NULL;
+    return -1;
 }
 
-bool fmt_foreign_profile(const uint8_t *icc, size_t len) {
-    if (!icc || len < 128) return false;
-    /* The description is plain text in version 2 profiles and UTF-16 in version 4. */
-    for (size_t i = 128; i + 4 <= len; i++) {
-        if (icc[i] != 's') continue;
-        if (!memcmp(icc + i, "sRGB", 4)) return false;
-        if (i + 7 <= len && icc[i + 2] == 'R' && icc[i + 4] == 'G' && icc[i + 6] == 'B') return false;
+ie_profile *fmt_rgb_profile(const uint8_t *icc, size_t len) {
+    ie_profile *p = ie_profile_from_bytes(icc, len);
+    if (p && ie_profile_kind_of(p) == IE_PROFILE_RGB && !ie_profile_is_srgb(p)) return p;
+    ie_profile_unref(p);
+    return NULL;
+}
+
+ie_convert *fmt_to_srgb(ie_profile_kind kind, const uint8_t *icc, size_t len) {
+    ie_profile *p = ie_profile_from_bytes(icc, len);
+    if (p && ie_profile_kind_of(p) != kind) {
+        ie_profile_unref(p);
+        p = NULL;
     }
-    return true;
+    if (!p && kind == IE_PROFILE_CMYK) p = ie_profile_builtin(IE_PROFILE_CMYK_EUROPE); /* the usual guess */
+    ie_convert *c = p && !ie_profile_is_srgb(p)
+                        ? ie_convert_new(p, IE_FMT_RGBA16, NULL, IE_FMT_RGBA16, IE_INTENT_RELATIVE, true)
+                        : NULL;
+    ie_profile_unref(p);
+    return c;
+}
+
+void fmt_manage_grey(fmt_image *im, const uint8_t *icc, size_t len) {
+    ie_convert *c = im->fmt == IE_FMT_RGBA32F ? NULL : fmt_to_srgb(IE_PROFILE_GREY, icc, len);
+    if (!c) return;
+    const size_t w = (size_t)im->w, bpp = ie_format_bpp(im->fmt);
+    uint16_t *in = (uint16_t *)malloc(w * 2), *line = (uint16_t *)malloc(w * 8);
+    for (size_t y = 0; in && line && y < (size_t)im->h; y++) {
+        uint8_t *o = im->px + y * w * bpp;
+        ie_rgba_convert(IE_FMT_RGBA16, line, im->fmt, o, w);
+        for (size_t x = 0; x < w; x++) in[x] = line[x * 4];
+        ie_convert_row(c, line, in, w);
+        ie_rgba_convert(im->fmt, o, IE_FMT_RGBA16, line, w);
+    }
+    free(in);
+    free(line);
+    ie_convert_free(c);
+    im->simplified = true;
 }
 
 int fmt_orientation(const uint8_t *tiff, size_t len) {

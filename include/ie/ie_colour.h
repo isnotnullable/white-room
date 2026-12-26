@@ -52,6 +52,8 @@ const void *ie_profile_bytes(const ie_profile *p, size_t *len); /* NULL for sRGB
 bool ie_profile_same(const ie_profile *a, const ie_profile *b);
 /* Does it show RGB numbers, or grey ones, as sRGB does, near enough? */
 bool ie_profile_is_srgb(const ie_profile *p);
+/* An RGB profile whose numbers are in proportion to light? */
+bool ie_profile_is_linear(const ie_profile *p);
 /* The same primaries with other numbers: in proportion to light, or with the
  * curve of sRGB. NULL for profiles without primaries. */
 ie_profile *ie_profile_with_curve(const ie_profile *p, bool linear);
@@ -61,7 +63,7 @@ ie_profile *ie_profile_from_primaries(const float xy[8], bool linear, const char
 /* Moves rows of pixels from one profile to another. RGB pixels are RGBA in any
  * of the three formats, and alpha goes along. Others have no alpha: 1 grey, 4
  * ink (0 = none) or 3 Lab values, of 8 or 16 bits (`fmt` says which); a and b
- * have their zero at 128 or 32896. Alpha stays as it is in dst then. Floats
+ * have their zero at 128 or 32896. RGB made from them is opaque. Floats
  * outside 0..1 come through between profiles with primaries. A converter may
  * be used by several threads at once. */
 typedef struct ie_convert ie_convert;

@@ -30,8 +30,11 @@ struct ie_profile {
 struct ie_convert {
     cmsContext cms;
     cmsHTRANSFORM t;
-    size_t in, out; /* bytes per pixel */
-    bool clean;     /* floats, to be kept within limits */
+    size_t numbers_in, numbers_out; /* per pixel */
+    bool clean;                     /* floats, to be kept within limits */
+    bool wide;                      /* 8 bits on either side, but more of them on the way */
+    bool opaque;                    /* RGB from colours without alpha */
+    ie_format from, to, mid_in, mid_out;
 };
 
 /* ---- opening and naming ---- */
@@ -249,12 +252,44 @@ ie_profile *ie_profile_with_curve(const ie_profile *p, bool linear) {
         set_name(c, h, name);
     }
     cmsFreeToneCurve(t);
+    /* Display P3 is the one with this curve that people know; let it be itself again. */
+    ie_profile *known = ok && !linear ? ie_profile_builtin(IE_PROFILE_DISPLAY_P3) : NULL;
+    cmsHPROFILE k = known ? open_in(c, known) : NULL;
+    bool same = k != NULL;
+    for (size_t i = 0; same && i < 3; i++) {
+        const cmsCIEXYZ *a = (const cmsCIEXYZ *)cmsReadTag(from, KEEP[i]),
+                        *b = (const cmsCIEXYZ *)cmsReadTag(k, KEEP[i]);
+        same = a && b && fabs(a->X - b->X) < 1e-4 && fabs(a->Y - b->Y) < 1e-4 && fabs(a->Z - b->Z) < 1e-4;
+    }
+    if (k) cmsCloseProfile(k);
+    if (same) {
+        cmsCloseProfile(h);
+        cmsCloseProfile(from);
+        cmsDeleteContext(c);
+        return known;
+    }
+    ie_profile_unref(known);
     cmsCloseProfile(from);
     if (!ok) {
         if (h) cmsCloseProfile(h);
         h = NULL;
     }
     return profile_save(c, h);
+}
+
+bool ie_profile_is_linear(const ie_profile *p) {
+    static const cmsTagSignature TRC[3] = { cmsSigRedTRCTag, cmsSigGreenTRCTag, cmsSigBlueTRCTag };
+    if (!p || p->kind != IE_PROFILE_RGB) return false;
+    cmsContext c = new_context();
+    cmsHPROFILE h = c ? open_in(c, p) : NULL;
+    bool yes = h && cmsIsMatrixShaper(h);
+    for (int i = 0; yes && i < 3; i++) {
+        const cmsToneCurve *t = (const cmsToneCurve *)cmsReadTag(h, TRC[i]);
+        yes = t && cmsIsToneCurveLinear(t);
+    }
+    if (h) cmsCloseProfile(h);
+    if (c) cmsDeleteContext(c);
+    return yes;
 }
 
 ie_profile *ie_profile_ref(const ie_profile *p) {
@@ -283,16 +318,15 @@ bool ie_profile_same(const ie_profile *a, const ie_profile *b) {
 
 /* ---- converting ---- */
 
-static cmsUInt32Number layout(const ie_profile *p, ie_format fmt, size_t *bytes) {
+static cmsUInt32Number layout(const ie_profile *p, ie_format fmt, size_t *numbers) {
     const ie_profile_kind k = ie_profile_kind_of(p);
     if (k == IE_PROFILE_RGB) {
-        *bytes = ie_format_bpp(fmt);
+        *numbers = 4;
         return fmt == IE_FMT_RGBA32F ? TYPE_RGBA_FLT : fmt == IE_FMT_RGBA16 ? TYPE_RGBA_16 : TYPE_RGBA_8;
     }
     const bool deep = fmt == IE_FMT_RGBA16;
     if (fmt == IE_FMT_RGBA32F) return 0;
-    const size_t n = k == IE_PROFILE_GREY ? 1 : k == IE_PROFILE_CMYK ? 4 : 3;
-    *bytes = n * (deep ? 2 : 1);
+    *numbers = k == IE_PROFILE_GREY ? 1 : k == IE_PROFILE_CMYK ? 4 : 3;
     if (k == IE_PROFILE_GREY) return deep ? TYPE_GRAY_16 : TYPE_GRAY_8;
     if (k == IE_PROFILE_CMYK) return deep ? TYPE_CMYK_16 : TYPE_CMYK_8;
     return deep ? TYPE_Lab_16 : TYPE_Lab_8;
@@ -314,7 +348,16 @@ static ie_convert *convert_make(const ie_profile *from, ie_format from_fmt, cons
     ie_convert *c = (ie_convert *)calloc(1, sizeof *c);
     if (!c) return NULL;
     c->cms = new_context();
-    const cmsUInt32Number tin = layout(from, from_fmt, &c->in), tout = layout(to, to_fmt, &c->out);
+    /* The fast way for 8 bits is wrong by up to six steps in dark colours, and 20 for Lab. */
+    c->wide = from_fmt == IE_FMT_RGBA8 || to_fmt == IE_FMT_RGBA8;
+    c->opaque = ie_profile_kind_of(from) != IE_PROFILE_RGB && ie_profile_kind_of(to) == IE_PROFILE_RGB;
+    c->from = from_fmt;
+    c->to = to_fmt;
+    if (c->wide && from_fmt == IE_FMT_RGBA8) from_fmt = to_fmt == IE_FMT_RGBA32F ? to_fmt : IE_FMT_RGBA16;
+    if (c->wide && to_fmt == IE_FMT_RGBA8) to_fmt = from_fmt == IE_FMT_RGBA32F ? from_fmt : IE_FMT_RGBA16;
+    c->mid_in = from_fmt;
+    c->mid_out = to_fmt;
+    const cmsUInt32Number tin = layout(from, from_fmt, &c->numbers_in), tout = layout(to, to_fmt, &c->numbers_out);
     cmsHPROFILE a = c->cms ? open_in(c->cms, from) : NULL, b = c->cms ? open_in(c->cms, to) : NULL,
                 p = proof && c->cms ? open_in(c->cms, proof) : NULL;
     if (a && b && tin && tout && (p || !proof)) {
@@ -334,7 +377,7 @@ static ie_convert *convert_make(const ie_profile *from, ie_format from_fmt, cons
     if (a) cmsCloseProfile(a);
     if (b) cmsCloseProfile(b);
     if (p) cmsCloseProfile(p);
-    c->clean = to_fmt == IE_FMT_RGBA32F;
+    c->clean = c->to == IE_FMT_RGBA32F;
     if (c->t) return c;
     ie_convert_free(c);
     return NULL;
@@ -350,8 +393,40 @@ ie_convert *ie_convert_new_proof(const ie_profile *from, const ie_profile *proof
     return convert_make(from, fmt, proof, to, fmt, intent, black_point, warn && proof, false);
 }
 
+/* As ie_rgba_convert, but also for pixels of 1 or 3 numbers. */
+static void change_depth(size_t numbers, ie_format to, void *dst, ie_format from, const void *src, size_t n) {
+    if (numbers == 4) {
+        ie_rgba_convert(to, dst, from, src, n);
+        return;
+    }
+    n *= numbers;
+    if (to == from)
+        memcpy(dst, src, n * (ie_format_bpp(to) / 4));
+    else if (to == IE_FMT_RGBA16)
+        for (size_t i = 0; i < n; i++) ((uint16_t *)dst)[i] = (uint16_t)(((const uint8_t *)src)[i] * 257);
+    else
+        for (size_t i = 0; i < n; i++) ((uint8_t *)dst)[i] = (uint8_t)((((const uint16_t *)src)[i] + 128) / 257);
+}
+
 void ie_convert_row(const ie_convert *c, void *dst, const void *src, size_t n) {
-    cmsDoTransform(c->t, src, dst, (cmsUInt32Number)n);
+    if (c->wide) {
+        uint8_t *to = (uint8_t *)dst;
+        float a[256 * 4], b[256 * 4]; /* any format fits */
+        for (size_t k, left = n; left; left -= k) {
+            k = left < 256 ? left : 256;
+            change_depth(c->numbers_in, c->mid_in, a, c->from, src, k);
+            cmsDoTransform(c->t, a, b, (cmsUInt32Number)k);
+            change_depth(c->numbers_out, c->to, to, c->mid_out, b, k);
+            src = (const uint8_t *)src + k * c->numbers_in * (ie_format_bpp(c->from) / 4);
+            to += k * c->numbers_out * (ie_format_bpp(c->to) / 4);
+        }
+    } else
+        cmsDoTransform(c->t, src, dst, (cmsUInt32Number)n);
+    for (size_t i = 0; c->opaque && i < n; i++)
+        if (c->to == IE_FMT_RGBA8)
+            ((uint8_t *)dst)[i * 4 + 3] = 255;
+        else
+            ((uint16_t *)dst)[i * 4 + 3] = 65535;
     if (!c->clean) return;
     float *o = (float *)dst;
     for (size_t i = 0; i < n * 4; i++) o[i] = o[i] > -IE_F32_MOST ? (o[i] < IE_F32_MOST ? o[i] : IE_F32_MOST) : 0.0f;

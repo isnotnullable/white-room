@@ -265,7 +265,7 @@ static bool unpack_jpeg(const tiff_file *t, const tiff_layout *l, const uint8_t 
     static const uint8_t PLAIN[16] = { 0xFF, 0xEE, 0, 14, 'A', 'd', 'o', 'b', 'e', 0, 100, 0, 0, 0, 0, 0 };
     const size_t tn = l->tables && l->tables->count >= 4 ? (size_t)l->tables->count - 4 : 0;
     if (n < 4 || s[0] != 0xFF || s[1] != 0xD8 || n > 0x40000000 || tn > 0x1000000) return false;
-    const bool plain = !l->yuv && l->chunk_spp == 3; /* say that these are not YCbCr */
+    const bool ink = l->chunk_spp == 4, plain = !l->yuv && l->chunk_spp == 3; /* say that these are not YCbCr */
     uint8_t *j = (uint8_t *)malloc(n + tn + sizeof PLAIN);
     if (!j) return false;
     size_t k = 2;
@@ -282,8 +282,14 @@ static bool unpack_jpeg(const tiff_file *t, const tiff_layout *l, const uint8_t 
     k += n - 2;
     int w = 0, h = 0, comp = 0;
     bool ok = false;
-    if (stbi_info_from_memory(j, (int)k, &w, &h, &comp) && comp == (int)l->chunk_spp && (uint64_t)w <= 65536 &&
-        (uint64_t)h <= 65536) {
+    if (ink) {
+        uint8_t *px = jpeg_ink(j, k, &w, &h);
+        const size_t row = tiff_row_bytes(l), sr = (size_t)w * 4;
+        ok = px != NULL;
+        for (size_t y = 0; ok && y < rows && y < (size_t)h; y++) memcpy(o + y * row, px + y * sr, sr < row ? sr : row);
+        stbi_image_free(px);
+    } else if (stbi_info_from_memory(j, (int)k, &w, &h, &comp) && comp == (int)l->chunk_spp && (uint64_t)w <= 65536 &&
+               (uint64_t)h <= 65536) {
         uint8_t *px = stbi_load_from_memory(j, (int)k, &w, &h, &comp, 0);
         const size_t row = tiff_row_bytes(l), sr = (size_t)w * (size_t)comp;
         ok = px != NULL;
@@ -382,7 +388,7 @@ uint8_t *tiff_chunk(const tiff_file *t, const tiff_layout *l, uint64_t i, fmt_er
         break;
     case 5: ok = unpack_lzw(s, n, o, want); break;
     case 7:
-        known = l->bps == 8 && l->chunk_spp != 4; /* the JPEG reader makes RGB of CMYK */
+        known = l->bps == 8;
         ok = known && unpack_jpeg(t, l, s, n, o, (size_t)rows);
         break;
     case 8:
@@ -466,7 +472,8 @@ typedef struct painter {
     double map_scale;
     int colours, alpha; /* sample number of the alpha, or -1 */
     bool premul;
-    ie_format fmt; /* to write */
+    ie_format fmt;         /* to write */
+    const ie_convert *ink; /* from these numbers with 16 bits to RGBA16 */
     float yuv[3], ref[6];
 } painter;
 
@@ -484,10 +491,47 @@ void fmt_lab_to_rgb(float L, float a, float b, float o[3]) {
     }
 }
 
+/* n pixels through a colour profile. */
+static void paint_managed(const painter *p, const uint8_t *const *plane, size_t stride, size_t n, uint8_t *o) {
+    enum { MOST = 256 };
+    const tiff_layout *l = p->l;
+    const bool le = p->t->le, fl = l->sample == 3;
+    const float top = l->bps >= 32 ? 4294967295.0f : (float)((1u << l->bps) - 1);
+    uint16_t in[MOST * 4], out[MOST * 4], alpha[MOST];
+    for (size_t from = 0, k; from < n; from += k, o += k * ie_format_bpp(p->fmt)) {
+        k = n - from < MOST ? n - from : MOST;
+        for (size_t i = 0; i < k; i++) {
+            float v[5];
+            for (int c = 0; c <= p->colours; c++) {
+                const int from_c = c < p->colours ? c : p->alpha;
+                v[c] = 1;
+                if (from_c < 0) continue;
+                const uint8_t *r = plane[l->planar ? from_c : 0];
+                const size_t s = l->planar ? from + i : (from + i) * stride + (size_t)from_c;
+                v[c] = fl ? tiff_sample_f(r, s, l->bps, le) : (float)tiff_sample(r, s, l->bps, le) / top;
+            }
+            const float a = v[p->colours] > 0 ? (v[p->colours] < 1 ? v[p->colours] : 1) : 0;
+            alpha[i] = (uint16_t)(a * 65535 + 0.5f);
+            for (int c = 0; c < p->colours; c++) {
+                float q = p->premul && a > 0 ? v[c] / a : v[c];
+                if (l->photo == 0) q = 1 - q;
+                in[i * (size_t)p->colours + (size_t)c] = (uint16_t)((q > 0 ? (q < 1 ? q : 1) : 0) * 65535 + 0.5f);
+            }
+        }
+        ie_convert_row(p->ink, out, in, k);
+        for (size_t i = 0; i < k; i++) out[i * 4 + 3] = alpha[i];
+        ie_rgba_convert(p->fmt, o, IE_FMT_RGBA16, out, k);
+    }
+}
+
 /* n pixels; v[] holds the samples of one pixel as 0..1. */
 static void paint_row(const painter *p, const uint8_t *const *plane, size_t stride, size_t from, size_t n, uint8_t *o) {
     const tiff_layout *l = p->l;
-    const bool le = p->t->le, fl = l->sample == 3;
+    if (p->ink) {
+        paint_managed(p, plane, stride, n, o);
+        return;
+    }
+    const bool le = p->t->le, fl = l->sample == 3, light = p->fmt == IE_FMT_RGBA32F;
     const float top = l->bps >= 32 ? 4294967295.0f : (float)((1u << l->bps) - 1);
     const int need = p->alpha >= p->colours ? p->alpha + 1 : p->colours;
     float v[66], out[4];
@@ -499,7 +543,8 @@ static void paint_row(const painter *p, const uint8_t *const *plane, size_t stri
             const size_t s = l->planar ? from + i : (from + i) * stride + (size_t)c;
             if (fl) {
                 v[c] = tiff_sample_f(r, s, l->bps, le);
-                if (c < p->colours && l->photo < 5) v[c] = v[c] <= 0 ? 0 : ie_linear_to_srgb(v[c] < 1 ? v[c] : 1);
+                if (!light && c < p->colours && l->photo < 5)
+                    v[c] = v[c] <= 0 ? 0 : ie_linear_to_srgb(v[c] < 1 ? v[c] : 1);
             } else {
                 uint32_t u = tiff_sample(r, s, l->bps, le);
                 if (l->sample == 2 && l->photo != 8) u ^= 1u << (l->bps - 1); /* signed: middle at zero */
@@ -550,6 +595,10 @@ static void paint_row(const painter *p, const uint8_t *const *plane, size_t stri
             break;
         }
         out[3] = a;
+        if (light) { /* decode_ifd makes colours of these */
+            memcpy(o + i * 16, out, 16);
+            continue;
+        }
         for (int c = 0; c < 4; c++) {
             const float q = out[c] <= 0 ? 0 : out[c] >= 1 ? full : out[c] * full + 0.5f;
             if (p->fmt == IE_FMT_RGBA16)
@@ -593,6 +642,40 @@ double tiff_dpi(const tiff_file *t, const tiff_ifd *ifd) {
     const uint64_t unit = tiff_int(t, ifd, 296, 0, 2); /* 2 = inches, 3 = centimetres */
     const double v = tiff_num(t, tiff_find(ifd, 282), 0, 0);
     return !fmt_finite(v) || v <= 0 ? 0 : unit == 2 ? v : unit == 3 ? v * 2.54 : 0;
+}
+
+/* Floats are light, unless the file's profile says otherwise. */
+static bool from_light(fmt_image *im, const uint8_t *icc, size_t len, fmt_err e) {
+    ie_profile *p = ie_profile_from_bytes(icc, len);
+    const size_t w = (size_t)im->w;
+    float *px = (float *)(void *)im->px;
+    if (p && ie_profile_kind_of(p) != IE_PROFILE_RGB) {
+        ie_profile_unref(p);
+        p = NULL;
+    }
+    if (p) {
+        im->profile = ie_profile_with_curve(p, false);
+        if (im->profile && ie_profile_is_srgb(im->profile)) {
+            ie_profile_unref(im->profile);
+            im->profile = NULL;
+        }
+    }
+    if (p && !ie_profile_is_linear(p)) {
+        ie_convert *c = ie_convert_new(p, IE_FMT_RGBA32F, im->profile, IE_FMT_RGBA32F, IE_INTENT_RELATIVE, false);
+        float *line = (float *)malloc(w * 16);
+        const bool ok = c && line;
+        for (size_t y = 0; ok && y < (size_t)im->h; y++) {
+            memcpy(line, px + y * w * 4, w * 16);
+            ie_convert_row(c, px + y * w * 4, line, w);
+        }
+        ie_convert_free(c);
+        free(line);
+        ie_profile_unref(p);
+        return ok || fmt_fail(e, "Out of memory.");
+    }
+    ie_profile_unref(p);
+    fmt_from_light(px, w * (size_t)im->h);
+    return true;
 }
 
 static bool decode_ifd(const tiff_file *t, const tiff_ifd *ifd, fmt_image *im, fmt_err e) {
@@ -650,20 +733,32 @@ static bool decode_ifd(const tiff_file *t, const tiff_ifd *ifd, fmt_image *im, f
         }
     }
     const tiff_tag *icc = tiff_find(ifd, 34675);
-    im->simplified = l.bps > 16 || l.sample != 1 || l.photo == 5 || l.photo == 8 || extra > 1 ||
-                     (extra == 1 && p.alpha < 0) || p.premul ||
-                     (icc && fmt_foreign_profile(t->d + icc->at, (size_t)icc->count));
+    const uint8_t *cp = icc ? t->d + icc->at : NULL;
+    const size_t cpn = icc ? (size_t)icc->count : 0;
+    const bool light = l.sample == 3 && l.photo < 3;
+    ie_convert *ink = NULL;
+    if (l.photo == 5 && !(p.ink = ink = fmt_to_srgb(IE_PROFILE_CMYK, cp, cpn))) return fmt_fail(e, "Out of memory.");
+    if (l.photo < 2 && l.sample == 1 && l.bps > 1) p.ink = ink = fmt_to_srgb(IE_PROFILE_GREY, cp, cpn);
+    if (!light && l.photo != 5 && l.photo != 8 && l.photo > 1) im->profile = fmt_rgb_profile(cp, cpn);
+    im->simplified = (l.bps > 16 && !light) || (l.sample != 1 && !light) || l.photo == 5 || l.photo == 8 || extra > 1 ||
+                     (extra == 1 && p.alpha < 0) || (p.premul && !light) || ink;
     if (tiff_find(ifd, 37724)) {
         im->simplified = true;
         fmt_note(im, "Its layers are in a private format, so it was opened as one flat image.");
     }
 
-    im->fmt = p.fmt = l.bps > 8 ? IE_FMT_RGBA16 : IE_FMT_RGBA8;
+    im->fmt = p.fmt = light ? IE_FMT_RGBA32F : l.bps > 8 ? IE_FMT_RGBA16 : IE_FMT_RGBA8;
     const size_t bpp = ie_format_bpp(im->fmt);
     im->w = (int)l.w;
     im->h = (int)l.h;
-    if (l.w * l.h / 40000 > t->n) return fmt_fail(e, "The TIFF image is damaged: most of it is missing.");
-    if (!(im->px = (uint8_t *)malloc((size_t)l.w * (size_t)l.h * bpp))) return fmt_fail(e, "Out of memory.");
+    if (l.w * l.h / 40000 > t->n) {
+        ie_convert_free(ink);
+        return fmt_fail(e, "The TIFF image is damaged: most of it is missing.");
+    }
+    if (!(im->px = (uint8_t *)malloc((size_t)l.w * (size_t)l.h * bpp))) {
+        ie_convert_free(ink);
+        return fmt_fail(e, "Out of memory.");
+    }
     const unsigned planes = l.planar ? (p.alpha >= p.colours ? (unsigned)p.alpha + 1 : (unsigned)p.colours) : 1;
     const size_t row = tiff_row_bytes(&l);
     bool ok = true;
@@ -687,7 +782,8 @@ static bool decode_ifd(const tiff_file *t, const tiff_ifd *ifd, fmt_image *im, f
         }
         for (unsigned k = 0; k < planes; k++) free(data[k]);
     }
-    return ok;
+    ie_convert_free(ink);
+    return ok && (!light || from_light(im, cp, cpn, e));
 }
 
 bool tiff_is(const uint8_t *d, size_t n) {
@@ -730,13 +826,16 @@ bool tiff_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e) {
     }
     if (!ok) {
         free(im->px);
+        ie_profile_unref(im->profile);
         im->px = NULL;
+        im->profile = NULL;
     }
     free(ifd);
     return ok;
 }
 
-/* ---- writing: RGBA, or RGB when nothing is transparent; Deflate, predictor 2 ---- */
+/* ---- writing: RGBA, or RGB when nothing is transparent, or other colours without
+ * alpha; Deflate, with predictor 2, or 3 for floats ---- */
 
 static void w16(ie_buf *b, unsigned v) {
     const uint8_t p[2] = { (uint8_t)v, (uint8_t)(v >> 8) };
@@ -753,40 +852,83 @@ static void entry(ie_buf *b, unsigned id, unsigned type, uint32_t count, uint32_
     w32(b, v);
 }
 
-/* The change from the pixel to the left. */
-static uint8_t *delta_row(const uint8_t *px, ie_format fmt, int w, int spp, uint8_t *o) {
+/* A row as the file has it: the change from the pixel to the left. `step` numbers
+ * lie from one pixel to the next, of which the first spp count. */
+static uint8_t *delta_row(const uint8_t *px, ie_format fmt, int w, int step, int spp, uint8_t *o) {
+    if (fmt == IE_FMT_RGBA32F) { /* bytes of equal weight together, highest first */
+        const size_t n = (size_t)w * (size_t)spp;
+        for (size_t x = 0; x < n; x++) {
+            uint32_t v;
+            memcpy(&v, px + (x / (size_t)spp * (size_t)step + x % (size_t)spp) * 4, 4);
+            for (size_t k = 0; k < 4; k++) o[k * n + x] = (uint8_t)(v >> (24 - 8 * k));
+        }
+        for (size_t x = n * 4 - 1; x >= (size_t)spp; x--) o[x] = (uint8_t)(o[x] - o[x - (size_t)spp]);
+        return o + n * 4;
+    }
     const uint16_t *r16 = (const uint16_t *)(const void *)px;
-    for (int x = 0; x < w * 4; x += 4)
+    for (int x = 0; x < w * step; x += step)
         for (int c = 0; c < spp; c++) {
             if (fmt != IE_FMT_RGBA16) {
-                *o++ = (uint8_t)(px[x + c] - (x ? px[x + c - 4] : 0));
+                *o++ = (uint8_t)(px[x + c] - (x ? px[x + c - step] : 0));
                 continue;
             }
-            const unsigned v = (unsigned)r16[x + c] - (x ? r16[x + c - 4] : 0u);
+            const unsigned v = (unsigned)r16[x + c] - (x ? r16[x + c - step] : 0u);
             *o++ = (uint8_t)v;
             *o++ = (uint8_t)(v >> 8);
         }
     return o;
 }
 
-bool tiff_encode(const uint8_t *px, ie_format fmt, int w, int h, double dpi, ie_buf *out) {
+/* a and b of Lab have a sign in the file: turn the row that ie_convert made. */
+static void sign_lab(uint8_t *row, ie_format fmt, int w) {
+    uint16_t *r16 = (uint16_t *)(void *)row;
+    for (int i = 0; i < w * 3; i++) {
+        if (i % 3 == 0) continue;
+        if (fmt == IE_FMT_RGBA16)
+            r16[i] = (uint16_t)(int16_t)lrint((r16[i] / 257.0 - 128) * 256);
+        else
+            row[i] ^= 0x80;
+    }
+}
+
+bool tiff_encode(const tiff_picture *p, ie_buf *out) {
+    const int w = p->w, h = p->h, step = p->kind == IE_PROFILE_GREY ? 1 : p->kind == IE_PROFILE_LAB ? 3 : 4;
+    const ie_format fmt = p->fmt;
+    const uint8_t *px = (const uint8_t *)p->px;
+    const int bytes = (int)ie_format_bpp(fmt) / 4;
     bool alpha = false;
-    for (size_t i = 0, n = (size_t)w * (size_t)h; !alpha && i < n; i++)
-        alpha = fmt == IE_FMT_RGBA16 ? ((const uint16_t *)(const void *)px)[i * 4 + 3] != 65535 : px[i * 4 + 3] != 255;
-    const int spp = alpha ? 4 : 3, bytes = fmt == IE_FMT_RGBA16 ? 2 : 1;
+    if (p->kind == IE_PROFILE_RGB)
+        for (size_t i = 0, n = (size_t)w * (size_t)h; !alpha && i < n; i++) {
+            const uint8_t *a = px + (i * 4 + 3) * (size_t)bytes;
+            uint16_t a16 = 0;
+            float f = 1;
+            if (bytes == 2) memcpy(&a16, a, 2);
+            if (bytes == 4) memcpy(&f, a, 4);
+            alpha = bytes == 1 ? *a != 255 : bytes == 2 ? a16 != 65535 : f < 1;
+        }
+    const int spp = p->kind == IE_PROFILE_RGB ? (alpha ? 4 : 3) : step;
     int per = (1 << 20) / (w * spp * bytes); /* strips of about a megabyte */
     if (per < 1) per = 1;
     if (per > h) per = h;
     const uint32_t strips = (uint32_t)((h + per - 1) / per);
+    const size_t row = (size_t)w * (size_t)(step * bytes);
     uint32_t *at = (uint32_t *)malloc(strips * 2 * sizeof *at);
-    uint8_t *buf = (uint8_t *)malloc((size_t)w * (size_t)(spp * bytes) * (size_t)per);
-    bool ok = at && buf;
+    uint8_t *buf = (uint8_t *)malloc((size_t)w * (size_t)(spp * bytes) * (size_t)per),
+            *line = p->kind == IE_PROFILE_LAB ? (uint8_t *)malloc(row) : NULL;
+    bool ok = at && buf && (line || p->kind != IE_PROFILE_LAB);
     ie_buf_append(out, "II*\0\0\0\0\0", 8);
     for (uint32_t s = 0; ok && s < strips; s++) {
         const int y0 = (int)s * per, rows = h - y0 < per ? h - y0 : per;
         uint8_t *o = buf;
-        for (int y = 0; y < rows; y++)
-            o = delta_row(px + (size_t)(y0 + y) * (size_t)w * ie_format_bpp(fmt), fmt, w, spp, o);
+        for (int y = 0; y < rows; y++) {
+            const uint8_t *r = px + (size_t)(y0 + y) * row;
+            if (line) {
+                memcpy(line, r, row);
+                sign_lab(line, fmt, w);
+                r = line;
+            }
+            o = delta_row(r, fmt, w, step, spp, o);
+        }
         int zn = 0;
         uint8_t *z = ie_zlib_compress(buf, (int)(o - buf), &zn, 8);
         ok = z && out->len < 0xF0000000u - (unsigned)zn;
@@ -799,21 +941,29 @@ bool tiff_encode(const uint8_t *px, ie_format fmt, int w, int h, double dpi, ie_
         free(z);
     }
     if (ok) {
+        size_t iccn = 0;
+        const void *icc = ie_profile_bytes(p->profile, &iccn);
+        const uint32_t icc_at = (uint32_t)out->len;
+        ie_buf_append(out, icc, iccn);
+        if (iccn & 1) ie_buf_append(out, "", 1);
         const uint32_t bits = (uint32_t)out->len;
         for (int c = 0; c < spp; c++) w16(out, 8 * (unsigned)bytes);
+        const uint32_t sample = (uint32_t)out->len;
+        for (int c = 0; c < spp; c++) w16(out, 3);
         const uint32_t res = (uint32_t)out->len;
-        w32(out, dpi > 0 ? (uint32_t)(dpi * 1000 + 0.5) : 1);
-        w32(out, dpi > 0 ? 1000 : 1);
+        w32(out, p->dpi > 0 ? (uint32_t)(p->dpi * 1000 + 0.5) : 1);
+        w32(out, p->dpi > 0 ? 1000 : 1);
         const uint32_t lists = (uint32_t)out->len;
         if (strips > 1)
             for (uint32_t s = 0; s < strips * 2; s++) w32(out, at[s]);
         const uint32_t dir = (uint32_t)out->len;
-        w16(out, alpha ? 15 : 14);
+        static const uint8_t PHOTO[] = { 2, 1, 5, 8 };
+        w16(out, 14u + alpha + (bytes == 4) + (icc != NULL));
         entry(out, 256, 4, 1, (uint32_t)w);
         entry(out, 257, 4, 1, (uint32_t)h);
-        entry(out, 258, 3, (uint32_t)spp, bits);
+        entry(out, 258, 3, (uint32_t)spp, spp > 1 ? bits : 8 * (uint32_t)bytes);
         entry(out, 259, 3, 1, 8);
-        entry(out, 262, 3, 1, 2);
+        entry(out, 262, 3, 1, PHOTO[p->kind]);
         entry(out, 273, 4, strips, strips > 1 ? lists : at[0]);
         entry(out, 277, 3, 1, (uint32_t)spp);
         entry(out, 278, 4, 1, (uint32_t)per);
@@ -821,14 +971,17 @@ bool tiff_encode(const uint8_t *px, ie_format fmt, int w, int h, double dpi, ie_
         entry(out, 282, 5, 1, res);
         entry(out, 283, 5, 1, res);
         entry(out, 284, 3, 1, 1);
-        entry(out, 296, 3, 1, dpi > 0 ? 2 : 1); /* inches, or no unit */
-        entry(out, 317, 3, 1, 2);
+        entry(out, 296, 3, 1, p->dpi > 0 ? 2 : 1); /* inches, or no unit */
+        entry(out, 317, 3, 1, bytes == 4 ? 3 : 2);
         if (alpha) entry(out, 338, 3, 1, 2);
+        if (bytes == 4) entry(out, 339, 3, (uint32_t)spp, spp > 1 ? sample : 3);
+        if (icc) entry(out, 34675, 7, (uint32_t)iccn, icc_at);
         w32(out, 0);
         if (!out->failed)
             for (int k = 0; k < 4; k++) out->data[4 + k] = (uint8_t)(dir >> (8 * k));
     }
     free(at);
     free(buf);
+    free(line);
     return ok && !out->failed;
 }

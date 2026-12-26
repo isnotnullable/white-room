@@ -120,6 +120,12 @@ static int load(const unsigned char *data, size_t len, int max_side, size_t max_
             ok = false;
             say = "The EXR file holds whole numbers, not colours.";
         }
+        /* TinyEXR 1.0.13 mixes these up. */
+        if (h.pixel_types[i] != TINYEXR_PIXELTYPE_HALF &&
+            (h.compression_type == TINYEXR_COMPRESSIONTYPE_B44 || h.compression_type == TINYEXR_COMPRESSIONTYPE_B44A)) {
+            ok = false;
+            say = "EXR files with B44 compression are only supported with 16-bit numbers.";
+        }
         if (h.channels[i].x_sampling != 1 || h.channels[i].y_sampling != 1) {
             ok = false;
             say = "EXR files with fewer colour than brightness pixels are not supported.";
@@ -166,7 +172,7 @@ static int load(const unsigned char *data, size_t len, int max_side, size_t max_
         }
     }
     FreeEXRImage(&im);
-    if (r == TINYEXR_SUCCESS) FreeEXRHeader(&h);
+    FreeEXRHeader(&h); // also after a failure half way
     FreeEXRErrorMessage(why);
     return ok ? 1 : fail(err, errlen, say);
 }

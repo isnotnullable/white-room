@@ -103,7 +103,7 @@ static void test_known(void) {
     /* To ink and back: colours that can be printed stay. */
     c = ie_convert_new(NULL, IE_FMT_RGBA8, cmyk, IE_FMT_RGBA8, IE_INTENT_RELATIVE, true);
     ie_convert *b = ie_convert_new(cmyk, IE_FMT_RGBA8, NULL, IE_FMT_RGBA8, IE_INTENT_RELATIVE, true);
-    const uint8_t some[16] = { 255, 255, 255, 0, 200, 150, 120, 0, 90, 110, 100, 0, 0, 0, 0, 0 };
+    const uint8_t some[16] = { 255, 255, 255, 255, 200, 150, 120, 255, 90, 110, 100, 255, 0, 0, 0, 255 };
     uint8_t ink[16], again[16];
     memset(again, 0, sizeof again);
     ie_convert_row(c, ink, some, 4);

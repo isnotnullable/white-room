@@ -1,18 +1,23 @@
 /* SPDX-License-Identifier: MIT */
 /* The .iem file: an infinite document. All numbers are little endian.
  *
- *   8 bytes  magic, u32 format version (1 to 3), u32 CRC-32 of everything after it
+ *   8 bytes  magic, u32 format version (1 to 4), u32 CRC-32 of everything after it
  *   u32 node count, i32 level of node 0, u32 start node (level 0)
  *   u32 view node, 3 x f64 x and y of the view's middle and zoom, 4 bytes paper colour (RGBA)
  *   u32 layer count, u32 active layer
- *   only in version 3: u8 bits per channel (8 or 16), u8 flags (1 = layers are
- *     blended as plain sRGB values, not in linear light)
+ *   from version 3 on: u8 bits per channel (8 or 16, in version 4 also 32), u8
+ *     flags (1 = layers are blended as plain sRGB values, not in linear light)
+ *   only in version 4: u32 size of the ICC profile of the colours, 0 = sRGB, and
+ *     that profile
  *   per node but the first: u32 parent (an earlier node), u8 quadrant
  *   per layer, bottom first: u16 name length, name (UTF-8), u32 opacity in
  *     millionths, u8 visible, u8 blend mode (ie_blend), u32 tile count
  *     per tile: u32 node, u32 size, zlib stream of 256 x 256 RGBA pixels
+ *       (with 32 bits, floats: row by row the four bytes of all numbers of the row,
+ *       lowest byte first, each kind of byte together, as the change from the
+ *       byte before)
  *     from version 2 on: u8 kind (ie_layer_kind), u8 depth, u8 flags (1 has a
- *       mask, 2 the mask is off, 4 pass through, 8 clipped, only in version 3), then
+ *       mask, 2 the mask is off, 4 pass through, 8 clipped, from version 3 on), then
  *       adjustment: u32 type, 5 x f32, u32 point count, 8 x f32 x, 8 x f32 y
  *       text: u32 node that x and y count from, 2 x f64 x and y, f32 size,
  *         f32 line distance, u32 align, 3 bytes colour, u16 length and font
@@ -25,6 +30,8 @@
  * written, so that older versions of the editor can open the file. */
 #include "infinite.h"
 #include "infinite_io.h"
+#include "formats.h"
+#include "ie/ie_composite.h"
 #include "deflate.h"
 
 #include <math.h>
@@ -74,8 +81,30 @@ typedef struct save {
     int32_t *index; /* 0 = not needed, else 1 + place in the file */
     ie_buf *out;
     size_t bytes; /* per tile */
+    uint8_t *mix; /* room for a tile of floats, or NULL */
     bool ok;
 } save;
+
+/* Floats pack far better when bytes of equal weight are together. */
+enum { MIX_ROW = IE_TILE_SIZE * 16 };
+static void mix_tile(uint8_t *o, const uint8_t *s) {
+    for (int y = 0; y < IE_TILE_SIZE; y++, o += MIX_ROW, s += MIX_ROW) {
+        for (int i = 0; i < MIX_ROW; i++) o[i % 4 * (MIX_ROW / 4) + i / 4] = s[i];
+        for (int i = MIX_ROW - 1; i > 0; i--) o[i] = (uint8_t)(o[i] - o[i - 1]);
+    }
+}
+static void unmix_tile(uint8_t *o, uint8_t *s) {
+    for (int y = 0; y < IE_TILE_SIZE; y++, o += MIX_ROW, s += MIX_ROW) {
+        for (int i = 1; i < MIX_ROW; i++) s[i] = (uint8_t)(s[i] + s[i - 1]);
+        for (int i = 0; i < MIX_ROW; i++) o[i] = s[i % 4 * (MIX_ROW / 4) + i / 4];
+    }
+    /* What is no number, or beyond the limits of a layer, is not from here. */
+    float *f = (float *)(void *)(o - (size_t)MIX_ROW * IE_TILE_SIZE);
+    for (size_t i = 0; i < IE_TILE_PIXELS * 4; i++) {
+        const float low = i % 4 == 3 ? 0.0f : -IE_F32_MOST, high = i % 4 == 3 ? 1.0f : IE_F32_MOST;
+        f[i] = f[i] > low ? (f[i] < high ? f[i] : high) : f[i] <= low ? low : 0.0f;
+    }
+}
 
 static void need(save *s, int32_t n) {
     for (; n >= 0 && !s->index[n]; n = s->sp->v[n].parent) s->index[n] = 1;
@@ -89,7 +118,12 @@ static void tile_visit(ie_tile_key k, const ie_tile *t, void *user) {
     save *s = (save *)user;
     int n = 0;
     if (!s->ok) return;
-    unsigned char *z = ie_zlib_compress((unsigned char *)(uintptr_t)ie_tile_data(t), (int)s->bytes, &n, 4);
+    const uint8_t *px = (const uint8_t *)ie_tile_data(t);
+    if (s->bytes == (size_t)MIX_ROW * IE_TILE_SIZE) {
+        mix_tile(s->mix, px);
+        px = s->mix;
+    }
+    unsigned char *z = ie_zlib_compress((unsigned char *)(uintptr_t)px, (int)s->bytes, &n, 4);
     if (!z) {
         s->ok = false;
         return;
@@ -145,10 +179,12 @@ static void put_extra(save *s, const layer_item *it) {
 
 bool iem_encode(const ie_doc *d, ie_buf *out) {
     const ie_space *sp = d->space;
-    save s = { sp, (int32_t *)calloc((size_t)sp->n, sizeof(int32_t)), out, 0, true };
+    save s = { sp, (int32_t *)calloc((size_t)sp->n, sizeof(int32_t)), out, 0, NULL, true };
+    if (d->fmt == IE_FMT_RGBA32F) s.mix = (uint8_t *)malloc((size_t)MIX_ROW * IE_TILE_SIZE);
     int32_t *order = (int32_t *)malloc((size_t)sp->n * sizeof(int32_t));
-    if (!s.index || !order) {
+    if (!s.index || !order || (d->fmt == IE_FMT_RGBA32F && !s.mix)) {
         free(s.index);
+        free(s.mix);
         free(order);
         return false;
     }
@@ -174,7 +210,12 @@ bool iem_encode(const ie_doc *d, ie_buf *out) {
             s.index[c] = count;
         }
 
-    const uint32_t version = d->fmt == IE_FMT_RGBA16 || d->srgb_mix || doc_has_clips(d) ? 3 : plain ? 1 : 2;
+    size_t iccn = 0;
+    const void *icc = ie_profile_bytes(ie_doc_profile(d), &iccn);
+    const uint32_t version = d->fmt == IE_FMT_RGBA32F || icc                              ? 4
+                             : d->fmt == IE_FMT_RGBA16 || d->srgb_mix || doc_has_clips(d) ? 3
+                             : plain                                                      ? 1
+                                                                                          : 2;
     const size_t start = out->len;
     ie_buf_append(out, MAGIC, 8);
     put(out, version, 4);
@@ -190,8 +231,12 @@ bool iem_encode(const ie_doc *d, ie_buf *out) {
     put(out, (uint32_t)d->list.count, 4);
     put(out, (uint32_t)(d->list.active < 0 ? 0 : d->list.active), 4);
     if (version >= 3) {
-        put(out, d->fmt == IE_FMT_RGBA16 ? 16 : 8, 1);
+        put(out, d->fmt == IE_FMT_RGBA32F ? 32 : d->fmt == IE_FMT_RGBA16 ? 16 : 8, 1);
         put(out, d->srgb_mix ? SRGB_BLENDING : 0, 1);
+    }
+    if (version >= 4) {
+        put(out, icc ? iccn : 0, 4);
+        if (icc) ie_buf_append(out, icc, iccn);
     }
     for (int32_t i = 1; i < count; i++) {
         put(out, (uint32_t)(s.index[sp->v[order[i]].parent] - 1), 4);
@@ -207,6 +252,7 @@ bool iem_encode(const ie_doc *d, ie_buf *out) {
         if (version >= 2) put_extra(&s, it);
     }
     free(s.index);
+    free(s.mix);
     free(order);
     if (!s.ok || out->failed) return false;
     const uint32_t crc = ie_io_crc32(out->data + start + 16, out->len - start - 16);
@@ -269,15 +315,27 @@ static const char *get_tiles(reader *r, const ie_space *sp, uint32_t nodes, ie_t
     const size_t bytes = tile_bytes(s);
     const uint32_t tiles = (uint32_t)get(r, 4);
     if (r->bad) return DAMAGED;
-    for (uint32_t k = 0; k < tiles; k++) {
+    const bool mixed = bytes == (size_t)MIX_ROW * IE_TILE_SIZE;
+    uint8_t *mix = mixed ? (uint8_t *)malloc(bytes) : NULL;
+    const char *why = mixed && !mix ? MEMORY : NULL;
+    for (uint32_t k = 0; !why && k < tiles; k++) {
         const uint32_t n = (uint32_t)get(r, 4), size = (uint32_t)get(r, 4);
         const uint8_t *z = take(r, size);
-        if (!z || n >= nodes || size > INT32_MAX || ie_tile_store_get(s, space_key(sp, (int32_t)n))) return DAMAGED;
+        if (!z || n >= nodes || size > INT32_MAX || ie_tile_store_get(s, space_key(sp, (int32_t)n))) {
+            why = DAMAGED;
+            break;
+        }
         uint8_t *px = (uint8_t *)ie_tile_store_write(s, space_key(sp, (int32_t)n));
-        if (!px) return MEMORY;
-        if (stbi_zlib_decode_buffer((char *)px, (int)bytes, (const char *)z, (int)size) != (int)bytes) return DAMAGED;
+        if (!px)
+            why = MEMORY;
+        else if (stbi_zlib_decode_buffer((char *)(mix ? mix : px), (int)bytes, (const char *)z, (int)size) !=
+                 (int)bytes)
+            why = DAMAGED;
+        else if (mix)
+            unmix_tile(px, mix);
     }
-    return NULL;
+    free(mix);
+    return why;
 }
 
 /* What version 2 and later add to the layer that was just loaded. */
@@ -338,7 +396,7 @@ static const char *get_extra(reader *r, ie_doc *d, uint32_t nodes, uint32_t vers
 ie_doc *iem_decode(const uint8_t *data, size_t len, bool *simplified, char *err, size_t errlen) {
     reader r = { data + 8, data + len, false };
     const uint32_t version = (uint32_t)get(&r, 4);
-    if (version < 1 || version > 3)
+    if (version < 1 || version > 4)
         return fail(NULL, err, errlen, "This project was made by a newer version of the editor.");
     if (get(&r, 4) != ie_io_crc32(data + 16, len - 16)) return fail(NULL, err, errlen, DAMAGED);
     const uint32_t nodes = (uint32_t)get(&r, 4);
@@ -353,13 +411,25 @@ ie_doc *iem_decode(const uint8_t *data, size_t len, bool *simplified, char *err,
     const uint32_t layers = (uint32_t)get(&r, 4), active = (uint32_t)get(&r, 4);
     const uint32_t bits = version >= 3 ? (uint32_t)get(&r, 1) : 8, how = version >= 3 ? (uint32_t)get(&r, 1) : 0;
     if (r.bad || nodes < 1 || nodes > INT32_MAX || (nodes - 1) > (size_t)(r.end - r.p) / 5 || home >= nodes ||
-        cam >= nodes || layers < 1 || layers > IE_DOC_MAX_LAYERS || active >= layers || (bits != 8 && bits != 16) ||
-        (how & ~(uint32_t)SRGB_BLENDING) || !(v.zoom > 0.5 && v.zoom <= 1.0) || !(fabs(v.x) < 1e6) ||
-        !(fabs(v.y) < 1e6))
+        cam >= nodes || layers < 1 || layers > IE_DOC_MAX_LAYERS || active >= layers ||
+        (bits != 8 && bits != 16 && !(bits == 32 && version >= 4)) || (how & ~(uint32_t)SRGB_BLENDING) ||
+        !(v.zoom > 0.5 && v.zoom <= 1.0) || !(fabs(v.x) < 1e6) || !(fabs(v.y) < 1e6))
         return fail(NULL, err, errlen, DAMAGED);
+    const uint32_t iccn = version >= 4 ? (uint32_t)get(&r, 4) : 0;
+    const uint8_t *icc = take(&r, iccn);
+    ie_profile *profile = iccn && icc ? fmt_rgb_profile(icc, iccn) : NULL;
+    if (r.bad) return fail(NULL, err, errlen, DAMAGED);
+    if (iccn && !profile) *simplified = true;
     ie_doc *d = ie_doc_new_infinite(paper);
     if (!d) return fail(NULL, err, errlen, MEMORY);
-    if (!ie_doc_load_format(d, bits == 16 ? IE_FMT_RGBA16 : IE_FMT_RGBA8)) return fail(d, err, errlen, MEMORY);
+    if (!ie_doc_load_format(d, bits == 32   ? IE_FMT_RGBA32F
+                               : bits == 16 ? IE_FMT_RGBA16
+                                            : IE_FMT_RGBA8) ||
+        !ie_doc_load_profile(d, profile)) {
+        ie_profile_unref(profile);
+        return fail(d, err, errlen, MEMORY);
+    }
+    ie_profile_unref(profile);
     d->srgb_mix = (how & SRGB_BLENDING) != 0;
     ie_space *sp = d->space;
     sp->v[0].level = root_level;
