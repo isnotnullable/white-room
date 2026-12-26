@@ -27,12 +27,16 @@ dev=$(xcrun simctl list devices available | grep -E "^ +iPhone" | head -1 | grep
 xcrun simctl bootstatus "$dev" -b > /dev/null
 xcrun simctl uninstall "$dev" io.github.isnotnullable.whiteroom || true
 xcrun simctl install "$dev" "$app"
+# A phone that has just started is too busy for the test.
+xcrun simctl launch "$dev" io.github.isnotnullable.whiteroom
+for i in 1 2 3 4 5 6; do sleep 20; SECONDS=0; xcrun simctl io "$dev" screenshot "$out/warm.png"; [ $SECONDS -gt 3 ] || break; done
+xcrun simctl terminate "$dev" io.github.isnotnullable.whiteroom || true
 data=$(xcrun simctl get_app_container "$dev" io.github.isnotnullable.whiteroom data)
 # What the app wrote and when, and the events it saw.
-( while sleep 1; do date +%T; find "$data/Library/Application Support" -type f -exec ls -l {} +; done > "$out/files.txt" 2>&1 ) & watch=$!
+( while sleep 1; do date +%T; find "$data/Library/Application Support" -type f -exec ls -l {} + || true; done > "$out/files.txt" 2>&1 ) & watch=$!
 start=$(date "+%Y-%m-%d %H:%M:%S") code=0
 xcodebuild test-without-building -xctestrun use/use.xctestrun -destination "id=$dev" 2>&1 | tail -60 || code=$?
-kill $watch
+kill $watch || true
 xcrun simctl spawn "$dev" log show --style compact --start "$start" --predicate 'process == "WhiteRoom"' > "$out/app.txt" 2>&1 || true
 cp ~/Library/Logs/DiagnosticReports/WhiteRoom* "$out" 2> /dev/null || true
 exit $code
