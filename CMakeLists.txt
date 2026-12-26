@@ -309,6 +309,7 @@ if(IE_BUILD_APP)
     install(TARGETS ${IE_PROVIDER_TARGETS} LIBRARY DESTINATION ${IE_DATA_DIR}/plugins RUNTIME DESTINATION ${IE_DATA_DIR}/plugins)
     endif()
     install(FILES data/ai_models.json DESTINATION ${IE_DATA_DIR})
+    install(DIRECTORY data/graphs DESTINATION ${IE_DATA_DIR})
     install(FILES LICENSE THIRD_PARTY.md docs/ALPHA_TESTING.md docs/AI_MODELS.md docs/AI_SERVER.md docs/FILE_FORMATS.md DESTINATION .)
     if(APPLE AND NOT IOS)
       # Apple silicon starts only signed programs. This signature names nobody;

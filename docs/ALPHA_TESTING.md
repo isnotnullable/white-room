@@ -79,7 +79,8 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
 15. AI > Texture maps, Make seamless and Upscale work without any model. For
    better results open AI > Models and keys and get a model, or add a server
    or service. Select an area, or paint it with the AI mask tool (K), then AI > Fill selected area.
-   See [AI_MODELS.md](AI_MODELS.md).
+   AI > Upscale lists its models with a Get button each; the first one also
+   installs the library they need. See [AI_MODELS.md](AI_MODELS.md).
 16. File > New: choose A4, A5, Letter or another paper under Size, and a
    resolution. 300 DPI is usual for print. Any other number can be typed in at
    the end of the list. Image > Image size changes the resolution later.

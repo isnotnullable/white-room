@@ -4,3 +4,4 @@
 *.jpg binary
 *.ora binary
 third_party/** linguist-vendored -whitespace
+*.onnx binary
