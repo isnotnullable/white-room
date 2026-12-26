@@ -135,7 +135,7 @@ workspace. Each one opens as a new document with a layer for each texture:
 | Stream | Ripples that follow a flow map | Paint blue on `[texture1]` for foam |
 | Raised tiles | Parallax depth on a flat square | Turn the view, move Depth |
 
-Under the materials are two submenus of example shaders, which work out their
+Under the materials are three submenus of example shaders, which work out their
 whole picture themselves. **Space shaders** has Black hole, Starfield, Nebula,
 Spiral galaxy, Comet, Hyperspace, Star, Gas giant, Living planet and Cratered
 moon. **Nature and effects shaders** has Aurora, Ocean sunset, Fireworks,
@@ -143,6 +143,11 @@ Lightning storm, Campfire, Snowfall, Rainy window, Underwater, Plasma orb and
 Hologram. The flat scenes are image shaders, so "Apply to active layer" keeps a
 frame as a picture. Turn off "Own night sky" in Snowfall, or "Own city lights" in
 Rainy window, to use them on your own picture.
+
+**Weapon effect shaders** has Laser beam, Lightning gun, Plasma bolt, Rail gun,
+Energy blade, Muzzle flash, Explosion, Shockwave, Flamethrower, Ice blast, Homing
+missiles and Energy shield. Tick "Transparent background" before applying one of
+the flat effects to get a layer you can lay over another picture.
 
 1. Open a texture. It shows on a ball. In the Model tab load a `.glb`, `.gltf`,
    `.fbx` or `.obj` file, or drop one on the window. Drag to turn it, scroll to

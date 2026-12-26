@@ -728,7 +728,7 @@ static void test_channel_tree(void) {
 
 /* Example materials: complete, seamless, and with nothing to undo. */
 static void test_examples(void) {
-    CHECK(ie_example_count() == 30 && !ie_example_at(-1) && !ie_example_at(ie_example_count()) && !ie_example_new(-1));
+    CHECK(ie_example_count() == 42 && !ie_example_at(-1) && !ie_example_at(ie_example_count()) && !ie_example_new(-1));
     for (int i = 0; i < ie_example_count(); i++) {
         const ie_example *e = ie_example_at(i);
         ie_doc *d = ie_example_new(i);
