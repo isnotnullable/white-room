@@ -10,14 +10,29 @@ import json
 import os
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 import zipfile
 
 CATALOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "ai_models.json")
 
 
+def download(url):
+    """A server that is busy or limits how often it is asked gets another try."""
+    for wait in (15, 30, 60, 120):
+        try:
+            return urllib.request.urlopen(url, timeout=300).read()
+        except urllib.error.HTTPError as e:
+            if e.code != 429 and e.code < 500:
+                raise
+            print(f"{url}: HTTP {e.code}, trying again in {wait} s", flush=True)
+            time.sleep(wait)
+    return urllib.request.urlopen(url, timeout=300).read()
+
+
 def fetch(entry):
-    data = urllib.request.urlopen(entry["url"], timeout=300).read()
+    data = download(entry["url"])
     if hashlib.sha256(data).hexdigest() != entry["sha256"] or len(data) != entry["bytes"]:
         sys.exit(f"{entry['url']}: not the expected file")
     print(entry["url"], len(data))
