@@ -556,6 +556,21 @@ static void compile_step(matws *m) {
     if (!j->thread) compile_thread(j);
 }
 
+int matws_preview_state(const matws *m) {
+    if (m->r_tried && !m->r) return -1; /* no 3D on this computer */
+    if (m->job || m->text_dirty || m->mesh_new) return 0;
+    if (m->failed || !m->r) return -1;
+    if (!m->program || !m->shader) return 0;
+    return (m->shader->kind == IE_SHADER_IMAGE ? m->image_tex : m->tex) ? 1 : 0;
+}
+
+void matws_preview_redraw(matws *m, int *w, int *h) {
+    const bool image = m->shader && m->shader->kind == IE_SHADER_IMAGE;
+    m->redraw = m->image_dirty = true;
+    *w = image ? m->image_w : m->scene.width;
+    *h = image ? m->image_h : m->scene.height;
+}
+
 /* ---- files ---- */
 
 static const struct {
