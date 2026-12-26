@@ -28,19 +28,56 @@ Some tools also have a simple built-in method that needs no model.
 
 ## Models on this computer
 
-Local models are ONNX files. They need the ONNX Runtime library
-(`onnxruntime.dll`, `libonnxruntime.so` or `libonnxruntime.dylib`) next to the
-editor or in the models folder. "Open models folder" shows where that is.
-Get the library from <https://github.com/microsoft/onnxruntime/releases>.
-A build for DirectML, CUDA or Core ML makes the editor use the graphics card.
-That part has not been tried on real hardware yet.
+Local models need the ONNX Runtime library. The first model you get brings it
+along, and AI > Models and keys has a button that installs only the library.
+It comes from the packages Microsoft publishes on PyPI, is checked against a
+known SHA-256, and goes into the models folder. On Windows it is the version
+with DirectML, which uses any graphics card with DirectX 12 and falls back to
+the processor when that fails. You can also put a library of your own there
+(`onnxruntime.dll`, `libonnxruntime.so` or `libonnxruntime.dylib`), such as a
+build for CUDA. "Open models folder" shows where that is. Speed on real
+graphics cards has not been measured yet.
 
-The list in `ai_models.json` holds the models that were chosen for the
-editor. One of them, Real-ESRGAN, is published as a PyTorch file. This makes
-the ONNX file from it, without needing PyTorch itself:
+### Upscalers
+
+AI > Upscale lists them all. The time is for a 256 x 256 picture made four
+times larger on a processor with 4 cores, to compare them with each other.
+
+| Model | Download | Time | Good for |
+| --- | --- | --- | --- |
+| Smooth resize | built in | instant | no added detail |
+| Real-ESRGAN fast (general x4 v3) | 5 MB | 0.5 s | quick results, large pictures |
+| Real-ESRGAN x4plus | 67 MB | 5 s | clean edges, more detail |
+| HAT x4, for photos | 170 MB | 16 s | photos, staying close to them |
+| HAT x4, sharper | 170 MB | 16 s | crisper, but it may invent detail |
+| SeedVR2 | about 4 GB, in ComfyUI | not measured | rebuilding the most detail |
+
+All of them can invent detail that was not there. HAT needs about 2 GB of
+memory while it runs.
+
+SeedVR2 is too large for the editor. [ComfyUI](https://docs.comfy.org/tutorials/utility/seedvr2),
+a free program, runs it on a graphics card, and the editor hands it the
+picture:
+
+1. Install ComfyUI 0.28 or newer and start it.
+2. In its Template Library search for SeedVR2, choose "Image Upscale: SeedVR2
+   3B", and let it download the models. 7B is better, larger and slower.
+3. In the editor, AI > Upscale, SeedVR2, "Set up...", "Connect".
+
+The editor looks for ComfyUI at port 8188, then at 8000, where the desktop
+app listens. Another address can be set in AI > Models and keys. Cancelling in
+the editor does not stop a picture that ComfyUI has already begun.
+
+### Where the files come from
+
+Models are downloaded from their authors and checked against a known SHA-256.
+The upscalers are published as PyTorch files, which ONNX Runtime cannot read by
+itself. The folder `graphs` holds a small description of each network that
+points to the weights inside the author's file, so nothing has to be converted.
+`tools/pth_graphs.py` makes those descriptions:
 
     pip install numpy onnx
-    python tools/srvgg_to_onnx.py realesr-general-x4v3.pth realesr-general-x4v3.onnx
+    python tools/pth_graphs.py <folder with the .pth files> data/graphs
 
 ### Adding your own
 
@@ -59,6 +96,8 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 | `max_size` | larger pictures are cut into overlapping parts of this size |
 | `multiple` | sides must be a multiple of this |
 | `scale` | how much an upscaler enlarges |
+| `note` | one line that helps to choose; only in the editor's own list |
+| `graph` | an ONNX file beside `file`, when `file` holds only its weights |
 | `input_range`, `output_range` | 255 when values run from 0 to 255; otherwise 0 to 1 |
 | `mean`, `std` | three numbers each: input = (value - mean) / std |
 | `stretch_output` | stretch the result to the full range from black to white |

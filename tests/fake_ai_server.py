@@ -214,6 +214,42 @@ class Handler(BaseHTTPRequestHandler):
             job = self.jobs["j-1"]
             job[0] -= 1
             return self.answer(200, {"id": "j-1"} if job[0] > 0 else {"outputs": [{"png": b64(job[1])}]})
+        if path.startswith("/comfy"):
+            self.bearer()
+            route = path.split("/api", 1)[1]
+            seed = "sub\\seedvr2_3b_int8_convrot.safetensors"
+            empty = path.startswith("/comfy-empty")
+            if route == "/models/diffusion_models":
+                return self.answer(200, ["flux.safetensors"] + ([] if empty else [seed]))
+            if route == "/models/vae":
+                return self.answer(200, ["ae.safetensors", "seedvr2_ema_vae_fp16.safetensors"])
+            if route == "/upload/image":
+                f = self.form(body)
+                assert f["type"] == b"temp" and f["overwrite"] == b"true"
+                self.jobs["comfy"] = f["image"]
+                return self.answer(200, {"name": "x.png", "subfolder": "", "type": "temp"})
+            if route == "/prompt":
+                p = json.loads(body)["prompt"]
+                by = {s["class_type"]: s["inputs"] for s in p.values()}
+                for s in p.values():
+                    for v in s["inputs"].values():
+                        assert not isinstance(v, list) or v[0] in p, "a wire leads nowhere"
+                assert by["LoadImage"]["image"].endswith(".png [temp]") and by["UNETLoader"]["unet_name"] == seed
+                assert by["VAELoader"]["vae_name"].startswith("seedvr2") and by["KSampler"]["seed"] == 5000000000
+                self.jobs["scale"], self.jobs["asked"] = int(by["ResizeImageMaskNode"]["resize_type.multiplier"]), 0
+                return self.answer(200, {"prompt_id": "ab-1", "number": 1, "node_errors": {}})
+            if route == "/queue":
+                return self.answer(200, {"queue_running": [[1, "ab-1", {}]], "queue_pending": []})
+            if route == "/history/ab-1":
+                self.jobs["asked"] += 1
+                if self.jobs["asked"] < 3:
+                    return self.answer(200, {})
+                if self.jobs["scale"] == 8:
+                    return self.answer(200, {"ab-1": {"outputs": {}, "status": {"status_str": "error", "completed": False, "messages": [
+                        ["execution_start", {}], ["execution_error", {"exception_message": "Allocation on device"}]]}}})
+                return self.answer(200, {"ab-1": {"outputs": {"11": {"images": [{"filename": "a b_1.png", "subfolder": "", "type": "temp"}]}}}})
+            assert route == "/view?filename=a%20b_1.png&subfolder=&type=temp", route
+            return self.answer(200, invert(self.jobs["comfy"], self.jobs["scale"]), "image/png")
         return self.answer(404, {"detail": "Not Found"})
 
     def do_GET(self):

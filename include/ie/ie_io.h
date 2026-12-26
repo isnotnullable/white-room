@@ -33,6 +33,8 @@ typedef struct ie_buf {
 
 void         ie_buf_append(ie_buf *b, const void *p, size_t n);
 void         ie_buf_free(ie_buf *b);
+/* One file out of a ZIP archive, malloc'd with a NUL after the data, or NULL. */
+uint8_t     *ie_io_unzip(const uint8_t *z, size_t n, const char *name, size_t *out_len);
 
 /* By file name extension, ignoring case. */
 ie_file_kind ie_io_kind_from_path(const char *path);

@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "ie/ie_http.h"
+#include "ie/ie_io.h"
 #include "ie/ie_platform.h"
 #include "ie/ie_run.h"
 #include "yyjson/yyjson.h"
@@ -33,6 +34,8 @@ struct ai_job {
     char         *text;
     /* What to do. */
     char         *json, *url, *path, *sha;
+    char         *name[AI_MAX_PARTS], *as[AI_MAX_PARTS];    /* to take out of an archive */
+    int           parts;
     uint8_t      *rgba, *mask;
     size_t        rgba_len, mask_len;
     uint64_t      bytes;
@@ -372,10 +375,37 @@ static bool on_part(const void *data, size_t n, void *user) {
     return true;
 }
 
+/* Every part is written beside its place first, so that a full disk does not
+ * leave half of them. */
+static bool take_out(ai_job *j, const char *archive, char *err, size_t errlen) {
+    char *part[AI_MAX_PARTS] = { NULL }, *to[AI_MAX_PARTS] = { NULL };
+    size_t n = 0;
+    uint8_t *z = (uint8_t *)SDL_LoadFile(archive, &n);
+    bool ok = z != NULL;
+    if (!ok) SDL_strlcpy(err, "Out of memory.", errlen);
+    for (int i = 0; ok && i < j->parts; i++) {
+        size_t len = 0;
+        uint8_t *data = ie_io_unzip(z, n, j->name[i], &len);
+        ok = data && SDL_asprintf(&to[i], "%s/%s", j->path, j->as[i]) > 0 && SDL_asprintf(&part[i], "%s.new", to[i]) > 0;
+        if (!ok) SDL_strlcpy(err, "The downloaded package could not be unpacked.", errlen);
+        else if (!(ok = SDL_SaveFile(part[i], data, len))) SDL_strlcpy(err, "The files could not be saved. Is the disk full?", errlen);
+        free(data);
+    }
+    SDL_free(z);
+    for (int i = 0; ok && i < j->parts; i++)
+        if (!(ok = SDL_RenamePath(part[i], to[i]))) SDL_strlcpy(err, "The files are in use. Restart the editor and try again.", errlen);
+    for (int i = 0; i < j->parts; i++) {
+        if (!ok && part[i]) SDL_RemovePath(part[i]);
+        SDL_free(part[i]);
+        SDL_free(to[i]);
+    }
+    return ok;
+}
+
 static int SDLCALL download_thread(void *user) {
     ai_job *j = (ai_job *)user;
     char *part = NULL, hex[65], err[400] = "";
-    if (SDL_asprintf(&part, "%s.part", j->path) < 0 || !part) { fail(j, "Out of memory."); return 0; }
+    if (SDL_asprintf(&part, j->parts ? "%s/package.part" : "%s.part", j->path) < 0 || !part) { fail(j, "Out of memory."); return 0; }
     saving s;
     memset(&s, 0, sizeof s);
     s.j = j;
@@ -399,7 +429,8 @@ static int SDLCALL download_thread(void *user) {
     else if (s.disk_full) SDL_strlcpy(err, "The disk is full.", sizeof err);
     else if (ok && status != 200) { ok = false; SDL_snprintf(err, sizeof err, "The download failed: the server answered with code %d.", status); }
     else if (s.got > j->bytes || (ok && SDL_strcasecmp(hex, j->sha) != 0)) { ok = false; SDL_strlcpy(err, "The downloaded file is not the expected one, so it was deleted.", sizeof err); }
-    if (ok && !SDL_RenamePath(part, j->path)) { ok = false; SDL_strlcpy(err, "The file could not be saved.", sizeof err); }
+    if (ok && j->parts) { ok = take_out(j, part, err, sizeof err); SDL_RemovePath(part); }
+    else if (ok && !SDL_RenamePath(part, j->path)) { ok = false; SDL_strlcpy(err, "The file could not be saved.", sizeof err); }
     if (!ok) SDL_RemovePath(part);
     SDL_free(part);
     if (ok) set_state(j, AI_DONE); else fail(j, err[0] ? err : "The download failed.");
@@ -454,6 +485,22 @@ ai_job *ai_job_download(const char *url, const char *path, const char *sha256, u
     return start(j, download_thread);
 }
 
+ai_job *ai_job_install(const char *url, const char *folder, const char *const *names, const char *const *as, int count,
+                       const char *sha256, uint64_t bytes, Uint32 wake) {
+    ai_job *j = count > 0 && count <= AI_MAX_PARTS ? job_new(wake) : NULL;
+    if (!j) return NULL;
+    j->url = SDL_strdup(url); j->path = SDL_strdup(folder); j->sha = SDL_strdup(sha256);
+    j->bytes = bytes;
+    bool ok = j->url && j->path && j->sha;
+    for (j->parts = 0; j->parts < count; j->parts++) {
+        j->name[j->parts] = SDL_strdup(names[j->parts]);
+        j->as[j->parts] = SDL_strdup(as[j->parts]);
+        ok = ok && j->name[j->parts] && j->as[j->parts];
+    }
+    if (!ok) { ai_job_free(j); return NULL; }
+    return start(j, download_thread);
+}
+
 void ai_job_free(ai_job *j) {
     if (!j) return;
     ai_job_stop(j);
@@ -464,6 +511,7 @@ void ai_job_free(ai_job *j) {
     if (j->thread) SDL_WaitThread(j->thread, NULL);
     for (int i = 0; i < AI_MAX_OUTPUTS; i++) ie_image_free(&j->out[i].image);
     SDL_free(j->text); SDL_free(j->json); SDL_free(j->url); SDL_free(j->path); SDL_free(j->sha);
+    for (int i = 0; i < j->parts; i++) { SDL_free(j->name[i]); SDL_free(j->as[i]); }
     SDL_free(j->rgba); SDL_free(j->mask);
     SDL_DestroyMutex(j->lock);
     SDL_free(j);

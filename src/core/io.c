@@ -303,8 +303,7 @@ static void zip_finish(zip_out *z) {
 
 /* ---- ZIP reading ---- */
 
-/* Extract one entry into a malloc'd buffer with a NUL after the data. */
-static uint8_t *zip_read(const uint8_t *z, size_t n, const char *name, size_t *out_len) {
+uint8_t *ie_io_unzip(const uint8_t *z, size_t n, const char *name, size_t *out_len) {
     if (n < 22) return NULL;
     size_t e = n - 22;
     const size_t stop = n > 22 + 65535 ? n - 22 - 65535 : 0;
@@ -360,7 +359,7 @@ static bool load_extras(ie_doc *d, const uint8_t *z, size_t n) {
             memcpy(name, z + p + 46, nl);
             name[nl] = 0;
             size_t len = 0;
-            uint8_t *data = zip_read(z, n, name, &len);
+            uint8_t *data = ie_io_unzip(z, n, name, &len);
             const bool ok = data && ie_doc_load_attachment(d, name + dl, data, len);
             free(data);
             if (!ok) return false;
@@ -558,7 +557,7 @@ static const char *const OPS[IE_BLEND_COUNT] = {
 static bool load_mask(ie_doc *d, const uint8_t *data, size_t len, const tag *t, long x, long y, char *err, size_t errlen) {
     size_t pn = 0;
     int w = 0, h = 0;
-    uint8_t *png = zip_read(data, len, t->mask, &pn);
+    uint8_t *png = ie_io_unzip(data, len, t->mask, &pn);
     if (!png) { set_err(err, errlen, "The project file is damaged: the mask of layer \"%.64s\" is missing.", t->label); return false; }
     uint8_t *px = decode_flat(png, pn, NULL, &w, &h, err, errlen);
     free(png);
@@ -573,7 +572,7 @@ static bool load_mask(ie_doc *d, const uint8_t *data, size_t len, const tag *t, 
 
 static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, char *err, size_t errlen) {
     size_t xn = 0;
-    char *xml = (char *)zip_read(data, len, "stack.xml", &xn);
+    char *xml = (char *)ie_io_unzip(data, len, "stack.xml", &xn);
     if (!xml) { set_err(err, errlen, "The project file is damaged: its layer list cannot be read."); return NULL; }
     const char *p = xml, *end = xml + xn;
     tag t;
@@ -647,7 +646,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         ie_format fmt = IE_FMT_RGBA8;
         if (kind == IE_LAYER_RASTER) {
             size_t pn = 0;
-            uint8_t *png = zip_read(data, len, t.src, &pn);
+            uint8_t *png = ie_io_unzip(data, len, t.src, &pn);
             if (!png) { set_err(err, errlen, "The project file is damaged: layer \"%.64s\" is missing.", t.label); goto fail; }
             px = decode_flat(png, pn, &fmt, &w, &h, err, errlen);
             if (png_simplified(png, pn)) *simplified = true;

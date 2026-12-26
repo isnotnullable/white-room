@@ -54,7 +54,7 @@ contributing.
 | `plugins/` | Model connections. `classic_maps` is an example and not used by the app |
 | `packaging/` | What the macOS app bundle needs |
 | `data/ai_models.json` | Open models the editor offers to download |
-| `tools/` | Converts one model that is not published as ONNX |
+| `tools/` | Describes the upscalers that are not published as ONNX, see [AI_MODELS.md](docs/AI_MODELS.md) |
 | `tests/` | Unit tests for the core, file formats and the plugin interface |
 | `third_party/` | Vendored Dear ImGui, stb, libwebp, LunaSVG, yyjson, cgltf, ufbx, MikkTSpace, glslang, SPIRV-Cross and the ONNX Runtime headers, see [THIRD_PARTY.md](THIRD_PARTY.md) |
 

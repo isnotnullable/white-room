@@ -26,7 +26,7 @@ typedef struct ai_template {    /* a kind of connection */
     const char *model;          /* default; NULL = the connection lists its models */
     bool        key_needed, key_possible, quality, price;
 } ai_template;
-enum { AI_BUILTIN, AI_LOCAL, AI_FIRST_ADDED, AI_TEMPLATES = 8 };
+enum { AI_BUILTIN, AI_LOCAL, AI_FIRST_ADDED, AI_TEMPLATES = 9 };
 extern const ai_template AI_TEMPLATE[AI_TEMPLATES];
 
 typedef struct ai_connection {
@@ -74,12 +74,23 @@ char *ai_request_json(const ai_settings *s, ai_connection *c, const ai_request *
 /* The models the editor can download. */
 typedef struct ai_download {
     char     id[64], name[96], file[96], license[64], license_url[256], url[400], source[256], sha256[65];
+    char     note[160];         /* what sets it apart from others for its task */
     int      task;              /* AI_TASK index, or -1 */
     uint64_t bytes;
     bool     installed;
 } ai_download;
 int  ai_catalog(const ai_settings *s, ai_download *out, int max);
 bool ai_runtime_present(const ai_settings *s);
+/* The library that runs them, for the system this is. */
+typedef struct ai_runtime {
+    char     version[48], license[64], license_url[256], url[400], sha256[65];
+    char     name[4][96], as[4][64];    /* in the package, and in the models folder */
+    int      files;
+    uint64_t bytes;
+} ai_runtime;
+bool ai_runtime_offer(const ai_settings *s, ai_runtime *out);            /* false: none for this system */
+/* It is there, but in a build that leaves the graphics card alone. */
+bool ai_runtime_slow(const ai_settings *s);
 
 #ifdef __cplusplus
 }
