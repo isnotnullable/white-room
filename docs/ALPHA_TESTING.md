@@ -46,8 +46,9 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    scroll to zoom, hold Space and drag to move. What each type can hold is in
    [FILE_FORMATS.md](FILE_FORMATS.md).
    Choose several files at once, or drop them on the window: each gets a tab.
-   Ctrl+Tab goes to the next one and Ctrl+W closes one. A dot marks unsaved
-   changes. An empty image that you never touched makes way for the first file.
+   Ctrl+Tab goes to the next one. Ctrl+W or the cross on its tab closes one,
+   also the last, which leaves an empty image. A dot marks unsaved changes. An
+   empty image that you never touched makes way for the first file.
 2. Paint with the brush (B), change size with `[` and `]`, erase (E), fill
    (G), pick a colour (Alt+click). Choose colours on the wheel: the ring sets the
    hue, the triangle how pure, light or dark it is.
