@@ -179,7 +179,8 @@ enum Popup {
     POPUP_PATH,
     POPUP_OVERWRITE,
     POPUP_ABOUT,
-    POPUP_RECOVER
+    POPUP_RECOVER,
+    POPUP_NOTE /* what a file did not keep; uses App.message */
 };
 
 /* An open document. While it shows, App has what is marked with *, and the
@@ -289,6 +290,11 @@ static void set_status(App *a, const char *fmt, ...) {
 static void show_error(App *a, const char *text) {
     SDL_strlcpy(a->message, text, sizeof a->message);
     a->want_popup = POPUP_ERROR;
+}
+
+static void show_note(App *a, const char *text) {
+    SDL_strlcpy(a->message, text, sizeof a->message);
+    a->want_popup = POPUP_NOTE;
 }
 
 static void set_path(char **dst, const char *src) {
@@ -632,7 +638,7 @@ static bool path_taken(void *user, const char *path) { return tab_with_path((con
 
 /* False, with the reason, when the file cannot be opened. */
 static bool open_path(App *a, const char *path, char *why, size_t cap) {
-    char err[400] = "";
+    char err[800] = "";
     bool simplified = false;
     why[0] = 0;
     const int there = tab_with_path(a, path);
@@ -653,7 +659,11 @@ static bool open_path(App *a, const char *path, char *why, size_t cap) {
     if (!add_doc(a, d, path)) return true; /* the user knows why */
     a->simplified = simplified;
     if (err[0])
+    {
         set_status(a, "Opened %s. %s", app_basename(path), err); /* a remark, not an error */
+        /* Layers that came in changed are worth more than a line that goes. */
+        if (simplified && ie_io_kind_from_path(path) == IE_FILE_PSD) show_note(a, err);
+    }
     else if (simplified)
         set_status(a, "Opened %s, simplified: some of its features are not supported.", app_basename(path));
     else
@@ -898,7 +908,7 @@ static void write_now(App *a) {
 }
 
 static void write_file(App *a, const char *path) {
-    char err[400] = "";
+    char err[800] = "";
     const ie_file_kind kind = ie_io_kind_from_path(path);
     ie_doc_commit_preview(a->doc, NULL);
     matws_flush(a->material, a->doc);
@@ -944,6 +954,7 @@ static void write_file(App *a, const char *path) {
         a->simplified = false;
         set_path(&a->path, path);
         set_status(a, "Saved %s", app_basename(path));
+        if (err[0] && a->next == NEXT_NONE) show_note(a, err);
         do_next(a);
     } else {
         /* The layers or the transparency exist only in memory still, so this
@@ -960,7 +971,10 @@ static void write_file(App *a, const char *path) {
                 ? "Exported a copy to %s, without what a PSD cannot hold. Save as %s to keep everything."
                 : "Exported a flat copy to %s. Save as %s to keep everything.",
             app_basename(path), kind == IE_FILE_PSD && !endless(a) ? ".ora" : full_ext(a));
-        if (a->next != NEXT_NONE) a->want_popup = POPUP_UNSAVED;
+        if (a->next != NEXT_NONE)
+            a->want_popup = POPUP_UNSAVED;
+        else if (err[0])
+            show_note(a, err);
     }
 }
 
@@ -2144,7 +2158,8 @@ static void recover_popup(App *a, bool esc) {
 
 static void popups(App *a) {
     static const char *const NAMES[] = { NULL,        "New image",     "Unsaved changes", "Something went wrong",
-                                         "File path", "Replace file?", "About " APP_NAME, "Recover unsaved work" };
+                                         "File path", "Replace file?", "About " APP_NAME, "Recover unsaved work",
+                                         "Please note" };
     if (a->want_popup != POPUP_NONE) {
         ImGui::OpenPopup(NAMES[a->want_popup]);
         a->want_popup = POPUP_NONE;
@@ -2269,14 +2284,17 @@ static void popups(App *a) {
         }
         ImGui::EndPopup();
     }
+    static const int MESSAGES[2] = { POPUP_ERROR, POPUP_NOTE };
+    for (const int which : MESSAGES) { /* a message and OK */
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (ImGui::BeginPopupModal(NAMES[POPUP_ERROR], NULL, fl)) {
+    if (ImGui::BeginPopupModal(NAMES[which], NULL, fl)) {
         ImGui::PushTextWrapPos(SDL_min(em * 30.0f, ImGui::GetMainViewport()->WorkSize.x - em * 3));
         ImGui::TextUnformatted(a->message);
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
         if (dialog_main("OK") || esc || enter) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
+    }
     }
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_PATH], NULL, fl)) {

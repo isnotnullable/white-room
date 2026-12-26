@@ -177,7 +177,8 @@ sample stroke.
 - Move and Transform keep shapes sharp. Distort, Perspective, Warp and moving
   only selected pixels turn them into pixels, as does painting after Layer > Turn
   shape into pixels.
-- Projects (.ora) keep shapes. PSD and other formats get pixels.
+- Projects (.ora) keep shapes, and so does a PSD opened here again. Other
+  programs and other formats get pixels.
 - Not on an infinite canvas. On a seamless texture a shape is cut off at the edges.
 
 ## Editable filters
@@ -203,9 +204,17 @@ overlay, bevel and emboss, or stroke. They follow the layer as you paint, erase,
 mask or move it, and can be changed at any time.
 
 - Projects (.ora) keep them. Other programs that open the project see the layer
-  without them, and PSD files do not hold them yet. Exported pictures show them.
+  without them. PSD files keep them, for Photoshop too. Exported pictures show them.
 - Not on groups or on an infinite canvas.
 - While the Move tool drags selected pixels, the dragged part shows without them.
+
+## PSD files
+
+Text, layer effects, adjustments and smart objects are now kept. What helps most
+is trying files from Photoshop or another editor, and opening ones saved here in
+it: does text stay text, do effects and adjustments look right, does it complain?
+None of this has been tried in Photoshop yet. A message lists what could not be
+kept when you open or save a file.
 
 ## Actions and batches
 

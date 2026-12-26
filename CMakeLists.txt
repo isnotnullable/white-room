@@ -78,6 +78,9 @@ add_library(ie_core STATIC
   src/core/pdf.c
   src/core/print.c
   src/core/psd.c
+  src/core/psd_desc.c
+  src/core/psd_fx.c
+  src/core/psd_text.c
   src/core/raw.c
   src/core/svg.cpp
   src/core/svg_guard.c
@@ -234,6 +237,10 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_style_tests PRIVATE ie_core)
   target_compile_options(ie_style_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME layer_effects COMMAND ie_style_tests)
+  add_executable(ie_psd_tests tests/test_psd.c)
+  target_link_libraries(ie_psd_tests PRIVATE ie_core)
+  target_compile_options(ie_psd_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME psd_keeps COMMAND ie_psd_tests ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/from-ag-psd.psd)
   add_executable(ie_filter_tests tests/test_filters.c)
   target_link_libraries(ie_filter_tests PRIVATE ie_core)
   target_compile_options(ie_filter_tests PRIVATE ${IE_WARNINGS})

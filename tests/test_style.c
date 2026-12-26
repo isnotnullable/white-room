@@ -323,8 +323,24 @@ static void test_keep(ie_format fmt) {
         ie_doc_free(back);
     }
     ie_buf_free(&f);
-    /* PSD files hold the look but not the effects, and say so. */
-    CHECK(ie_io_encode(d, IE_FILE_PSD, &f, &whole, err, sizeof err) && !whole);
+    /* PSD files keep them too, settings of effects that are off included. */
+    CHECK(ie_io_encode(d, IE_FILE_PSD, &f, &whole, err, sizeof err) && whole && !err[0]);
+    back = ie_io_decode(f.data, f.len, "x", &simplified, err, sizeof err);
+    CHECK(back && !simplified && ie_doc_layer_count(back) == ie_doc_layer_count(d));
+    if (back) {
+        const ie_style *q = &ie_doc_layer(back, 1)->style, *s = &ie_doc_layer(d, 1)->style;
+        for (int k = 0; k < IE_STYLE_COUNT; k++) {
+            CHECK(q->item[k].on == s->item[k].on && q->item[k].blend == s->item[k].blend &&
+                  !memcmp(q->item[k].rgb, s->item[k].rgb, 3));
+            CHECK(fabsf(q->item[k].size - s->item[k].size) < 1e-3f &&
+                  fabsf(q->item[k].opacity - s->item[k].opacity) < 1e-4f);
+        }
+        uint8_t *a = flat(d), *b = flat(back);
+        CHECK(worst(a, b) <= 2);
+        free(a);
+        free(b);
+        ie_doc_free(back);
+    }
     ie_buf_free(&f);
 
     /* A snapshot, as autosave takes it, looks the same. */

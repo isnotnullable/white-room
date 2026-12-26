@@ -18,7 +18,7 @@ typedef struct fmt_image {
     ie_profile *profile; /* of px; NULL for sRGB */
     double dpi;          /* 0 = not known */
     bool simplified;     /* as in ie_io_decode */
-    char note[160];      /* a remark for the user, or empty */
+    char note[640];      /* a remark for the user, or empty */
 } fmt_image;
 
 typedef struct fmt_err {
@@ -173,7 +173,8 @@ bool psd_is(const uint8_t *data, size_t len);
 ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool *simplified, char *note,
                    size_t notelen, fmt_err e);
 /* flat[] is the composite of d, in its format. *whole: another reader sees all there is. */
-bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole);
+/* note: what the file could not take as it is, or empty. */
+bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole, char *note, size_t notelen);
 
 /* ---- io.c ---- */
 /* The used part of a layer in the document's format, or of a mask as grey
