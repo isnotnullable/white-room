@@ -87,7 +87,8 @@ struct pen {
     }
 };
 
-bool code_edit(const char *label, char *text, size_t cap, ImVec2 size, const ie_shader *shader, int error_line) {
+bool code_edit(const char *label, char *text, size_t cap, ImVec2 size, const ie_shader *shader, int error_line,
+               code_mark *mark) {
     ImGuiContext &g = *ImGui::GetCurrentContext();
     ImGuiWindow *parent = ImGui::GetCurrentWindow();
     ImFont *font = ImGui::GetFont();
@@ -126,6 +127,17 @@ bool code_edit(const char *label, char *text, size_t cap, ImVec2 size, const ie_
 
     ImDrawList *dl = box->DrawList;
     dl->PushClipRect(clip.Min, clip.Max, false);
+    if (changed || (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && g.HoveredWindow == box)) mark->line = 0;
+    if (mark->line > 0) {
+        const float y = origin.y + (float)(mark->line - 1) * em;
+        dl->AddRectFilled(ImVec2(clip.Min.x, y), ImVec2(clip.Max.x, y + em),
+                          ImGui::GetColorU32(ImGuiCol_TextSelectedBg));
+        if (mark->jump) { /* the line in the middle, and the box itself on screen */
+            ImGui::SetScrollY(box, ImMax(0.0f, (float)(mark->line - 1) * em - box->InnerRect.GetHeight() * 0.5f));
+            ImGui::ScrollToRect(parent, box->Rect());
+        }
+    }
+    mark->jump = false;
     if (error_line > 0) {
         const float y = origin.y + (float)(error_line - 1) * em;
         dl->AddRectFilled(ImVec2(clip.Min.x, y), ImVec2(clip.Max.x, y + em), IM_COL32(255, 90, 80, 45));
@@ -213,4 +225,86 @@ bool code_edit(const char *label, char *text, size_t cap, ImVec2 size, const ie_
 
     if (under.set) tooltip(under);
     return changed;
+}
+
+/* ---- the list ---- */
+
+#define LISTED 64
+
+struct listed {
+    swatch s;
+    int line, uses;
+};
+
+static int line_of(const char *text, size_t at) {
+    int line = 1;
+    for (size_t i = 0; i < at; i++) line += text[i] == '\n';
+    return line;
+}
+
+/* The line where a setting is declared: the first time its name shows. */
+static int line_of_name(const char *text, size_t len, const char *name) {
+    size_t pos = 0;
+    ie_hlsl_token t;
+    while (ie_hlsl_next(text, len, &pos, &t))
+        if (t.kind == IE_HLSL_NAME && strlen(name) == t.len && !memcmp(name, text + t.start, t.len))
+            return line_of(text, t.start);
+    return 0;
+}
+
+void code_colours(const char *text, const ie_shader *shader, code_mark *mark) {
+    const size_t len = strlen(text);
+    listed list[LISTED];
+    int n = 0, left_out = 0;
+    for (int i = 0; shader && i < shader->param_count && n < LISTED; i++) {
+        const ie_shader_param *q = &shader->params[i];
+        if (q->type != IE_PARAM_COLOUR) continue;
+        const swatch s = { true, false, false, { q->value[0], q->value[1], q->value[2], 1 }, q->label };
+        list[n++] = { s, line_of_name(text, len, q->name), 1 };
+    }
+    const int settings = n;
+    ie_hlsl_colour c;
+    size_t counted = 0;
+    int line = 1;
+    for (size_t pos = 0; ie_hlsl_next_colour(text, len, &pos, &c);) {
+        for (; counted < c.start; counted++) line += text[counted] == '\n';
+        if (c.setting) continue; /* listed above, with its value now */
+        int k = settings;
+        while (k < n && !(list[k].s.has_alpha == c.has_alpha && list[k].s.srgb == c.srgb &&
+                          !memcmp(list[k].s.rgba, c.rgba, sizeof c.rgba)))
+            k++;
+        if (k < n)
+            list[k].uses++;
+        else if (n < LISTED) {
+            const swatch s = { true, c.has_alpha, c.srgb, { c.rgba[0], c.rgba[1], c.rgba[2], c.rgba[3] }, NULL };
+            list[n++] = { s, line, 1 };
+        } else
+            left_out++;
+    }
+
+    char title[48];
+    ImFormatString(title, sizeof title, "Colours (%d)###colours", n + left_out);
+    if (!ImGui::TreeNode(title)) return;
+    const float em = ImGui::GetFontSize();
+    if (!n) ImGui::TextDisabled("None yet. float3(1, 0.5, 0) is one.");
+    for (int i = 0; i < n; i++) {
+        const listed &e = list[i];
+        const ImVec4 col = on_screen(e.s);
+        char label[160], more[32] = "";
+        if (e.uses > 1) ImFormatString(more, sizeof more, ", %d times", e.uses);
+        ImFormatString(label, sizeof label, "#%02X%02X%02X  %s%sline %d%s", (int)(col.x * 255 + 0.5f),
+                       (int)(col.y * 255 + 0.5f), (int)(col.z * 255 + 0.5f), e.s.name ? e.s.name : "",
+                       e.s.name ? ", " : "", e.line, more);
+        ImGui::PushID(i);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        if (ImGui::Selectable("##pick", false, 0, ImVec2(0, em * 1.2f))) *mark = { e.line, true };
+        if (ImGui::IsItemHovered()) tooltip(e.s);
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(at, ImVec2(at.x + em * 2, at.y + em * 1.2f), ImGui::ColorConvertFloat4ToU32(col), em * 0.2f);
+        dl->AddRect(at, ImVec2(at.x + em * 2, at.y + em * 1.2f), ImGui::GetColorU32(ImGuiCol_Border), em * 0.2f);
+        dl->AddText(ImVec2(at.x + em * 2.5f, at.y + em * 0.1f), ImGui::GetColorU32(ImGuiCol_Text), label);
+        ImGui::PopID();
+    }
+    if (left_out) ImGui::TextDisabled("and %d more", left_out);
+    ImGui::TreePop();
 }
