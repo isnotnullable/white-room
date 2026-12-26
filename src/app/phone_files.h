@@ -18,8 +18,9 @@ void phone_files_save(Uint32 event, const char *name, const SDL_DialogFileFilter
 void phone_files_frame(void);
 
 /* The path a document belongs to: its own when that is in our folder, else a
- * new name there, for a file that was brought in. */
-void phone_files_home(const char *path, char *out, size_t cap);
+ * new name there, for a file that was brought in. `taken` tells names that are
+ * promised to another open document. */
+void phone_files_home(const char *path, bool (*taken)(void *user, const char *path), void *user, char *out, size_t cap);
 
 /* True when this path was chosen for exporting: hand the file over with
  * phone_files_export once it is written. */

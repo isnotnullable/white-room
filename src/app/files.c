@@ -19,6 +19,13 @@ const char *app_basename(const char *path) {
     return b;
 }
 
+bool app_is_absolute(const char *path) {
+#if defined(_WIN32)
+    if (path[0] == '\\' || (path[0] && path[1] == ':')) return true;
+#endif
+    return path[0] == '/';
+}
+
 bool app_file_exists(const char *path) { return SDL_GetPathInfo(path, NULL); }
 
 void *app_read_file(const char *path, size_t *n, char *err, size_t errlen) {

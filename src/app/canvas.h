@@ -17,6 +17,12 @@ void    canvas_reset(canvas *c);
 /* Destroy all textures and go on with this renderer. With NULL nothing is made. */
 void    canvas_rebuild(canvas *c, SDL_Renderer *r);
 
+/* What part of a document shows, to come back to later. An infinite document
+ * keeps that itself. */
+typedef struct canvas_place { double zoom, ox, oy; float w, h; } canvas_place;
+canvas_place canvas_get_place(const canvas *c);
+void    canvas_set_place(canvas *c, const canvas_place *p);
+
 void    canvas_set_area(canvas *c, ie_doc *d, SDL_FRect area);      /* where it may draw */
 /* Screen pixels per document pixel. In an infinite document that is per pixel
  * of the view's level, so it stays near 1; canvas_zoom_text has the total. */

@@ -870,7 +870,7 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
         case SDLK_C: copy(e, shift, false); return true;
         case SDLK_F: if (fx_ui_last() < 0) say(e, "No filter was used yet."); else open_filter(e, fx_ui_last(), true); return true;
         case SDLK_X: copy(e, false, true); return true;
-        case SDLK_V: paste(e); return true;
+        case SDLK_V: if (shift) return false; paste(e); return true;      /* with Shift: a new image, see main.cpp */
         case SDLK_J: ed_settle(e); if (!ie_doc_layer_from_selected(d, shift)) say(e, "There is nothing to copy here."); return true;
         case SDLK_G: ed_settle(e); if (k->mod & SDL_KMOD_ALT) toggle_clip(e); else if (shift) ie_doc_ungroup(d, ie_doc_active(d)); else ie_doc_group_layer(d, ie_doc_active(d), "Group"); return true;
         default: return false;
@@ -902,12 +902,13 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
 
 /* ---- menus ---- */
 
-void ed_edit_menu(Editor *e) {
+void ed_edit_menu(Editor *e, bool *new_image) {
     ImGui::Separator();
     if (ImGui::MenuItem("Cut", KEY_CTRL "+X")) copy(e, false, true);
     if (ImGui::MenuItem("Copy", KEY_CTRL "+C")) copy(e, false, false);
     if (ImGui::MenuItem("Copy all layers", KEY_CTRL "+Shift+C")) copy(e, true, false);
     if (ImGui::MenuItem("Paste as new layer", KEY_CTRL "+V", false, clipboard_any())) paste(e);
+    if (ImGui::MenuItem("Paste as new image", KEY_CTRL "+Shift+V", false, clipboard_any())) *new_image = true;
     if (ImGui::MenuItem("Clear", "Del")) clear(e);
 }
 

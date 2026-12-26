@@ -56,6 +56,9 @@ bool         ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, cons
  * CF_DIBV5): a BMP file without its first 14 bytes. */
 bool         ie_io_import_dib(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name,
                               char *err, size_t errlen);
+/* That as a document of its own. */
+ie_doc      *ie_io_decode_dib(const uint8_t *data, size_t len, const char *layer_name,
+                              char *err, size_t errlen);
 /* The other way: 24 bits, on white. `out` holds ie_dib_size bytes. */
 size_t       ie_dib_size(int w, int h);
 void         ie_dib_write(const uint8_t *rgba, int w, int h, uint8_t *out);

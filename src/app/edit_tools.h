@@ -58,7 +58,7 @@ void    ed_release(Editor *e);
 /* True when the key was used. */
 bool    ed_key(Editor *e, const SDL_KeyboardEvent *k);
 
-void    ed_edit_menu(Editor *e);          /* items for the Edit menu */
+void    ed_edit_menu(Editor *e, bool *new_image);   /* items for the Edit menu; set when one asks to paste as a new image */
 void    ed_layer_menu(Editor *e);         /* items for the Layer menu */
 void    ed_image_menu(Editor *e);         /* items for the Image menu */
 void    ed_select_menu(Editor *e);        /* the Select menu */

@@ -18,6 +18,7 @@ bool    app_save(ie_doc *d, const char *path, ie_file_kind kind, bool *complete,
 bool    app_write_file(const char *path, const void *data, size_t len, char *err, size_t errlen);
 void   *app_read_file(const char *path, size_t *n, char *err, size_t errlen);     /* SDL_free */
 bool    app_file_exists(const char *path);
+bool    app_is_absolute(const char *path);
 const char *app_basename(const char *path);
 
 #ifdef __cplusplus

@@ -451,6 +451,12 @@ static void test_dib(void) {
     ie_rgba8_on_white(px, W * H);
     CHECK(differs(d, px) == 0);
     ie_doc_free(d);
+    /* The same as a document of its own. */
+    d = ie_io_decode_dib(dib, ie_dib_size(W, H), "Pasted", err, sizeof err);
+    CHECK(d && ie_doc_width(d) == W && ie_doc_height(d) == H && ie_doc_layer_count(d) == 1 && !ie_doc_can_undo(d));
+    CHECK(d && !strcmp(ie_doc_layer(d, 0)->name, "Pasted") && differs(d, px) == 0);
+    ie_doc_free(d);
+    CHECK(!ie_io_decode_dib(dib, 30, "x", err, sizeof err) && err[0]);
     /* Every shorter one is refused. */
     d = ie_doc_new(W, H);
     for (size_t n = 0; n < ie_dib_size(W, H); n += n < 60 ? 1 : 9973) CHECK(!ie_io_import_dib(d, dib, n, "x", err, sizeof err));
