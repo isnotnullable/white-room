@@ -55,7 +55,7 @@ add_library(ie_core STATIC
   src/core/infinite_io.c
   src/core/adjust.c
   src/core/histogram.c
-  src/core/compose.c
+  src/core/compose.c src/core/style.c
   src/core/geometry.c
   src/core/warp.c
   src/core/layers.c
@@ -202,8 +202,12 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_effect_tests PRIVATE ie_core)
   target_compile_options(ie_effect_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME filters COMMAND ie_effect_tests)
+  add_executable(ie_style_tests tests/test_style.c)
+  target_link_libraries(ie_style_tests PRIVATE ie_core)
+  target_compile_options(ie_style_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME layer_effects COMMAND ie_style_tests)
   if(MINGW)                                # the SVG reader is C++
-    foreach(t ie_effect_tests ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_retouch_tests ie_format_tests ie_deep_tests ie_float_tests ie_colour_tests ie_print_tests ie_wheel_tests ie_ai_tests)
+    foreach(t ie_style_tests ie_effect_tests ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_retouch_tests ie_format_tests ie_deep_tests ie_float_tests ie_colour_tests ie_print_tests ie_wheel_tests ie_ai_tests)
       target_link_options(${t} PRIVATE -static)
     endforeach()
   endif()
@@ -291,7 +295,7 @@ if(IE_BUILD_APP)
     endif()
     target_sources(whiteroom PRIVATE src/app/main.cpp src/app/files.c src/app/clipboard.c src/app/canvas.c src/app/gfx.c
       src/app/colour_panel.cpp src/app/colour_ui.cpp src/app/theme.cpp src/app/titlebar.cpp
-      src/app/edit_tools.cpp src/app/effects_ui.cpp src/app/effect_job.c src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/code_edit.cpp src/app/bake_job.c
+      src/app/edit_tools.cpp src/app/effects_ui.cpp src/app/style_ui.cpp src/app/effect_job.c src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/code_edit.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_select.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
       src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c src/app/touch.c
       src/app/settings.c src/app/settings_ui.cpp src/app/autosave.c)

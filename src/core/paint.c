@@ -876,6 +876,12 @@ void ie_doc_stroke_add(ie_doc *d, double x, double y, float pressure) {
     s->points++;
 }
 
+bool doc_stroke_changes(const ie_doc *d, const layer_px *p) {
+    for (int l = 0; p && d->stroke && l < d->stroke->count; l++)
+        if (d->stroke->on[l].store == p->store) return true;
+    return false;
+}
+
 void doc_stroke_free(ie_doc *d) {
     if (d->stroke) free_stroke(d, d->stroke);
     d->stroke = NULL;

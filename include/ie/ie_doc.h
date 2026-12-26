@@ -6,6 +6,7 @@
 #include "ie_colour.h"
 #include "ie_composite.h"
 #include "ie_material.h"
+#include "ie_style.h"
 #include "ie_tile.h"
 #include "ie_undo.h"
 
@@ -30,6 +31,7 @@ typedef struct ie_layer_props {
     bool pass_through; /* groups: children blend with what is below the group */
     ie_adjust adjust;  /* adjustment layers */
     bool clip;         /* shows only where the layer it is clipped to does, see ie_doc_clip_base */
+    ie_style style;    /* layer effects */
 } ie_layer_props;
 
 typedef enum ie_brush_mode {
