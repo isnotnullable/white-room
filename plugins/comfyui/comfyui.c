@@ -314,5 +314,5 @@ static bool run(const char *model, void *state, const ie_infer_request *q, ip_ou
     }
 }
 
-static const ip_plugin PLUGIN = { "comfyui", configure, model_count, model_info, NULL, NULL, estimate, run };
+static const ip_plugin PLUGIN = { "comfyui", configure, model_count, model_info, NULL, NULL, estimate, run, NULL };
 IP_DEFINE_PLUGIN(PLUGIN)

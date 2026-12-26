@@ -82,7 +82,7 @@ computer. "Get" downloads about 4.5 GB. It is not offered on phones.
   This is not an open-source licence, unlike the editor's own.
 - It makes pictures of about a megapixel, in the trained proportions closest to
   the canvas, then scales and crops them to the canvas.
-- It runs 25 steps. There is no progress bar yet, and Cancel ends the job.
+- It runs 25 steps. The bar by the job shows how far it is, and Cancel stops it.
 - It cannot make repeating textures. Use AI > Make seamless afterwards.
 
 ### Where the files come from
