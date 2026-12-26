@@ -4,6 +4,7 @@
 #include "ie/ie_canvas.h"
 #include "ie/ie_composite.h"
 #include "ie/ie_edit.h"
+#include "ie/ie_effects.h"
 #include "ie/ie_export.h"
 #include "ie/ie_io.h"
 #include "ie/ie_material.h"
@@ -400,7 +401,82 @@ static void test_snapshot(void) {
     free(px);
 }
 
+/* Blend modes, clipping, filters and the retouching brushes, all on one picture. */
+static void together(ie_doc *d, int step) {
+    static const uint8_t BLUE[4] = { 40, 90, 220, 255 };
+    const bool endless = ie_doc_mode(d) == IE_CANVAS_INFINITE;
+    const int X = endless ? (int)ie_doc_view(d)->x + 20 : 0, Y = endless ? (int)ie_doc_view(d)->y + 20 : 0;
+    ie_brush b;
+    memset(&b, 0, sizeof b);
+    b.size = 50; b.hardness = 0.5f; b.opacity = 0.6f; b.rgb[0] = 200; b.rgb[1] = 120;
+    ie_doc_set_active(d, 0);
+    if (step == 0) {
+        for (int i = 0; i < 4; i++) stroke(d, &b, X + 30, Y + 20 + i * 50, X + 220, Y + 40 + i * 45);
+        ie_doc_set_srgb_blending(d, true);
+        CHECK(ie_doc_add_layer(d, "On top"));
+        const int top = ie_doc_active(d);
+        ie_layer_props p = *ie_doc_layer(d, top);
+        p.blend = IE_BLEND_SOFT_LIGHT; p.opacity = 0.7f;
+        CHECK(ie_doc_select_rect(d, X + 40, Y + 30, X + 200, Y + 170, IE_SEL_REPLACE) && ie_doc_fill(d, X + 60, Y + 60, BLUE, 255) && ie_doc_select_none(d));
+        CHECK(ie_doc_preview_props(d, top, &p));
+        ie_doc_commit_preview(d, "Soft light");
+        CHECK(ie_doc_set_clip(d, top, true) && ie_doc_clip_base(d, top) == top - 1);
+    } else if (step == 1) {
+        ie_effect e = ie_effect_default(IE_EFFECT_GAUSSIAN);
+        CHECK(ie_doc_effect(d, &e));
+    } else if (step < 6) {
+        static const ie_brush_mode MODE[] = { IE_BRUSH_DODGE, IE_BRUSH_BURN, IE_BRUSH_SMUDGE, IE_BRUSH_HEAL };
+        b.mode = MODE[step - 2];
+        b.size = 24;
+        stroke(d, &b, X + 80, Y + 40 + step * 15, X + 170, Y + 60 + step * 15);
+    }
+}
+
+static void test_together(void) {
+    static const uint8_t PAPER[4] = { 255, 255, 255, 255 };
+    for (int endless = 0; endless < 2; endless++) {
+        ie_doc *d[2];
+        for (int k = 0; k < 2; k++) {
+            d[k] = endless ? ie_doc_new_infinite(PAPER) : ie_doc_new(W, H);
+            if (endless) ie_view_resize(d[k], 300, 240);
+            CHECK(ie_doc_set_format(d[k], k ? IE_FMT_RGBA16 : IE_FMT_RGBA8) && ie_doc_add_layer(d[k], "Base"));
+        }
+        for (int step = 0; step < 6; step++) {
+            uint16_t *p[2];
+            for (int k = 0; k < 2; k++) {
+                together(d[k], step);
+                ie_doc *seen = endless ? ie_doc_view_snapshot(d[k]) : NULL;
+                p[k] = flat(endless ? seen : d[k]);
+                ie_doc_free(seen);
+            }
+            const int off = apart(p[0], p[1], endless ? 300 * 240 : N);
+            CHECK(off < 257 * 5);              /* each step rounds once more at 8 bits */
+            if (off >= 257 * 5) fprintf(stderr, "  endless %d, step %d: %d\n", endless, step, off);
+            free(p[0]); free(p[1]);
+        }
+        ie_buf f;
+        memset(&f, 0, sizeof f);
+        ie_doc *t = reopen(d[1], endless ? IE_FILE_IEM : IE_FILE_ORA, true, &f);
+        CHECK(t && ie_doc_format(t) == IE_FMT_RGBA16 && ie_doc_srgb_blending(t) && ie_doc_layer(t, 1)->clip && ie_doc_layer(t, 1)->blend == IE_BLEND_SOFT_LIGHT);
+        if (!endless) {
+            uint16_t *want = flat(d[1]);
+            CHECK(t && same(t, want));
+            free(want);
+            bool whole = true;
+            f.len = 0;
+            CHECK(ie_io_encode(d[1], IE_FILE_PDF, &f, &whole, NULL, 0) && !whole && f.len > 1000);
+        }
+        ie_buf_free(&f);
+        ie_doc_free(t);
+        for (int k = 0; k < 2; k++) {
+            while (ie_doc_undo(d[k])) { }
+            ie_doc_free(d[k]);
+        }
+    }
+}
+
 int main(void) {
+    test_together();
     test_gradient();
     test_switch();
     test_work();

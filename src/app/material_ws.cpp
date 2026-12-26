@@ -268,6 +268,8 @@ ie_doc *matws_example(matws *m, int i) {
     const ie_example *e = ie_example_at(i);
     ie_doc *d = ie_example_new(i);
     if (!d) return NULL;
+    ie_doc_set_srgb_blending(d, true);   /* like every new image */
+    ie_doc_mark_saved(d);
     const char *text = library_shader(e->shader);
     char shape[32];
     SDL_snprintf(shape, sizeof shape, "shape:%s", ie_shape_name(e->shape));
