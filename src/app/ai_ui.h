@@ -11,7 +11,8 @@
 
 void ai_ui_init(SDL_Renderer *r);
 void ai_ui_shutdown(void);
-void ai_ui_menu(ie_doc *d); /* inside the main menu bar */
+void ai_ui_show_upscale(void); /* open the AI tools window at Upscale */
+void ai_ui_menu(ie_doc *d);    /* inside the main menu bar */
 /* Windows and dialogs, once per frame. `idle`: the document may be changed.
  * `editing`: a transform or text is not applied yet; results wait for it, and
  * `settle` applies it when a job starts. */

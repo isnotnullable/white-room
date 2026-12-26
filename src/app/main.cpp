@@ -1054,6 +1054,7 @@ static void ask_open(App *a) {
 
 /* After the frame: the material workspace asks for it while it draws the old one. */
 static void want_example(void *user, int i) { ((App *)user)->example = i + 1; }
+static void want_upscale(void *) { ai_ui_show_upscale(); }
 
 static void open_example(App *a, int i) {
     if (a->next != NEXT_NONE || a->dialog != DIALOG_NONE) return; /* still asking about something else */
@@ -1138,6 +1139,7 @@ static matws_host material_host(App *a) {
     h.status = host_status;
     h.error = host_error;
     h.example = want_example;
+    h.upscale = want_upscale;
     h.user = a;
     return h;
 }

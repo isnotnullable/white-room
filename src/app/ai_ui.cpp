@@ -11,6 +11,7 @@
 #include "ie/ie_canvas.h"
 #include "ie/ie_edit.h"
 #include "ie/ie_http.h"
+#include "ie/ie_material.h"
 #include "ie/ie_run.h"
 #include "secrets.h"
 #include "yyjson/yyjson.h"
@@ -46,6 +47,14 @@ struct Row { /* a job in the list */
     bool hosted, described, accepted, stopped, settled, applied, opened, told;
     double charged;
     char error[512];
+    /* A whole material: its textures go to the model one after another. */
+    ie_doc *source; /* a copy of the material, or NULL */
+    char *request;  /* the same for every texture */
+    int scale;
+    unsigned todo;  /* channels the model has not done, one bit each */
+    int textures;   /* how many it does in all */
+    bool confirmed; /* the user agreed to send them */
+    uint8_t *made[IE_CH_COUNT];
 };
 
 struct Lister {
@@ -84,6 +93,7 @@ static struct {
     int pad[4]; /* left, top, right, bottom */
     float strength, roughness, metallic, blend, change;
     bool invert, directx;
+    bool all_textures, model_maps; /* upscaling a material */
     char note[400];
 
     Row row[MAX_ROWS];
@@ -497,6 +507,10 @@ static void row_free(Row *r) {
     ai_job_free(r->job);
     ie_image_free(&r->base);
     if (r->thumb) SDL_DestroyTexture(r->thumb);
+    ie_doc_free(r->source);
+    if (r->request) SDL_memset(r->request, 0, SDL_strlen(r->request));
+    SDL_free(r->request);
+    for (int c = 0; c < IE_CH_COUNT; c++) SDL_free(r->made[c]);
     SDL_zerop(r);
 }
 
@@ -576,6 +590,67 @@ static bool is_sd(const Model *m) { return g.set.c[m->conn].kind == AI_FIRST_ADD
 
 static void note(const char *text) { SDL_strlcpy(g.note, text, sizeof g.note); }
 
+/* ---- whole materials ---- */
+
+/* More than a picture: maps beside the colour, or a model and a shader. */
+static bool is_material(const ie_doc *d) {
+    for (int c = IE_CH_COLOUR + 1; c < IE_CH_COUNT; c++)
+        if (ie_material_has_channel(d, (ie_channel)c)) return true;
+    return ie_doc_attachment_count(d) > 0;
+}
+
+/* The channels that go through the model, one bit each. The rest hold numbers,
+ * which a model made for photographs would invent detail in. */
+static unsigned model_channels(const ie_doc *d) {
+    unsigned set = 0;
+    for (int c = 0; c < IE_CH_COUNT; c++)
+        if ((g.model_maps || ie_channel_is_colour((ie_channel)c)) && ie_material_has_channel(d, (ie_channel)c))
+            set |= 1u << c;
+    return set;
+}
+
+static int next_channel(const Row *r) {
+    int c = 0;
+    while (c < IE_CH_COUNT && !(r->todo & (1u << c))) c++;
+    return c;
+}
+
+/* Sends the next texture of a material to the model. */
+static bool next_job(Row *r) {
+    const ie_channel ch = (ie_channel)next_channel(r);
+    const int w = r->in_w, h = r->in_h;
+    const size_t n = (size_t)w * (size_t)h * 4;
+    uint8_t *rgba = (uint8_t *)SDL_malloc(n);
+    const bool ok = rgba && (ie_channel_is_colour(ch) ? ie_material_channel_rgba(r->source, ch, rgba)
+                                                      : ie_material_flatten(r->source, ch, rgba));
+    if (!ok) {
+        SDL_free(rgba);
+        return false;
+    }
+    if (r->hosted && !r->thumb) make_thumb(r, rgba, w, h);
+    ai_job *job = ai_job_run(r->request, rgba, n, NULL, 0, g.wake);
+    if (!job) return false; /* the row keeps the job it has */
+    ai_job_free(r->job);
+    r->job = job;
+    r->accepted = false;
+    r->charged = 0;
+    return true;
+}
+
+/* Takes over the result of the texture that just finished. */
+static bool keep_texture(Row *r) {
+    const ai_output *out;
+    const int c = next_channel(r);
+    if (ai_job_outputs(r->job, &out) < 1 || out[0].image.w != r->in_w * r->scale ||
+        out[0].image.h != r->in_h * r->scale)
+        return false;
+    const size_t n = (size_t)out[0].image.w * (size_t)out[0].image.h * 4;
+    if (!(r->made[c] = (uint8_t *)SDL_malloc(n))) return false;
+    SDL_memcpy(r->made[c], out[0].image.px, n);
+    r->todo &= ~(1u << c);
+    return true;
+}
+
 static void start(ie_doc *d, int model_at) {
     g.note[0] = 0;
     g.settle(g.settle_user);
@@ -620,9 +695,16 @@ static void start(ie_doc *d, int model_at) {
         return;
     }
 
+    const bool material = task == IE_TASK_UPSCALE && g.all_textures && is_material(d);
+    const unsigned channels = material ? model_channels(d) : 0;
+    if (material && !channels) {
+        note("This material has no colour texture. Tick \"Use the model on the other maps too\".");
+        return;
+    }
+
     uint8_t *rgba = NULL, *mask = NULL;
     const size_t n = (size_t)w * (size_t)h, dn = (size_t)dw * (size_t)dh;
-    if (!text) {
+    if (!text && !material) {
         rgba = (uint8_t *)SDL_calloc(n, 4);
         uint8_t *flat = grown ? (uint8_t *)SDL_malloc(dn * 4) : rgba;
         bool ok = rgba && flat && ie_doc_flatten(d, flat);
@@ -709,7 +791,15 @@ static void start(ie_doc *d, int model_at) {
     if (grown && ie_image_alloc(&r->base, w, h)) SDL_memcpy(r->base.px, rgba, n * 4);
     if (rgba && r->hosted) make_thumb(r, rgba, w, h);
     char *json = ai_request_json(&g.set, c, &q);
-    if (json)
+    if (material) {
+        r->scale = g.scale;
+        r->todo = channels;
+        for (int i = 0; i < IE_CH_COUNT; i++) r->textures += (channels >> i) & 1;
+        r->source = ie_doc_snapshot(d);
+        r->request = json;
+        json = NULL;
+        if (r->source && r->request) next_job(r);
+    } else if (json)
         r->job = ai_job_run(json, rgba, n * 4, mask, n, g.wake);
     else {
         SDL_free(rgba);
@@ -797,6 +887,12 @@ ie_doc *ai_ui_take_doc(void) {
     g.open_row = -1;
     if (at < 0 || at >= g.rows) return NULL;
     Row *r = &g.row[at];
+    if (r->source) {
+        ie_doc *big = ie_material_upscaled(r->source, r->scale, r->made);
+        if (!big) SDL_strlcpy(r->error, "There is not enough memory to open the result.", sizeof r->error);
+        r->applied = r->opened = big != NULL;
+        return big;
+    }
     const ai_output *out;
     const int n = ai_job_outputs(r->job, &out);
     int w = r->in_w, h = r->in_h;
@@ -865,7 +961,9 @@ static const char *blocked(const Row *r) {
     const double cap = SDL_atof(c->cap), spent = ai_spent(c);
     if (!p->cost_known)
         return "This connection has a spending cap, but the price of a request is not known. Set a price in Models and keys.";
-    if (p->cost <= 0 || spent + p->cost <= cap + 1e-9) return NULL;
+    int left = 0; /* a material asks once for all its textures */
+    for (int i = 0; i < IE_CH_COUNT; i++) left += (r->todo >> i) & 1;
+    if (p->cost <= 0 || spent + p->cost * SDL_max(1, left) <= cap + 1e-9) return NULL;
     SDL_snprintf(
         text, sizeof text,
         "This would pass your spending cap of %.2f a month. So far this month: %.2f. You can change the cap in Models and keys.",
@@ -883,8 +981,18 @@ static void poll_rows(ie_doc *d, bool idle) {
     for (int i = 0; i < g.rows; i++) {
         Row *r = &g.row[i];
         if (r->settled) continue;
-        const ai_state s = ai_job_state(r->job);
-        if (s == AI_ASKING && !r->accepted && (!r->hosted || (trusted(r->conn_id) && !blocked(r)))) accept(r);
+        ai_state s = ai_job_state(r->job);
+        if (s == AI_ASKING && !r->accepted && (!r->hosted || ((r->confirmed || trusted(r->conn_id)) && !blocked(r))))
+            accept(r);
+        if (s == AI_DONE && r->source && r->todo) {
+            const bool kept = keep_texture(r);
+            if (kept && r->todo && !r->stopped && next_job(r)) continue;
+            if (!kept || r->todo) {
+                r->settled = r->applied = true;
+                SDL_strlcpy(r->error, r->stopped ? "Cancelled." : "A texture could not be upscaled.", sizeof r->error);
+                continue;
+            }
+        }
         if (s == AI_FAILED) {
             r->settled = true;
             SDL_strlcpy(r->error, r->stopped ? "Cancelled." : ai_job_text(r->job), sizeof r->error);
@@ -1388,6 +1496,18 @@ static void options(ie_doc *d, const Model *m) {
             }
             ImGui::EndCombo();
         }
+        if (is_material(d)) {
+            ImGui::Checkbox("All textures of the material", &g.all_textures);
+            ImGui::SetItemTooltip(
+                "The result opens as a new image with every texture at the new size, its model and its shader.\n"
+                "Without this, only what the canvas shows is upscaled.");
+            if (g.all_textures) {
+                ImGui::Checkbox("Use the model on the other maps too", &g.model_maps);
+                ImGui::SetItemTooltip(
+                    "Normal, roughness, height and the like hold numbers, not pictures. Without this they are\n"
+                    "resized smoothly and the model does the colour and emissive textures only.");
+            }
+        }
     }
     if (m && has_params(m) && task == IE_TASK_PBR_MAPS) {
         ImGui::SliderFloat("Bump strength", &g.strength, 0.1f, 10.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
@@ -1453,6 +1573,12 @@ static void row_list(ie_doc *d, bool idle) {
             /* Models that report no progress get a moving bar. */
             const float p = s == AI_RUNNING && ai_job_progress(r->job) <= 0.0f ? -1.0f * (float)ImGui::GetTime()
                                                                                : ai_job_progress(r->job);
+            if (r->textures > 1 && s == AI_RUNNING) {
+                int left = 0;
+                for (int k = 0; k < IE_CH_COUNT; k++) left += (r->todo >> k) & 1;
+                SDL_snprintf(text, sizeof text, "%s, %d of %d", ie_channel_label((ie_channel)next_channel(r)),
+                             r->textures - left + 1, r->textures);
+            }
             ImGui::ProgressBar(p, ImVec2(full, 0), text);
             ImGui::SameLine();
             ImGui::BeginDisabled(r->stopped || s == AI_DONE);
@@ -1595,6 +1721,15 @@ static void ask(bool idle) {
         dl->AddRect(a, b, IM_COL32(255, 220, 90, 255), 0.0f, 2.0f);
     } else
         ImGui::TextUnformatted("Sent: only your description, no picture.");
+    if (r->textures > 1) {
+        char list[200] = "";
+        for (int i = 0; i < IE_CH_COUNT; i++)
+            if (r->todo & (1u << i)) {
+                if (list[0]) SDL_strlcat(list, ", ", sizeof list);
+                SDL_strlcat(list, ie_channel_label((ie_channel)i), sizeof list);
+            }
+        ImGui::Text("Sent one after another: %s. The cost below is for each.", list);
+    }
     if (p->calls > 1) ImGui::Text("Requests: %d", p->calls);
     if (!p->cost_known)
         ImGui::TextUnformatted("Cost: not known. The service may charge for this.");
@@ -1616,6 +1751,7 @@ static void ask(bool idle) {
                 SDL_strlcpy(g.trusted[i], r->conn_id, sizeof g.trusted[i]);
                 break;
             }
+        r->confirmed = true;
         accept(r);
         ImGui::CloseCurrentPopup();
     }
@@ -1816,12 +1952,21 @@ static void models_window(void) {
 
 /* ---- calls from main.cpp ---- */
 
+void ai_ui_show_upscale(void) {
+    for (int i = 0; i < AI_TASKS; i++)
+        if (AI_TASK[i].task == IE_TASK_UPSCALE) g.task = i;
+    g.all_textures = true;
+    g.note[0] = 0;
+    g.panel = g.focus_panel = true;
+}
+
 void ai_ui_init(SDL_Renderer *r) {
     SDL_zero(g);
     g.ren = r;
     g.wake = SDL_RegisterEvents(1);
     g.new_seed = true;
     g.scale = 2;
+    g.all_textures = true;
     g.strength = 2.0f;
     g.roughness = 0.7f;
     g.blend = 0.2f;

@@ -1245,6 +1245,11 @@ static void tab_channels(matws *m, const matws_host *h) {
             ImGui::EndCombo();
         }
     }
+    ImGui::AlignTextToFramePadding();
+    ImGui::Text("%d x %d", ie_doc_width(d), ie_doc_height(d));
+    ImGui::SameLine();
+    if (ImGui::Button("Upscale textures...")) h->upscale(h->user);
+    ImGui::SetItemTooltip("Every texture at 2 to 8 times the size, as a new image");
     if (ImGui::BeginTable("channels", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn("Channel", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Layers");

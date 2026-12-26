@@ -86,6 +86,11 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    or service. Select an area, or paint it with the AI mask tool (K), then AI > Fill selected area.
    AI > Upscale lists its models with a Get button each; the first one also
    installs the library they need. See [AI_MODELS.md](AI_MODELS.md).
+    On a material, such as File > Example materials, press Upscale textures on
+    the Channels tab (or use AI > Upscale). Every texture is made larger and the
+    result opens as a new image with the same model and shader. The model does
+    the colour and emissive textures. The other maps are resized smoothly unless
+    you tick "Use the model on the other maps too".
 16. File > New: choose A4, A5, Letter or another paper under Size, and a
    resolution. 300 DPI is usual for print. Any other number can be typed in at
    the end of the list. Image > Image size changes the resolution later.

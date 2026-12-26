@@ -88,6 +88,22 @@ bool ie_material_flatten(ie_doc *d, ie_channel ch, uint8_t *rgba);
 bool ie_material_flatten_px(ie_doc *d, ie_channel ch, ie_format fmt, void *px);
 bool ie_material_has_channel(const ie_doc *d, ie_channel ch);
 
+/* ---- upscaling ---- */
+
+/* One channel as its visible layers make it, keeping transparency, in 8 bits
+ * and for colour channels in sRGB: what an upscaling model is given. W*H*4
+ * bytes. */
+bool ie_material_channel_rgba(const ie_doc *d, ie_channel ch, uint8_t *rgba);
+
+/* A new material `scale` times the size, with one layer for each channel that
+ * `d` shows, and its model, shader and other attachments. Where made[ch] is
+ * set, it is that channel at the new size, as ie_material_channel_rgba would
+ * give it (a model's result). The other channels are resized here at the
+ * document's depth, across the edges when the document repeats. Normals are
+ * kept at length one, a model's too. It has no history. NULL for an infinite canvas,
+ * a size that is too large, during a stroke or without memory. */
+ie_doc *ie_material_upscaled(const ie_doc *d, int scale, const uint8_t *const made[IE_CH_COUNT]);
+
 #ifdef __cplusplus
 }
 #endif
