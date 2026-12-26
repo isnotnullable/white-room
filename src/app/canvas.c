@@ -1,9 +1,13 @@
 /* SPDX-License-Identifier: MIT */
 #include "canvas.h"
 
-#define CACHE_SLOTS     1024        /* 256 MB of textures at most */
-#define FRAME_BUDGET_NS 8000000ull /* compositing time per frame */
+#define CACHE_SLOTS      1024       /* 256 MB of textures at most */
+#define FRAME_BUDGET_NS  8000000ull /* compositing time per frame */
 #define STROKE_BUDGET_NS 5000000ull /* less while painting, when the stroke takes a share of the frame */
+/* And no later than this long after the frame began, so that a frame in which
+ * the stroke took much still ends in time. Some tiles are made in any case. */
+#define STROKE_FRAME_NS 8000000ull
+#define STROKE_LEAST_NS 1000000ull
 #define MIN_ZOOM        0.01
 #define MAX_ZOOM        64.0
 #define NODE_LEVEL      1 /* slots with this level hold nodes of an infinite document */
@@ -24,6 +28,7 @@ struct canvas {
     slot slots[CACHE_SLOTS];
     int hash[CACHE_SLOTS * 2]; /* slot + 1, open addressing, rebuilt on eviction */
     uint64_t frame;
+    uint64_t began; /* when the frame being drawn started, in ns */
     uint8_t upload[IE_TILE_PIXELS * 4], node[IE_TILE_PIXELS * 4];
 };
 
@@ -272,6 +277,17 @@ static bool fill(canvas *c, slot *s, const uint8_t *px) {
     return SDL_UpdateTexture(s->tex, NULL, c->upload, IE_TILE_SIZE * 4);
 }
 
+/* When to stop making tiles in this frame. */
+static uint64_t budget_end(const canvas *c, const ie_doc *d) {
+    const uint64_t now = SDL_GetTicksNS();
+    if (!ie_doc_in_stroke(d)) return now + FRAME_BUDGET_NS;
+    uint64_t end = now + STROKE_BUDGET_NS;
+    if (c->began && c->began + STROKE_FRAME_NS < end) end = c->began + STROKE_FRAME_NS;
+    return end > now + STROKE_LEAST_NS ? end : now + STROKE_LEAST_NS;
+}
+
+void canvas_frame_began(canvas *c) { c->began = SDL_GetTicksNS(); }
+
 static bool refresh(canvas *c, ie_doc *d, slot *s, uint64_t deadline) {
     if (s->level == NODE_LEVEL) {
         const uint32_t nv = ie_node_version(d, s->tx);
@@ -334,7 +350,7 @@ static bool draw_endless(canvas *c, ie_doc *d) {
     const int tx0 = (int)SDL_floor(v.x / IE_TILE_SIZE), ty0 = (int)SDL_floor(v.y / IE_TILE_SIZE);
     const int tx1 = (int)SDL_ceil((v.x + c->area.w / v.zoom) / IE_TILE_SIZE);
     const int ty1 = (int)SDL_ceil((v.y + c->area.h / v.zoom) / IE_TILE_SIZE);
-    const uint64_t deadline = SDL_GetTicksNS() + (ie_doc_in_stroke(d) ? STROKE_BUDGET_NS : FRAME_BUDGET_NS);
+    const uint64_t deadline = budget_end(c, d);
     bool pending = false;
     for (int ty = ty0; ty < ty1; ty++) {
         for (int tx = tx0; tx < tx1; tx++) {
@@ -430,7 +446,7 @@ bool canvas_draw(canvas *c, ie_doc *d) {
     if (clip.w <= 0 || clip.h <= 0) return false;
     c->frame++;
     SDL_SetRenderClipRect(c->r, &clip);
-    const uint64_t deadline = SDL_GetTicksNS() + (ie_doc_in_stroke(d) ? STROKE_BUDGET_NS : FRAME_BUDGET_NS);
+    const uint64_t deadline = budget_end(c, d);
     bool pending;
     switch (ie_doc_mode(d)) {
     case IE_CANVAS_INFINITE: pending = draw_endless(c, d); break;

@@ -2662,6 +2662,7 @@ static void phone_layout(App *a) {
 /* Build and draw one frame. Returns true when another one is needed soon.
  * `show`: false only works out where everything goes. */
 static bool frame(App *a, bool show = true) {
+    canvas_frame_began(a->view);
     if (a->doc) ie_doc_stroke_flush(a->doc);
     a->drawing = true;
     SDL_GetWindowSize(a->win, &a->drawn_w, &a->drawn_h);
