@@ -7,11 +7,27 @@
 
 #include <math.h>
 
-/* One round stamp of the brush. */
+/* What makes a stamp other than a plain circle, see ie_brush. */
+typedef struct dab_shape {
+    float cos, sin;    /* of the angle */
+    float size, round; /* width, and height against width */
+    float hx, hy;      /* half the box around the stamp */
+    float inner;       /* circle: radius that is fully covered */
+    float band;        /* circle: 1 / width of the falloff */
+    const ie_tip *tip;
+    int tip_level;
+    const ie_tip *tex;
+    int tex_level;
+    float tex_x, tex_y; /* amounts of the texture for each document pixel */
+    float depth;
+} dab_shape;
+
+/* One stamp of the brush. */
 typedef struct dab {
     double x, y;
     float inner2, outer, outer2, band, peak;
     uint16_t top;
+    const dab_shape *shape; /* NULL = plain circle */
 } dab;
 
 /* 0..1 at the squared distance q from the centre. */

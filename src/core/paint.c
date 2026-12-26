@@ -48,6 +48,11 @@ struct stroke {
     pt prev, mid; /* last input point, end of the drawn curve */
     pt last_dab;
     double carry; /* distance travelled since the last dab */
+    uint64_t seed;  /* for chance() */
+    float heading;  /* degrees, the way the stroke is going */
+    bool waiting;   /* follow: the first dab waits for a direction */
+    pt aim;         /* smoothing: the last place the pointer was */
+    bool trailing;  /* aim is ahead of prev */
     int points;
     double sx, sy;         /* added to every input point */
     double x0, y0, x1, y1; /* input is held inside this */
@@ -114,15 +119,98 @@ static void dab_tile(uint16_t *cov, const dab *b, double ox, double oy, int ax, 
     }
 }
 
+/* As dab_tile, for a tip, an oval or a texture. */
+static void dab_shaped(uint16_t *cov, const dab *b, double ox, double oy, int ax, int ay, int bx, int by,
+                       int raised[4]) {
+    const dab_shape *s = b->shape;
+    raised[0] = bx;
+    raised[1] = by;
+    raised[2] = ax;
+    raised[3] = ay;
+    const float peak = b->peak * 65535.0f;
+    const float tw = s->tip ? (float)ie_tip_width(s->tip) : 0.0f, th = s->tip ? (float)ie_tip_height(s->tip) : 0.0f;
+    const float big = tw > th ? tw : th;
+    const float per_x = s->size > 0 ? big / s->size : 0.0f, per_y = per_x / s->round;
+
+    for (int y = ay; y < by; y++) {
+        const float dy = (float)(oy + y + 0.5 - b->y);
+        uint16_t *row = cov + (size_t)y * IE_TILE_SIZE;
+        for (int x = ax; x < bx; x++) {
+            const float dx = (float)(ox + x + 0.5 - b->x);
+            if (row[x] >= b->top) continue; /* cannot be raised */
+            const float a = dx * s->cos + dy * s->sin, c = dy * s->cos - dx * s->sin;
+            float k;
+            if (s->tip) {
+                const float u = a * per_x + tw * 0.5f, v = c * per_y + th * 0.5f;
+                if (u <= -1.0f || v <= -1.0f || u >= tw + 1.0f || v >= th + 1.0f) continue;
+                k = ie_tip_sample(s->tip, s->tip_level, u, v, 0);
+            } else {
+                const float e = c / s->round, r = sqrtf(a * a + e * e);
+                if (r >= b->outer) continue;
+                k = 1.0f;
+                if (r > s->inner) {
+                    k = (b->outer - r) * s->band;
+                    k = k * k * (3.0f - 2.0f * k);
+                }
+            }
+            if (s->tex && k > 0.0f) {
+                const float g = ie_tip_sample(s->tex, s->tex_level, (float)((ox + x + 0.5) * s->tex_x),
+                                              (float)((oy + y + 0.5) * s->tex_y), 1);
+                k *= 1.0f - s->depth * (1.0f - g);
+            }
+            const uint16_t v = (uint16_t)(k * peak + 0.5f);
+            if (v <= row[x]) continue;
+            row[x] = v;
+            if (x < raised[0]) raised[0] = x;
+            if (x >= raised[2]) raised[2] = x + 1;
+            if (y < raised[1]) raised[1] = y;
+            raised[3] = y + 1;
+        }
+    }
+}
+
+/* The tiles of one large shaped dab, which are worth sharing out. */
+typedef struct dab_part {
+    uint16_t *cov;
+    touched *t;
+    double ox, oy;
+    int ax, ay, bx, by;
+    int raised[4];
+} dab_part;
+
+typedef struct dab_parts {
+    const dab *b;
+    dab_part *v;
+} dab_parts;
+
+static void dab_part_run(void *user, int i) {
+    const dab_parts *p = (const dab_parts *)user;
+    dab_part *q = &p->v[i];
+    dab_shaped(q->cov, p->b, q->ox, q->oy, q->ax, q->ay, q->bx, q->by, q->raised);
+}
+
+enum { DAB_PARTS = 64 };
+
+static void note_dab(const stroke *s, const dab_part *q) {
+    if (s->mode != IE_BRUSH_PAINT) /* the others change pixels that are covered already, too */
+        grow(q->t, q->ax, q->ay, q->bx, q->by);
+    else if (q->raised[0] < q->raised[2])
+        grow(q->t, q->raised[0], q->raised[1], q->raised[2], q->raised[3]);
+}
+
 /* Pixel centres are at +0.5. */
 static void dab_bounded(ie_doc *d, stroke *s, const dab *b) {
     /* Compare as double first: the point may be far outside the canvas. */
-    double fx0 = floor(b->x - b->outer), fy0 = floor(b->y - b->outer);
-    double fx1 = ceil(b->x + b->outer), fy1 = ceil(b->y + b->outer);
+    const double hx = b->shape ? b->shape->hx : b->outer, hy = b->shape ? b->shape->hy : b->outer;
+    double fx0 = floor(b->x - hx), fy0 = floor(b->y - hy);
+    double fx1 = ceil(b->x + hx), fy1 = ceil(b->y + hy);
     if (!(fx1 > 0 && fy1 > 0 && fx0 < d->w && fy0 < d->h)) return;
     const int x0 = fx0 > 0 ? (int)fx0 : 0, y0 = fy0 > 0 ? (int)fy0 : 0;
     const int x1 = fx1 < d->w ? (int)fx1 : d->w, y1 = fy1 < d->h ? (int)fy1 : d->h;
 
+    dab_part parts[DAB_PARTS];
+    int n = 0;
+    const bool shared = b->shape && (x1 - x0) * (y1 - y0) > IE_TILE_PIXELS;
     for (int ty = y0 / IE_TILE_SIZE; ty * IE_TILE_SIZE < y1; ty++) {
         for (int tx = x0 / IE_TILE_SIZE; tx * IE_TILE_SIZE < x1; tx++) {
             touched *t = &s->tiles[(size_t)ty * (size_t)d->nx + (size_t)tx];
@@ -132,20 +220,31 @@ static void dab_bounded(ie_doc *d, stroke *s, const dab *b) {
             const int ax = x0 > ox ? x0 - ox : 0, ay = y0 > oy ? y0 - oy : 0;
             const int bx = x1 - ox < IE_TILE_SIZE ? x1 - ox : IE_TILE_SIZE;
             const int by = y1 - oy < IE_TILE_SIZE ? y1 - oy : IE_TILE_SIZE;
-            int raised[4];
-            dab_tile(cov, b, ox, oy, ax, ay, bx, by, raised);
-            if (s->mode != IE_BRUSH_PAINT) /* the others change pixels that are covered already, too */
-                grow(t, ax, ay, bx, by);
-            else if (raised[0] < raised[2])
-                grow(t, raised[0], raised[1], raised[2], raised[3]);
+            dab_part q = { cov, t, ox, oy, ax, ay, bx, by, { 0, 0, 0, 0 } };
+            if (shared) {
+                parts[n++] = q;
+                if (n < DAB_PARTS) continue;
+                dab_parts p = { b, parts };
+                ie_parallel(n, dab_part_run, &p);
+                while (n) note_dab(s, &parts[--n]);
+                continue;
+            }
+            (b->shape ? dab_shaped : dab_tile)(cov, b, ox, oy, ax, ay, bx, by, q.raised);
+            note_dab(s, &q);
         }
+    }
+    if (n) {
+        dab_parts p = { b, parts };
+        ie_parallel(n, dab_part_run, &p);
+        while (n) note_dab(s, &parts[--n]);
     }
 }
 
 /* Once for every repeat of the canvas that the dab reaches. */
 static void dab_wrap(ie_doc *d, stroke *s, const dab *b) {
-    const int ix0 = (int)floor((b->x - b->outer) / d->w), ix1 = (int)floor((b->x + b->outer) / d->w);
-    const int iy0 = (int)floor((b->y - b->outer) / d->h), iy1 = (int)floor((b->y + b->outer) / d->h);
+    const double hx = b->shape ? b->shape->hx : b->outer, hy = b->shape ? b->shape->hy : b->outer;
+    const int ix0 = (int)floor((b->x - hx) / d->w), ix1 = (int)floor((b->x + hx) / d->w);
+    const int iy0 = (int)floor((b->y - hy) / d->h), iy1 = (int)floor((b->y + hy) / d->h);
     for (int iy = iy0; iy <= iy1; iy++) {
         for (int ix = ix0; ix <= ix1; ix++) {
             dab c = *b;
@@ -157,8 +256,9 @@ static void dab_wrap(ie_doc *d, stroke *s, const dab *b) {
 }
 
 static void dab_infinite(stroke *s, const dab *b) {
-    const int x0 = (int)floor(b->x - b->outer), y0 = (int)floor(b->y - b->outer);
-    const int x1 = (int)ceil(b->x + b->outer), y1 = (int)ceil(b->y + b->outer);
+    const double hx = b->shape ? b->shape->hx : b->outer, hy = b->shape ? b->shape->hy : b->outer;
+    const int x0 = (int)floor(b->x - hx), y0 = (int)floor(b->y - hy);
+    const int x1 = (int)ceil(b->x + hx), y1 = (int)ceil(b->y + hy);
     for (int64_t ty = ie_floordiv(y0, IE_TILE_SIZE); ty * IE_TILE_SIZE < y1; ty++) {
         for (int64_t tx = ie_floordiv(x0, IE_TILE_SIZE); tx * IE_TILE_SIZE < x1; tx++) {
             const int ox = (int)tx * IE_TILE_SIZE, oy = (int)ty * IE_TILE_SIZE;
@@ -167,17 +267,85 @@ static void dab_infinite(stroke *s, const dab *b) {
             const int by = y1 - oy < IE_TILE_SIZE ? y1 - oy : IE_TILE_SIZE;
             uint16_t *cov = space_paint_cover(s->space, tx, ty, ax, ay, bx, by);
             int raised[4];
-            if (cov) dab_tile(cov, b, ox, oy, ax, ay, bx, by, raised);
+            if (cov) (b->shape ? dab_shaped : dab_tile)(cov, b, ox, oy, ax, ay, bx, by, raised);
         }
     }
 }
 
 static retouch_host host_for(paint_ref *r);
 
+/* 0..1, the same sequence every time a stroke starts at the same place. */
+static float chance(stroke *s) {
+    s->seed += 0x9e3779b97f4a7c15u;
+    uint64_t z = s->seed;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9u;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebu;
+    return (float)((z ^ (z >> 31)) >> 40) * (1.0f / 16777216.0f);
+}
+
+/* Fill in what makes this dab other than a plain circle; false if nothing does. */
+static bool shape_dab(const ie_doc *d, stroke *s, dab_shape *h, float size, float hardness) {
+    const ie_brush *br = &s->brush;
+    if (!br->tip && !br->texture && !(br->roundness < 1.0f)) return false;
+    memset(h, 0, sizeof *h);
+    float degrees = br->angle;
+    if (br->follow) degrees += s->heading;
+    if (br->angle_jitter > 0) degrees += (chance(s) * 2.0f - 1.0f) * 180.0f * br->angle_jitter;
+    const float a = degrees * 0.017453292f;
+    h->cos = cosf(a);
+    h->sin = sinf(a);
+    h->size = size;
+    h->round = br->roundness;
+    const float r = size * 0.5f;
+    float wide = r, high = r * h->round;
+    if (br->tip) {
+        h->tip = br->tip;
+        const int tw = ie_tip_width(br->tip), th = ie_tip_height(br->tip), big = tw > th ? tw : th;
+        wide *= (float)tw / (float)big;
+        high *= (float)th / (float)big;
+        h->tip_level = ie_tip_level(br->tip, (float)big / (size * sqrtf(h->round)));
+        h->hx = fabsf(h->cos) * wide + fabsf(h->sin) * high + 1.0f;
+        h->hy = fabsf(h->sin) * wide + fabsf(h->cos) * high + 1.0f;
+    } else {
+        /* One antialiased pixel at least, also across the narrow way. */
+        h->inner = r * hardness;
+        float most = r - 0.5f / h->round;
+        if (most < 0) most = 0;
+        if (h->inner > most) h->inner = most;
+        const float outer = r + 0.5f;
+        h->band = 1.0f / (outer - h->inner);
+        wide = outer;
+        high = outer * h->round;
+        h->hx = sqrtf(h->cos * h->cos * wide * wide + h->sin * h->sin * high * high) + 1.0f;
+        h->hy = sqrtf(h->sin * h->sin * wide * wide + h->cos * h->cos * high * high) + 1.0f;
+    }
+    if (br->texture) {
+        const float scale = br->texture_scale;
+        h->tex = br->texture;
+        h->depth = br->texture_depth;
+        h->tex_x = h->tex_y = 1.0f / scale;
+        if (d->wrap) { /* a whole number of repeats, so that the edges meet */
+            const double w = ie_tip_width(br->texture), t = ie_tip_height(br->texture);
+            double nx = floor(d->w / (w * scale) + 0.5), ny = floor(d->h / (t * scale) + 0.5);
+            h->tex_x = (float)((nx < 1 ? 1 : nx) * w / d->w);
+            h->tex_y = (float)((ny < 1 ? 1 : ny) * t / d->h);
+        }
+        h->tex_level = ie_tip_level(br->texture, h->tex_x);
+    }
+    return true;
+}
+
 static void stamp(ie_doc *d, stroke *s, pt c) {
     const float pr = clamp01(c.p);
     float size = s->brush.size * (s->brush.pressure_size ? pr : 1.0f);
     float peak = s->brush.pressure_opacity ? pr : 1.0f;
+    if (s->brush.size_jitter > 0) size *= 1.0f - s->brush.size_jitter * chance(s);
+    if (s->brush.opacity_jitter > 0) peak *= 1.0f - s->brush.opacity_jitter * chance(s);
+    if (s->brush.scatter > 0) { /* anywhere in a circle around the point */
+        const float far = sqrtf(chance(s)) * s->brush.scatter * size, way = chance(s) * 6.2831853f;
+        c.x += far * cosf(way);
+        c.y += far * sinf(way);
+    }
     if (size < 1.0f) {
         peak *= size * size;
         size = 1.0f;
@@ -190,9 +358,16 @@ static void stamp(ie_doc *d, stroke *s, pt c) {
     const float outer = r + 0.5f;
     float inner = r * s->brush.hardness;
     if (inner > r - 0.5f) inner = r - 0.5f; /* always one antialiased pixel */
-    const dab b = {
-        c.x, c.y, inner * inner, outer, outer * outer, 1.0f / (outer - inner), peak, (uint16_t)lrintf(peak * 65535.0f)
-    };
+    dab_shape shape;
+    const dab b = { c.x,
+                    c.y,
+                    inner * inner,
+                    outer,
+                    outer * outer,
+                    1.0f / (outer - inner),
+                    peak,
+                    (uint16_t)lrintf(peak * 65535.0f),
+                    shape_dab(d, s, &shape, size, s->brush.hardness) ? &shape : NULL };
     if (b.top == 0) return;
     if (s->mode == IE_BRUSH_HEAL) {
         if (b.x - outer < s->bx0) s->bx0 = b.x - outer;
@@ -637,7 +812,7 @@ static void resolve(ie_doc *d, stroke *s) {
 
 static double dab_spacing(const stroke *s, float p) {
     double size = s->brush.size * (s->brush.pressure_size ? clamp01(p) : 1.0f);
-    double gap = size * 0.05;
+    double gap = size * s->brush.spacing;
     if (s->finger) {
         gap = size / 32.0;
         if (gap < 1.0) gap = 1.0;
@@ -657,6 +832,13 @@ static void walk(ie_doc *d, stroke *s, pt from, pt to) {
         at += step;
         const double f = at / len;
         pt c = { from.x + dx * f, from.y + dy * f, from.p + (to.p - from.p) * (float)f };
+        if (s->brush.follow) {
+            s->heading = (float)(atan2(dy, dx) * 57.29577951308232);
+            if (s->waiting) {
+                s->waiting = false;
+                stamp(d, s, s->last_dab);
+            }
+        }
         stamp(d, s, c);
         s->last_dab = c;
         s->carry = 0.0;
@@ -723,6 +905,8 @@ static void free_stroke(ie_doc *d, stroke *s) {
     free(s->tiles);
     space_paint_free(s->space);
     smudge_free(s->finger);
+    ie_tip_unref((ie_tip *)(uintptr_t)s->brush.tip);
+    ie_tip_unref((ie_tip *)(uintptr_t)s->brush.texture);
     free(s);
 }
 
@@ -757,6 +941,28 @@ static bool open_stroke(ie_doc *d, const ie_brush *b, double x, double y, const 
     s->brush.size = b->size >= 1.0f ? (b->size > 4096.0f ? 4096.0f : b->size) : 1.0f;
     s->brush.hardness = clamp01(b->hardness);
     s->brush.opacity = clamp01(b->opacity);
+    ie_brush *const br = &s->brush;
+    /* Smudge and heal stay as they are. */
+    if (b->mode == IE_BRUSH_SMUDGE || heal) {
+        br->tip = br->texture = NULL;
+        br->spacing = br->roundness = br->scatter = 0;
+        br->size_jitter = br->angle_jitter = br->opacity_jitter = 0;
+        br->follow = false;
+    }
+    br->spacing = br->spacing > 0 ? (br->spacing < 0.01f ? 0.01f : br->spacing > 10 ? 10 : br->spacing) : 0.05f;
+    br->roundness = br->roundness > 0 && br->roundness < 1 ? (br->roundness < 0.05f ? 0.05f : br->roundness) : 1;
+    br->angle = fabsf(br->angle) <= 3600 ? br->angle : 0;
+    br->scatter = br->scatter > 0 ? (br->scatter > 10 ? 10 : br->scatter) : 0;
+    br->size_jitter = clamp01(br->size_jitter);
+    br->angle_jitter = clamp01(br->angle_jitter);
+    br->opacity_jitter = clamp01(br->opacity_jitter);
+    br->texture_depth = clamp01(br->texture_depth);
+    if (!(br->texture_depth > 0)) br->texture = NULL;
+    br->texture_scale = br->texture_scale > 0 ? (br->texture_scale < 0.05f ? 0.05f
+                                                 : br->texture_scale > 64 ? 64
+                                                                          : br->texture_scale)
+                                              : 1;
+    br->smoothing = br->smoothing > 0 ? (br->smoothing > 4096 ? 4096 : br->smoothing) : 0;
     s->mode = b->mode;
     s->opacity = s->brush.opacity;
     s->bx0 = s->by0 = INFINITY;
@@ -788,11 +994,14 @@ static bool open_stroke(ie_doc *d, const ie_brush *b, double x, double y, const 
             ok = add_target(d, s, l, d->list.items[l].px->store, d->also[i].rgb);
     }
     if (!ok) {
+        br->tip = br->texture = NULL; /* not held yet */
         free_stroke(d, s);
         return false;
     }
     set_limits(d, s, x, y);
     d->stroke = s;
+    (void)ie_tip_ref((ie_tip *)(uintptr_t)br->tip);
+    (void)ie_tip_ref((ie_tip *)(uintptr_t)br->texture);
     static const char *const NAMES[] = { NULL, "Dodge", "Burn", "Smudge", "Heal" };
     ie_undo_begin(d->undo, s->mode          ? NAMES[s->mode]
                            : s->mask        ? "Paint mask"
@@ -813,9 +1022,14 @@ void ie_doc_stroke_also(ie_doc *d, const ie_stroke_target *t, int count) {
 bool ie_doc_stroke_begin(ie_doc *d, const ie_brush *b, double x, double y, float pressure) {
     if (!open_stroke(d, b, x, y, NULL)) return false;
     stroke *s = d->stroke;
-    s->prev = s->mid = s->last_dab = limit(s, x, y, pressure);
+    s->prev = s->mid = s->last_dab = s->aim = limit(s, x, y, pressure);
     s->points = 1;
-    stamp(d, s, s->prev);
+    uint64_t at[2];
+    memcpy(&at[0], &s->prev.x, sizeof at[0]);
+    memcpy(&at[1], &s->prev.y, sizeof at[1]);
+    s->seed = at[0] * 0x9e3779b97f4a7c15u ^ at[1];
+    s->waiting = s->brush.follow;
+    if (!s->waiting) stamp(d, s, s->prev);
     resolve(d, s);
     return true;
 }
@@ -867,7 +1081,16 @@ void ie_doc_stroke_flush(ie_doc *d) {
 void ie_doc_stroke_add(ie_doc *d, double x, double y, float pressure) {
     stroke *s = d->stroke;
     if (!s || s->covered) return;
-    const pt c = limit(s, x, y, pressure);
+    pt c = limit(s, x, y, pressure);
+    if (s->brush.smoothing > 0) { /* pulled along on a string */
+        const double dx = c.x - s->prev.x, dy = c.y - s->prev.y, len = hypot(dx, dy);
+        s->aim = c;
+        s->trailing = len > 0;
+        if (len <= s->brush.smoothing) return;
+        const double f = (len - s->brush.smoothing) / len;
+        c.x = s->prev.x + dx * f;
+        c.y = s->prev.y + dy * f;
+    }
     if (c.x == s->prev.x && c.y == s->prev.y) return;
     const pt m = { (s->prev.x + c.x) * 0.5, (s->prev.y + c.y) * 0.5, (s->prev.p + c.p) * 0.5f };
     curve(d, s, s->mid, s->prev, m);
@@ -906,8 +1129,19 @@ bool ie_doc_stroke_end(ie_doc *d) {
     stroke *s = d->stroke;
     if (!s) return true;
     if (s->covered) resolve(d, s);
+    if (s->trailing) { /* catch up with the pointer */
+        const float string = s->brush.smoothing;
+        s->brush.smoothing = 0;
+        const pt aim = s->aim;
+        ie_doc_stroke_add(d, aim.x - s->sx, aim.y - s->sy, aim.p);
+        s->brush.smoothing = string;
+    }
     if (s->points > 1) {
         walk(d, s, s->mid, s->prev);
+        s->waiting = false;
+        stamp(d, s, s->prev);
+        resolve(d, s);
+    } else if (s->waiting) { /* a click: there was no direction */
         stamp(d, s, s->prev);
         resolve(d, s);
     }

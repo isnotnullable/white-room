@@ -120,6 +120,23 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
 21. File > Save as / Export: choose PDF. Open the file in a PDF reader and check
    the page size, the colours and any transparent areas.
 
+## Brushes
+
+With the brush or the eraser chosen, the panel has a list of presets (round, ink
+pen, pencil, calligraphy, chalk, charcoal, bristles, spray and more) and a
+sample stroke.
+
+- Shape: the tip, spacing, roundness, angle, and whether the tip turns with the
+  stroke. Texture: a grain that stays put on the canvas. Scatter and variation:
+  chance changes from dab to dab.
+- Smoothing steadies a shaky line. The paint trails the pointer and catches up
+  when you let go.
+- Tip > From a picture makes a tip from an image: its transparency, or else its
+  dark parts, paint. Grain > From a picture does the same for a texture, where
+  light parts paint.
+- Save brush keeps the current settings under a name of your own.
+- Smudge, heal, clone, dodge, burn and painting on a 3D model stay round.
+
 ## Materials and shaders
 
 Press F6, or choose View > Material and shader workspace.
