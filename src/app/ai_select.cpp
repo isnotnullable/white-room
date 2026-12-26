@@ -55,7 +55,7 @@ static void look(void) {
     const int n = ai_catalog(set, list, 64);
     for (int i = 0; i < n; i++)
         if (!SDL_strcmp(list[i].id, MODEL_ID)) {
-            s.bytes = list[i].bytes;
+            s.bytes = list[i].total;
             s.ready = list[i].installed && ai_runtime_present(set);
         }
 }

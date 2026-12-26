@@ -99,6 +99,24 @@
       "license": "MIT", "license_url": "https://github.com/isl-org/MiDaS/blob/master/LICENSE",
       "url": "https://github.com/isl-org/MiDaS/releases/download/v2_1/model-small.onnx",
       "bytes": 66764249, "sha256": "2d8c6cb8f415229daf1eb041024208e2608c9f98e17c81cc7c6ecb449c56fd58"
+    },
+    {
+      // Click to select. The picture is read by `file`, clicks are answered by
+      // `decoder`; each has its weights in a file beside it.
+      "id": "sam2.1-hiera-small", "name": "SAM 2.1 small, click to select", "task": "select",
+      "file": "vision_encoder.onnx", "decoder": "prompt_encoder_mask_decoder.onnx",
+      "size": 1024, "mean": [0.485, 0.456, 0.406], "std": [0.229, 0.224, 0.225],
+      "license": "Apache-2.0", "license_url": "https://github.com/facebookresearch/sam2/blob/main/LICENSE",
+      "url": "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/e0218acf80c8609ba2c7e53ef9666927653193fa/onnx/vision_encoder.onnx",
+      "bytes": 467440, "sha256": "aacf1f7137bb6fffcf6bf166abcfabe28f57a76059254f3fb611c4a64a208119",
+      "more": [
+        { "file": "vision_encoder.onnx_data", "url": "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/e0218acf80c8609ba2c7e53ef9666927653193fa/onnx/vision_encoder.onnx_data",
+          "bytes": 162476288, "sha256": "260fd1f0a34e72a3dc79a739e563b4facc0ba75504818b433a1f808e66637456" },
+        { "file": "prompt_encoder_mask_decoder.onnx", "url": "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/e0218acf80c8609ba2c7e53ef9666927653193fa/onnx/prompt_encoder_mask_decoder.onnx",
+          "bytes": 213114, "sha256": "079c59b261f723ff5c6a125e69b0170a957b21c58738c28d2b0394ecd0587d7f" },
+        { "file": "prompt_encoder_mask_decoder.onnx_data", "url": "https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX/resolve/e0218acf80c8609ba2c7e53ef9666927653193fa/onnx/prompt_encoder_mask_decoder.onnx_data",
+          "bytes": 20958208, "sha256": "f9e59a584ab8ced21fa812c211bc01084204db1c9e92a5ef4fb3a49972b4e864" }
+      ]
     }
   ]
 }

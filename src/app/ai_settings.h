@@ -76,7 +76,9 @@ typedef struct ai_download {
     char id[64], name[96], file[96], license[64], license_url[256], url[400], source[256], sha256[65];
     char note[160]; /* what sets it apart from others for its task */
     int task;       /* AI_TASK index, or -1 */
-    uint64_t bytes;
+    /* A model can be several files ("more" in the catalog). `file`, `url`,
+     * `sha256` and `bytes` are then those of the next one that is missing. */
+    uint64_t bytes, total, have; /* total of all files, and of those here */
     bool installed;
 } ai_download;
 int ai_catalog(const ai_settings *s, ai_download *out, int max);
