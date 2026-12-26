@@ -111,7 +111,7 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 
 | Field | Meaning |
 | --- | --- |
-| `task` | `inpaint`, `upscale`, `background_removal`, `depth`, `edit` or `text_to_image` |
+| `task` | `inpaint`, `upscale`, `background_removal`, `depth`, `edit`, `select` or `text_to_image` |
 | `size` | the model takes only squares of this many pixels |
 | `max_size` | larger pictures are cut into overlapping parts of this size |
 | `multiple` | sides must be a multiple of this |
@@ -121,14 +121,25 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 | `input_range`, `output_range` | 255 when values run from 0 to 255; otherwise 0 to 1 |
 | `mean`, `std` | three numbers each: input = (value - mean) / std |
 | `stretch_output` | stretch the result to the full range from black to white |
+| `decoder` | `select` only: the ONNX file that answers clicks; `file` reads the picture |
 | `license`, `version` | shown to the user and written into the recipe |
-| `parts` | `text_to_image` only: the other files, each with a `role` (`text`, `text2`, `vae`, `vocab`, `merges`), a `file` and, for a network, a `graph` |
+| `parts` | `text_to_image` only: what each other file is, by `role` (`text`, `text2`, `vae`, `vocab`, `merges`), with its `file` and, for a network, its `graph` |
 
 A `text_to_image` model has the shape of SDXL: `file` and `graph` are its UNet.
 
 The model must take one RGB image as a 1 x 3 x height x width float tensor.
 `inpaint` models take a second 1 x 1 x height x width input, 1 where the
 picture is to be replaced.
+
+### Click to select
+
+The AI select tool (A) finds the object you click or draw a box around, and
+selects it. It uses [SAM 2.1](https://github.com/facebookresearch/sam2) small
+(Apache-2.0), in the [ONNX export of onnx-community](https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX),
+a download of 184 MB. The first click on a picture takes longest, because the
+model has to read it; on a processor with 4 cores that is one to two seconds,
+and later clicks are much quicker. The model stays loaded until you pick another
+tool. Speed on graphics cards has not been measured yet.
 
 ## Adding a kind of provider
 

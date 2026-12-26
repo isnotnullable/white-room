@@ -39,7 +39,8 @@ struct ai_job {
     uint8_t *rgba, *mask;
     size_t rgba_len, mask_len;
     uint64_t bytes;
-    bool list;
+    bool list, keep;
+    SDL_Semaphore *more; /* a kept job waits here for its next request */
 };
 
 /* ---- state ---- */
@@ -363,7 +364,14 @@ static int SDLCALL host_thread(void *user) {
         if (!data) break;
         const bool more = on_message(j, to, tag, &data, len);
         free(data);
-        if (!more) break;
+        if (more) continue;
+        if (!j->keep || ai_job_state(j) != AI_DONE) break;
+        SDL_WaitSemaphore(j->more);
+        if (SDL_GetAtomicInt(&j->stop) || !send_msg(j, to, "JOB ", j->json, SDL_strlen(j->json)) ||
+            !send_msg(j, to, "END ", NULL, 0)) {
+            if (!SDL_GetAtomicInt(&j->stop)) fail(j, "The model process stopped.");
+            break;
+        }
     }
     host_end(&h, SDL_GetAtomicInt(&j->stop) != 0);
     const ai_state s = ai_job_state(j);
@@ -603,6 +611,39 @@ ai_job *ai_job_run(const char *json, uint8_t *rgba, size_t rgba_len, uint8_t *ma
     return start(j, host_thread);
 }
 
+ai_job *ai_job_keep(const char *json, uint8_t *rgba, size_t rgba_len, Uint32 wake) {
+    ai_job *j = job_new(wake);
+    if (!j) {
+        SDL_free(rgba);
+        return NULL;
+    }
+    j->rgba = rgba;
+    j->rgba_len = rgba_len;
+    j->keep = true;
+    SDL_SetAtomicInt(&j->accepted, 1);
+    j->json = SDL_strdup(json);
+    j->more = SDL_CreateSemaphore(0);
+    if (!j->json || !j->more) {
+        ai_job_free(j);
+        return NULL;
+    }
+    return start(j, host_thread);
+}
+
+bool ai_job_again(ai_job *j, const char *json) {
+    if (!j->keep || ai_job_state(j) != AI_DONE) return false;
+    /* The thread waits on the semaphore, so these are ours until the post. */
+    char *next = SDL_strdup(json);
+    if (!next) return false;
+    SDL_free(j->json);
+    j->json = next;
+    for (int i = 0; i < AI_MAX_OUTPUTS; i++) ie_image_free(&j->out[i].image);
+    j->out_count = 0;
+    set_state(j, AI_RUNNING);
+    SDL_SignalSemaphore(j->more);
+    return true;
+}
+
 ai_job *ai_job_list(const char *json, Uint32 wake) {
     ai_job *j = job_new(wake);
     if (!j) return NULL;
@@ -653,6 +694,7 @@ ai_job *ai_job_install(const char *url, const char *folder, const char *const *n
 void ai_job_free(ai_job *j) {
     if (!j) return;
     ai_job_stop(j);
+    if (j->more) SDL_SignalSemaphore(j->more);
     /* The host process ends at once. A download may wait for a silent server,
      * so that one is left to itself rather than holding up the editor. */
     for (int i = 0; j->url && j->thread && i < 50 && SDL_GetThreadState(j->thread) == SDL_THREAD_ALIVE; i++)
@@ -674,6 +716,7 @@ void ai_job_free(ai_job *j) {
     }
     SDL_free(j->rgba);
     SDL_free(j->mask);
+    SDL_DestroySemaphore(j->more);
     SDL_DestroyMutex(j->lock);
     SDL_free(j);
 }

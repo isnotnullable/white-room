@@ -104,6 +104,10 @@ bool ie_doc_select_polygon(ie_doc *d, const double *xy, int n, ie_sel_op op);
  * the active layer or from the whole picture. */
 bool ie_doc_select_similar(ie_doc *d, int x, int y, int tolerance, bool connected, bool whole_picture, ie_sel_op op);
 bool ie_doc_select_layer(ie_doc *d, int i, ie_sel_op op); /* the layer's opaque pixels */
+/* Coverage made elsewhere, W*H bytes, on a canvas with a size. */
+bool ie_doc_select_mask(ie_doc *d, const uint8_t *cover, ie_sel_op op);
+/* The selection as W*H bytes. False without one. */
+bool ie_doc_selection_flat(const ie_doc *d, uint8_t *cover);
 bool ie_doc_select_all(ie_doc *d);
 bool ie_doc_select_none(ie_doc *d);
 bool ie_doc_select_invert(ie_doc *d);

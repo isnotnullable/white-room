@@ -26,7 +26,8 @@ static const char *const ROLE[PARTS] = { "text", "text2", "vae", "vocab", "merge
 
 typedef struct model {
     char id[96], name[128], file[160], license[96], version[48];
-    char graph[160]; /* describes the network when `file` holds only its weights */
+    char graph[160];   /* describes the network when `file` holds only its weights */
+    char decoder[160]; /* click to select: `file` reads the picture, this finds the object */
     uint32_t task;
     int size;     /* fixed square input; 0 = any size */
     int multiple; /* any size, but a multiple of this */
@@ -151,6 +152,7 @@ static void add_catalog(const char *path) {
                   { "background_removal", IE_TASK_BG_REMOVE },
                   { "depth", IE_TASK_DEPTH },
                   { "edit", IE_TASK_FILTER },
+                  { "select", IE_TASK_SELECT },
 #if !defined(IE_STATIC_PLUGIN) /* too large for a phone */
                   { "text_to_image", IE_TASK_TEXT_TO_IMAGE }
 #endif
@@ -166,6 +168,7 @@ static void add_catalog(const char *path) {
         copy(m->name, sizeof m->name, o, "name", m->id);
         copy(m->file, sizeof m->file, o, "file", "");
         copy(m->graph, sizeof m->graph, o, "graph", "");
+        copy(m->decoder, sizeof m->decoder, o, "decoder", "");
         copy(m->license, sizeof m->license, o, "license", "unknown");
         copy(m->version, sizeof m->version, o, "version", "");
         for (size_t t = 0; t < sizeof TASKS / sizeof TASKS[0]; t++)
@@ -188,6 +191,7 @@ static void add_catalog(const char *path) {
         bool ok = m->id[0] && m->task && in_models_dir(m->file) && !strpbrk(m->graph, "/\\:") && m->size >= 0 &&
                   m->size <= 8192 && m->scale >= 0 && m->scale <= 8;
         for (int c = 0; c < 3; c++) ok = ok && m->std[c] != 0.0f;
+        if (m->task == IE_TASK_SELECT) ok = ok && m->size > 0 && in_models_dir(m->decoder);
         for (uint32_t k = 0; ok && k < g_count; k++) ok = strcmp(g_models[k].id, m->id) != 0;
         yyjson_val *p;
         size_t j, parts;
@@ -248,6 +252,10 @@ typedef struct engine {
     bool fast;        /* on a graphics card */
     char *in_name[2]; /* image, mask */
     char *out_name;
+    /* Click to select: the second half, and what the first made of the picture. */
+    OrtSession *decoder;
+    OrtValue *seen[3];
+    uint64_t seen_hash;
 } engine;
 
 /* True when st is an error; copies its text and frees it. */
@@ -374,6 +382,23 @@ static bool start_session(engine *e, const char *name, bool fast, char *err, siz
     return ok || (e->fast && start_session(e, name, false, err, errlen));
 }
 
+static bool start_decoder(engine *e, char *err, size_t errlen) {
+    OrtSessionOptions *so = NULL;
+    char path[2048];
+    model_path(e->m->decoder, path, sizeof path);
+#if defined(_WIN32)
+    wchar_t file[2048];
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, file, 2048);
+#else
+    const char *file = path;
+#endif
+    if (bad(e, e->ort->CreateSessionOptions(&so), err, errlen)) return false;
+    bad(e, e->ort->SetSessionGraphOptimizationLevel(so, ORT_ENABLE_ALL), NULL, 0);
+    const bool ok = !bad(e, e->ort->CreateSession(e->env, file, so, &e->decoder), err, errlen);
+    e->ort->ReleaseSessionOptions(so);
+    return ok;
+}
+
 static void close_model(void *state) {
     engine *e = (engine *)state;
     if (!e) return;
@@ -384,6 +409,9 @@ static void close_model(void *state) {
             if (e->in_name[i]) bad(e, e->ort->AllocatorFree(al, e->in_name[i]), NULL, 0);
         if (al && e->out_name) bad(e, e->ort->AllocatorFree(al, e->out_name), NULL, 0);
         if (e->mem) e->ort->ReleaseMemoryInfo(e->mem);
+        for (int i = 0; i < 3; i++)
+            if (e->seen[i]) e->ort->ReleaseValue(e->seen[i]);
+        if (e->decoder) e->ort->ReleaseSession(e->decoder);
         if (e->session) e->ort->ReleaseSession(e->session);
         if (e->env) e->ort->ReleaseEnv(e->env);
     }
@@ -437,6 +465,7 @@ static void *open_model(const char *id, char *err, size_t errlen) {
         e->in_name[0] = e->in_name[1];
         e->in_name[1] = t;
     }
+    if (ok && e->m->task == IE_TASK_SELECT) ok = start_decoder(e, err, errlen);
     if (ok) return e;
     close_model(e);
     return NULL;
@@ -445,6 +474,226 @@ static void *open_model(const char *id, char *err, size_t errlen) {
 /* ---- one image ---- */
 
 static uint8_t to_byte(float v) { return (uint8_t)(!(v > 0.0f) ? 0 : v >= 255.0f ? 255 : (int)(v + 0.5f)); }
+
+/* ---- click to select ----
+ * The network of "Segment Anything" (Kirillov et al., 2023) and "SAM 2" (Ravi
+ * et al., 2024): one part reads the picture once, a small one then answers for
+ * any points or box. Names and shapes are those of the ONNX export. */
+
+static uint64_t hash_of(const ie_image *im) {
+    const size_t n = (size_t)im->w * (size_t)im->h * 4;
+    uint64_t h = 1469598103934665603u ^ (uint64_t)im->w << 32 ^ (uint64_t)im->h, v;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        memcpy(&v, im->px + i, 8);
+        h = (h ^ v) * 1099511628211u;
+    }
+    for (; i < n; i++) h = (h ^ im->px[i]) * 1099511628211u;
+    return h | 1; /* 0 = nothing seen */
+}
+
+static bool read_picture(engine *e, const ie_image *in, char *err, size_t errlen) {
+    const model *m = e->m;
+    const uint64_t hash = hash_of(in);
+    if (hash == e->seen_hash) return true;
+    for (int i = 0; i < 3; i++) {
+        if (e->seen[i]) e->ort->ReleaseValue(e->seen[i]);
+        e->seen[i] = NULL;
+    }
+    e->seen_hash = 0;
+    const int side = m->size;
+    const size_t n = (size_t)side * (size_t)side;
+    ie_image sent = { 0, 0, NULL };
+    float *pix = (float *)malloc(n * 3 * sizeof(float));
+    if (!pix || !ie_image_resize(&sent, in, side, side, false)) {
+        snprintf(err, errlen, "Out of memory.");
+        free(pix);
+        return false;
+    }
+    for (size_t i = 0; i < n; i++)
+        for (size_t c = 0; c < 3; c++) pix[c * n + i] = ((float)sent.px[i * 4 + c] / 255.0f - m->mean[c]) / m->std[c];
+    ie_image_free(&sent);
+    OrtValue *iv = NULL;
+    const int64_t shape[4] = { 1, 3, side, side };
+    const char *in_name = e->in_name[0];
+    static const char *const GIVES[3] = { "image_embeddings.0", "image_embeddings.1", "image_embeddings.2" };
+    bool ok = !bad(e,
+                   e->ort->CreateTensorWithDataAsOrtValue(e->mem, pix, n * 3 * sizeof(float), shape, 4,
+                                                          ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &iv),
+                   err, errlen);
+    if (ok) {
+        ok = !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, GIVES, 3, e->seen), err,
+                  errlen);
+        if (!ok && e->fast)
+            ok = start_session(e, m->graph[0] ? m->graph : m->file, false, err, errlen) &&
+                 !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, GIVES, 3, e->seen),
+                      err, errlen);
+    }
+    if (iv) e->ort->ReleaseValue(iv);
+    free(pix);
+    if (ok) e->seen_hash = hash;
+    return ok;
+}
+
+/* "x,y,in;..." or "x0,y0,x1,y1": up to max numbers. */
+static int numbers(const char *text, float *out, int max) {
+    int n = 0;
+    while (text && *text && n < max) {
+        out[n++] = ip_number(text, 0.0f);
+        text = strpbrk(text, ",;");
+        while (text && (*text == ',' || *text == ';')) text++;
+    }
+    return n;
+}
+
+enum { MAX_POINTS = 32 };
+
+/* One answer of the small part: scores on a coarse grid, above 0 = object. */
+typedef struct answer {
+    float *logit; /* malloc'd */
+    int w, h;
+} answer;
+
+/* Whether the grid has the point inside. x and y run from 0 to 1. */
+static bool covers(const float *mask, int w, int h, float x, float y) {
+    int px = (int)(x * (float)w), py = (int)(y * (float)h);
+    px = px < 0 ? 0 : px >= w ? w - 1 : px;
+    py = py < 0 ? 0 : py >= h ? h - 1 : py;
+    return mask[(size_t)py * (size_t)w + (size_t)px] > 0.0f;
+}
+
+/* p holds x, y and in of each point; box may be NULL. */
+static bool decode(engine *e, const float *p, int points, const float *box, answer *a, char *err, size_t errlen) {
+    const float side = (float)e->m->size;
+    float at[MAX_POINTS * 2 + 1] = { 0 }, frame[4] = { 0 };
+    int64_t label[MAX_POINTS + 1] = { 0 };
+    const int boxes = box ? 1 : 0;
+    for (int i = 0; i < points; i++) {
+        at[i * 2] = p[i * 3] * side;
+        at[i * 2 + 1] = p[i * 3 + 1] * side;
+        label[i] = p[i * 3 + 2] > 0.5f;
+    }
+    for (int i = 0; box && i < 4; i++) frame[i] = box[i] * side;
+
+    OrtValue *iv[3] = { NULL, NULL, NULL }, *ov[2] = { NULL, NULL };
+    const int64_t pshape[4] = { 1, 1, points, 2 }, lshape[3] = { 1, 1, points }, bshape[3] = { 1, boxes, 4 };
+    static const char *const TAKES[6] = { "input_points",       "input_labels",       "input_boxes",
+                                          "image_embeddings.0", "image_embeddings.1", "image_embeddings.2" };
+    static const char *const GIVES[2] = { "iou_scores", "pred_masks" };
+    bool ok = !bad(e,
+                   e->ort->CreateTensorWithDataAsOrtValue(e->mem, at, (size_t)points * 2 * sizeof(float), pshape, 4,
+                                                          ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &iv[0]),
+                   err, errlen) &&
+              !bad(e,
+                   e->ort->CreateTensorWithDataAsOrtValue(e->mem, label, (size_t)points * sizeof(int64_t), lshape, 3,
+                                                          ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &iv[1]),
+                   err, errlen) &&
+              !bad(e,
+                   e->ort->CreateTensorWithDataAsOrtValue(e->mem, frame, (size_t)boxes * sizeof frame, bshape, 3,
+                                                          ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &iv[2]),
+                   err, errlen);
+    if (ok) {
+        const OrtValue *all[6] = { iv[0], iv[1], iv[2], e->seen[0], e->seen[1], e->seen[2] };
+        ok = !bad(e, e->ort->Run(e->decoder, NULL, TAKES, all, 6, GIVES, 2, ov), err, errlen);
+    }
+    /* Three guesses, [1, 1, 3, h, w], and how good each is thought to be. */
+    OrtTensorTypeAndShapeInfo *info = NULL;
+    size_t dims = 0;
+    int64_t dim[5] = { 0 };
+    float *score = NULL, *logit = NULL;
+    ok = ok && !bad(e, e->ort->GetTensorTypeAndShape(ov[1], &info), err, errlen) &&
+         !bad(e, e->ort->GetDimensionsCount(info, &dims), err, errlen);
+    if (ok) {
+        ok = dims == 5 && !bad(e, e->ort->GetDimensions(info, dim, dims), NULL, 0) && dim[2] >= 1 && dim[3] >= 2 &&
+             dim[4] >= 2 && !bad(e, e->ort->GetTensorMutableData(ov[0], (void **)&score), NULL, 0) &&
+             !bad(e, e->ort->GetTensorMutableData(ov[1], (void **)&logit), NULL, 0);
+        if (!ok) snprintf(err, errlen, "The model's output has an unexpected form.");
+    }
+    if (ok) {
+        a->h = (int)dim[3];
+        a->w = (int)dim[4];
+        const size_t n = (size_t)a->w * (size_t)a->h;
+        /* The guess that agrees with most points, then the best thought of. */
+        int best = 0, most = -1;
+        for (int i = 0; i < (int)dim[2]; i++) {
+            int agree = 0;
+            for (int k = 0; k < points; k++)
+                agree += covers(logit + (size_t)i * n, a->w, a->h, p[k * 3], p[k * 3 + 1]) == (p[k * 3 + 2] > 0.5f);
+            if (agree > most || (agree == most && score[i] > score[best])) {
+                best = i;
+                most = agree;
+            }
+        }
+        a->logit = (float *)malloc(n * sizeof(float));
+        ok = a->logit != NULL;
+        if (ok)
+            memcpy(a->logit, logit + (size_t)best * n, n * sizeof(float));
+        else
+            snprintf(err, errlen, "Out of memory.");
+    }
+    if (info) e->ort->ReleaseTensorTypeAndShapeInfo(info);
+    for (int i = 0; i < 2; i++)
+        if (ov[i]) e->ort->ReleaseValue(ov[i]);
+    for (int i = 0; i < 3; i++)
+        if (iv[i]) e->ort->ReleaseValue(iv[i]);
+    return ok;
+}
+
+static bool select_object(engine *e, const ie_infer_request *q, const ie_image *in, ip_output *out, char *err,
+                          size_t errlen) {
+    float p[MAX_POINTS * 3], box[4];
+    const int points = numbers(ip_param(q, "points", ""), p, MAX_POINTS * 3) / 3;
+    const bool boxed = numbers(ip_param(q, "box", ""), box, 4) == 4;
+    if (!points && !boxed) {
+        snprintf(err, errlen, "Click the object first.");
+        return false;
+    }
+    answer all = { NULL, 0, 0 };
+    bool ok = read_picture(e, in, err, errlen) && decode(e, p, points, boxed ? box : NULL, &all, err, errlen);
+    /* A part that was added but lies apart is not in the answer. Ask for it by
+     * itself, with the places to leave out, and put the two together. */
+    for (int i = 0; ok && i < points; i++) {
+        if (p[i * 3 + 2] <= 0.5f || covers(all.logit, all.w, all.h, p[i * 3], p[i * 3 + 1])) continue;
+        float one[MAX_POINTS * 3];
+        int n = 0;
+        for (int k = 0; k < points; k++)
+            if (k == i || p[k * 3 + 2] <= 0.5f) memcpy(one + 3 * n++, p + 3 * k, 3 * sizeof(float));
+        answer part = { NULL, 0, 0 };
+        ok = decode(e, one, n, NULL, &part, err, errlen);
+        for (size_t k = 0; ok && part.w == all.w && part.h == all.h && k < (size_t)all.w * (size_t)all.h; k++)
+            if (part.logit[k] > all.logit[k]) all.logit[k] = part.logit[k];
+        free(part.logit);
+    }
+    if (ok && !(ok = ie_image_alloc(&out->image[0], in->w, in->h))) snprintf(err, errlen, "Out of memory.");
+    if (ok) {
+        const int mh = all.h, mw = all.w;
+        const float *mask = all.logit;
+        /* Enlarge the scores, not the finished mask, so that the edge stays
+         * smooth; above 0 is the object. About one pixel is left soft. */
+        const float steep = (float)(in->w > in->h ? in->w : in->h) / (float)mw / 4.0f;
+        const float k = steep > 1.0f ? steep : 1.0f;
+        for (int y = 0; y < in->h; y++) {
+            float fy = ((float)y + 0.5f) * (float)mh / (float)in->h - 0.5f;
+            fy = fy < 0 ? 0 : fy > (float)(mh - 1) ? (float)(mh - 1) : fy;
+            const int y0 = (int)fy < mh - 2 ? (int)fy : mh - 2;
+            const float ty = fy - (float)y0;
+            for (int x = 0; x < in->w; x++) {
+                float fx = ((float)x + 0.5f) * (float)mw / (float)in->w - 0.5f;
+                fx = fx < 0 ? 0 : fx > (float)(mw - 1) ? (float)(mw - 1) : fx;
+                const int x0 = (int)fx < mw - 2 ? (int)fx : mw - 2;
+                const float tx = fx - (float)x0;
+                const float *r = mask + (size_t)y0 * (size_t)mw + (size_t)x0;
+                const float v = (r[0] * (1 - tx) + r[1] * tx) * (1 - ty) + (r[mw] * (1 - tx) + r[mw + 1] * tx) * ty;
+                uint8_t *d = out->image[0].px + ((size_t)y * (size_t)in->w + (size_t)x) * 4;
+                d[0] = d[1] = d[2] = to_byte((v * k + 0.5f) * 255.0f);
+                d[3] = 255;
+            }
+        }
+        out->count = 1;
+    }
+    free(all.logit);
+    return ok;
+}
 
 /* ---- image from text ---- */
 
@@ -656,6 +905,7 @@ static bool run(const char *id, void *state, const ie_infer_request *q, ip_outpu
     const model *m = e->m;
     if (m->task == IE_TASK_TEXT_TO_IMAGE) return generate(e, q, out, err, errlen);
     const ie_image in = ip_input(q);
+    if (m->task == IE_TASK_SELECT) return select_object(e, q, &in, out, err, errlen);
     ie_image sent = { 0, 0, NULL }, wide = { 0, 0, NULL }, got = { 0, 0, NULL };
     int w = in.w, h = in.h;
     bool ok;

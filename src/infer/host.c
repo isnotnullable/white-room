@@ -15,6 +15,9 @@
  *                                       FAIL  text for the user
  *   LIST  JSON {plugin, settings}       MODL  JSON {models: [...]}
  *
+ * A JOB with "keep" true leaves the model loaded after DONE and waits for the
+ * next one, which may come without IMG: the picture is the same.
+ *
  * The API key arrives in the JOB message, never on a command line, and is
  * neither stored nor logged here. */
 #if !defined(_WIN32)
@@ -177,8 +180,15 @@ static const char *str_of(yyjson_val *o, const char *key) {
     return s ? s : "";
 }
 
-static int run(yyjson_val *job, const uint8_t *img, uint64_t img_len, const uint8_t *mask, uint64_t mask_len) {
+/* A model that stays loaded between the jobs of one conversation. */
+typedef struct kept {
+    bool open;
     loaded l;
+    void *session;
+    ie_model_info m;
+} kept;
+
+static int run(kept *k, yyjson_val *job, const uint8_t *img, uint64_t img_len, const uint8_t *mask, uint64_t mask_len) {
     char err[512] = "";
     ie_run_request r;
     ie_param params[MAX_SETTINGS];
@@ -198,22 +208,27 @@ static int run(yyjson_val *job, const uint8_t *img, uint64_t img_len, const uint
     if (!n || (img && img_len != n * 4) || (mask && mask_len != n))
         return fail("The request was damaged on its way to the model.");
 
-    if (!load(&l, job, err, sizeof err)) return fail(err);
     const char *id = str_of(job, "model");
-    ie_model_info m;
-    bool found = false;
-    for (uint32_t i = 0, c = l.p.vtbl->model_count(l.p.self); i < c && !found; i++)
-        found = info_at(&l, i, &m) && strcmp(m.id, id) == 0;
-    if (!found) return fail("This model is no longer available. Refresh the model list.");
-    /* The editor checks this too. This is the last place before pixels leave. */
-    if (yyjson_get_bool(yyjson_obj_get(job, "local_only")) &&
-        (m.kind != IE_KIND_LOCAL_OPEN || (m.caps & IE_CAP_DATA_LEAVES)))
-        return fail("\"Local only\" is on, so nothing was sent to this model.");
-    void *session = l.p.vtbl->session_open(l.p.self, id, err, sizeof err);
-    if (!session) return fail(err[0] ? err : "The model could not be opened.");
+    if (!k->open) {
+        if (!load(&k->l, job, err, sizeof err)) return fail(err);
+        bool found = false;
+        for (uint32_t i = 0, c = k->l.p.vtbl->model_count(k->l.p.self); i < c && !found; i++)
+            found = info_at(&k->l, i, &k->m) && strcmp(k->m.id, id) == 0;
+        if (!found) return fail("This model is no longer available. Refresh the model list.");
+        /* The editor checks this too. This is the last place before pixels leave. */
+        if (yyjson_get_bool(yyjson_obj_get(job, "local_only")) &&
+            (k->m.kind != IE_KIND_LOCAL_OPEN || (k->m.caps & IE_CAP_DATA_LEAVES)))
+            return fail("\"Local only\" is on, so nothing was sent to this model.");
+        k->session = k->l.p.vtbl->session_open(k->l.p.self, id, err, sizeof err);
+        if (!k->session) return fail(err[0] ? err : "The model could not be opened.");
+        k->open = true;
+    } else if (strcmp(k->m.id, id) != 0)
+        return fail("The request was damaged on its way to the model.");
+    const loaded l = k->l;
+    const ie_model_info m = k->m;
+    void *session = k->session;
     ie_run_plan plan;
     if (!ie_run_make_plan(&l.p, session, &m, &r, &plan, err, sizeof err)) {
-        l.p.vtbl->session_close(session);
         return fail(err);
     }
 
@@ -233,19 +248,12 @@ static int run(yyjson_val *job, const uint8_t *img, uint64_t img_len, const uint
     char tag[5];
     uint8_t *data;
     uint64_t len;
-    if (!told || !read_msg(tag, &data, &len)) {
-        l.p.vtbl->session_close(session);
-        return 1;
-    }
+    if (!told || !read_msg(tag, &data, &len)) return 1;
     free(data);
-    if (memcmp(tag, "GO  ", 4) != 0) {
-        l.p.vtbl->session_close(session);
-        return 1;
-    }
+    if (memcmp(tag, "GO  ", 4) != 0) return 1;
 
     ie_run_result res;
     if (!ie_run_job(&l.p, session, &m, &r, on_progress, NULL, &res, err, sizeof err)) {
-        l.p.vtbl->session_close(session);
         return fail(err);
     }
     bool ok = true;
@@ -262,7 +270,6 @@ static int run(yyjson_val *job, const uint8_t *img, uint64_t img_len, const uint
         ok = send_json("OUT ", d) && send_msg("PIX ", t->image.px, (uint64_t)t->image.w * (uint64_t)t->image.h * 4);
     }
     ie_run_result_free(&res);
-    l.p.vtbl->session_close(session);
     return ok && send_msg("DONE", NULL, 0) ? 0 : 1;
 }
 
@@ -272,6 +279,8 @@ static int serve(void) {
     uint8_t *data, *job = NULL, *img = NULL, *mask = NULL;
     uint64_t len, job_len = 0, img_len = 0, mask_len = 0;
     int code = 1;
+    kept k;
+    memset(&k, 0, sizeof k);
     while (read_msg(tag, &data, &len)) {
         const bool end = memcmp(tag, "END ", 4) == 0, list = memcmp(tag, "LIST", 4) == 0;
         if (memcmp(tag, "JOB ", 4) == 0) {
@@ -294,15 +303,17 @@ static int serve(void) {
             free(data);
         if (!end && !list) continue;
         yyjson_doc *doc = job ? yyjson_read((const char *)job, (size_t)job_len, 0) : NULL;
+        const bool keep = !list && doc && yyjson_get_bool(yyjson_obj_get(yyjson_doc_get_root(doc), "keep"));
         if (!doc)
             code = fail("The request was damaged on its way to the model.");
         else
             code = list ? list_models(yyjson_doc_get_root(doc))
-                        : run(yyjson_doc_get_root(doc), img, img_len, mask, mask_len);
+                        : run(&k, yyjson_doc_get_root(doc), img, img_len, mask, mask_len);
         fflush(g_out);
         yyjson_doc_free(doc);
-        break;
+        if (!keep || code != 0) break;
     }
+    if (k.open) k.l.p.vtbl->session_close(k.session);
     if (job) memset(job, 0, (size_t)job_len); /* it holds the key */
     free(job);
     free(img);
