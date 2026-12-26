@@ -98,7 +98,8 @@ When opening:
 32-bit PSD files are written with 32 bits. Photoshop blends their layers in linear
 light, and so does the editor when it opens one.
 
-When saving, text layers become pixels. Use `.ora` to keep them as text. The
+When saving, text and shape layers become pixels. Use `.ora` to keep them as
+they are. The
 editor's own blend modes (Soft darken, Soft lighten, Exposure, Local contrast,
 Shade, Tint and Tone) are written as the most similar mode that PSD has.
 

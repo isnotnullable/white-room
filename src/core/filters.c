@@ -98,7 +98,7 @@ bool ie_filters_any(const ie_filters *f) {
 bool ie_doc_can_filter(const ie_doc *d, int i) {
     if (d->space || i < 0 || i >= d->list.count) return false;
     const ie_layer_kind k = d->list.items[i].kind;
-    return k == IE_LAYER_RASTER || k == IE_LAYER_TEXT;
+    return k == IE_LAYER_RASTER || k == IE_LAYER_TEXT || k == IE_LAYER_SHAPE;
 }
 
 static int64_t reach_of(const ie_effect *e) {
@@ -589,8 +589,10 @@ bool ie_doc_apply_filters(ie_doc *d, int i) {
     if (px) {
         doc_px_unref(it->px);
         doc_text_unref(it->text);
+        doc_shape_unref(it->shape);
         it->px = px;
         it->text = NULL;
+        it->shape = NULL;
         it->kind = IE_LAYER_RASTER;
     }
     memset(&it->props.filters, 0, sizeof it->props.filters);

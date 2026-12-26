@@ -6,6 +6,7 @@
 #include "ie/ie_canvas.h"
 #include "ie/ie_colour.h"
 #include "ie/ie_edit.h"
+#include "ie/ie_shape.h"
 
 #include <string.h>
 
@@ -23,10 +24,16 @@ typedef struct layer_text { /* never changed once made */
     ie_text t;
 } layer_text;
 
+typedef struct layer_shape { /* never changed once made; the anchors follow it */
+    int refs;
+    ie_shape s;
+} layer_shape;
+
 typedef struct layer_item {
-    layer_px *px;     /* in the document's format; an empty store for groups and adjustments */
-    layer_px *mask;   /* A8, how much is hidden; may be NULL */
-    layer_text *text; /* text layers only */
+    layer_px *px;       /* in the document's format; an empty store for groups and adjustments */
+    layer_px *mask;     /* A8, how much is hidden; may be NULL */
+    layer_text *text;   /* text layers only */
+    layer_shape *shape; /* shape layers only */
     ie_layer_kind kind;
     int depth;
     ie_layer_props props;
@@ -303,11 +310,13 @@ bool doc_has_clips(const ie_doc *d);
 
 /* Whether the entry has layer effects that show, and how far they reach. */
 static inline bool doc_styled(const layer_item *it) {
-    return (it->kind == IE_LAYER_RASTER || it->kind == IE_LAYER_TEXT) && ie_style_any(&it->props.style);
+    return (it->kind == IE_LAYER_RASTER || it->kind == IE_LAYER_TEXT || it->kind == IE_LAYER_SHAPE) &&
+           ie_style_any(&it->props.style);
 }
 
 static inline bool doc_has_filters(const layer_item *it) {
-    return (it->kind == IE_LAYER_RASTER || it->kind == IE_LAYER_TEXT) && ie_filters_any(&it->props.filters);
+    return (it->kind == IE_LAYER_RASTER || it->kind == IE_LAYER_TEXT || it->kind == IE_LAYER_SHAPE) &&
+           ie_filters_any(&it->props.filters);
 }
 
 /* paint.c: does the running stroke paint on these pixels or this mask? */
@@ -404,6 +413,12 @@ void doc_filters_stroke_done(ie_doc *d);
 void doc_filters_free(ie_doc *d);
 /* Milliseconds spent on filters so far. */
 double doc_filters_spent(const ie_doc *d);
+
+/* shape.c */
+layer_shape *doc_shape_new(const ie_shape *s);
+void doc_shape_unref(layer_shape *s);
+layer_shape *doc_shape_move(const layer_shape *s, const double m[6]);
+layer_px *doc_shape_render(const ie_doc *d, const ie_shape *s);
 
 /* text.c */
 layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font, size_t len, int index);

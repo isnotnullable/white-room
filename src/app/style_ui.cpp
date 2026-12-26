@@ -36,7 +36,7 @@ bool style_ui_possible(const ie_doc *d) {
     const int i = ie_doc_active(d);
     if (i < 0 || ie_doc_mode(d) == IE_CANVAS_INFINITE) return false;
     const ie_layer_kind k = ie_doc_layer_kind(d, i);
-    return k == IE_LAYER_RASTER || k == IE_LAYER_TEXT;
+    return k == IE_LAYER_RASTER || k == IE_LAYER_TEXT || k == IE_LAYER_SHAPE;
 }
 
 void style_ui_open(void) { g.open = true; }

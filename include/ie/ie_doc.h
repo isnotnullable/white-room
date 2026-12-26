@@ -153,7 +153,7 @@ bool ie_doc_previewing(const ie_doc *d);
 /* Whether layer i can have them: a raster or text layer with an edge to it. */
 bool ie_doc_can_filter(const ie_doc *d, int i);
 /* Make the filters part of the pixels and empty the list. One undo step. A text
- * layer becomes a raster layer. */
+ * layer becomes a raster layer, and so does a shape layer. */
 bool ie_doc_apply_filters(ie_doc *d, int i);
 /* Layer i as it looks with its filters, worked out in full. Valid until the
  * next edit. */

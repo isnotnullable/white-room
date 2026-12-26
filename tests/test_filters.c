@@ -6,6 +6,7 @@
 #include "ie/ie_edit.h"
 #include "ie/ie_effects.h"
 #include "ie/ie_io.h"
+#include "ie/ie_shape.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -205,7 +206,36 @@ static void test_edits(ie_format fmt) {
     ie_doc_free(d);
 }
 
+/* A shape layer takes filters too, and applying them leaves pixels. */
+static void test_shape(void) {
+    ie_doc *d = scene(IE_FMT_RGBA8);
+    ie_anchor path[16];
+    ie_shape s;
+    memset(&s, 0, sizeof s);
+    s.style.fill = true;
+    s.style.fill_rgba[1] = s.style.fill_rgba[3] = 255;
+    s.n = ie_path_ellipse(path, 16, 200, 200, 600, 500);
+    s.anchors = path;
+    CHECK(ie_doc_preview_shape(d, -1, &s));
+    ie_doc_commit_preview(d, "Shape");
+    const int at = ie_doc_active(d);
+    CHECK(ie_doc_can_filter(d, at));
+    ie_layer_props p = *ie_doc_layer(d, at);
+    p.filters.item[p.filters.count++].effect = ie_effect_default(IE_EFFECT_GAUSSIAN);
+    CHECK(ie_doc_set_props(d, at, &p, "Add filter"));
+    same_as_fresh(d, 1);
+    uint8_t *a = flat(d);
+    CHECK(ie_doc_apply_filters(d, at));
+    CHECK(ie_doc_layer_kind(d, at) == IE_LAYER_RASTER);
+    uint8_t *b = flat(d);
+    CHECK(worst(a, b) <= 1);
+    free(a);
+    free(b);
+    ie_doc_free(d);
+}
+
 int main(void) {
+    test_shape();
     const ie_format formats[3] = { IE_FMT_RGBA8, IE_FMT_RGBA16, IE_FMT_RGBA32F };
     for (int f = 0; f < 3; f++) {
         for (int t = 0; t < IE_EFFECT_COUNT; t++) test_like_applied(formats[f], (ie_effect_type)t);

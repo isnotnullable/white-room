@@ -60,12 +60,14 @@ void doc_item_ref(const layer_item *it) {
     it->px->refs++;
     if (it->mask) it->mask->refs++;
     if (it->text) it->text->refs++;
+    if (it->shape) it->shape->refs++;
 }
 
 void doc_item_unref(layer_item *it) {
     doc_px_unref(it->px);
     doc_px_unref(it->mask);
     doc_text_unref(it->text);
+    doc_shape_unref(it->shape);
 }
 
 static bool list_copy(layer_list *dst, const layer_list *src) {
@@ -1127,6 +1129,7 @@ bool ie_doc_duplicate_layer(ie_doc *d, int i) {
             return doc_edit_abort(d);
         }
         if (it.text) it.text->refs++;
+        if (it.shape) it.shape->refs++;
         const char suffix[] = " copy";
         if (k == n - 1 && strlen(it.props.name) + sizeof suffix <= sizeof it.props.name) strcat(it.props.name, suffix);
         if (!doc_list_insert(&d->list, at + k, &it)) {
@@ -1310,9 +1313,11 @@ replace:
     doc_px_unref(into->px);
     doc_px_unref(into->mask);
     doc_text_unref(into->text);
+    doc_shape_unref(into->shape);
     into->px = px;
     into->mask = NULL;
     into->text = NULL;
+    into->shape = NULL;
     into->kind = IE_LAYER_RASTER;
     into->props.opacity = 1.0f;
     memset(&into->props.style, 0, sizeof into->props.style); /* they are in the pixels now */
@@ -1544,6 +1549,7 @@ void ie_doc_set_undo_budget(ie_doc *d, size_t bytes) { ie_undo_set_budget(d->und
 static bool item_copy(layer_list *l, const layer_item *from) {
     layer_item it = *from;
     it.text = NULL;
+    it.shape = NULL;
     it.mask = NULL;
     it.px = px_copy(from->px);
     bool ok = it.px != NULL;
@@ -1552,6 +1558,7 @@ static bool item_copy(layer_list *l, const layer_item *from) {
         *it.text = *from->text;
         it.text->refs = 1;
     }
+    if (ok && from->shape) ok = (it.shape = doc_shape_new(&from->shape->s)) != NULL;
     if (ok && doc_list_insert(l, l->count, &it)) return true;
     doc_item_unref(&it);
     return false;

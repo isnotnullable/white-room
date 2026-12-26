@@ -29,7 +29,8 @@ typedef enum ie_layer_kind {
     IE_LAYER_RASTER = 0,
     IE_LAYER_GROUP,
     IE_LAYER_ADJUST, /* changes the colours of what is below it in its group */
-    IE_LAYER_TEXT    /* pixels made from a stored ie_text */
+    IE_LAYER_TEXT,   /* pixels made from a stored ie_text */
+    IE_LAYER_SHAPE   /* pixels made from a stored ie_shape, see ie_shape.h */
 } ie_layer_kind;
 
 ie_layer_kind ie_doc_layer_kind(const ie_doc *d, int i);
@@ -45,7 +46,7 @@ bool ie_doc_add_adjustment(ie_doc *d, const char *name, const ie_adjust *a);
 bool ie_doc_move_layer_step(ie_doc *d, int i, bool up);
 bool ie_doc_merge_group(ie_doc *d, int i); /* a group becomes one raster layer, if it holds one texture channel */
 bool ie_doc_flatten_layers(ie_doc *d);     /* everything visible becomes one layer per texture channel */
-bool ie_doc_rasterize(ie_doc *d, int i);   /* text to plain pixels */
+bool ie_doc_rasterize(ie_doc *d, int i);   /* text or a shape to plain pixels */
 
 /* Clipping. An entry with props.clip belongs to the nearest entry below it, at
  * the same depth, that has not: its base. It is blended with the base's colours

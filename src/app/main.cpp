@@ -77,6 +77,8 @@ static const struct {
     { "Crop", "C", "Cut the image down to a rectangle" },
     { "Gradient", "D", "Drag out a blend between two colours" },
     { "Text", "X", "Write text, or click a text to change it" },
+    { "Shape", "U", "Drag out rectangles, ellipses, polygons, stars and lines that stay editable" },
+    { "Pen", "P", "Draw paths with straight and curved pieces, or change the points of a shape" },
     { "Clone", "S", "Paint with pixels from another place. Alt+click sets the place" },
     { "Heal", "J", "Paint over spots and scratches to replace them with fitting texture" },
     { "Smudge", "M", "Drag the picture along, like a finger through wet paint" },
@@ -314,7 +316,10 @@ static EditTool edit_tool(Tool t) { return t >= TOOL_EDIT && t != TOOL_MASK ? (E
 /* Why a tool cannot be used on this document, or NULL. */
 static const char *tool_problem(const App *a, Tool t) {
     if (!endless(a)) return NULL;
-    return t == TOOL_MASK || edit_tool(t) == ED_SMART ? ED_NEEDS_SIZE : edit_tool(t) == ED_CROP ? ED_NO_EDGES : NULL;
+    return t == TOOL_MASK || edit_tool(t) == ED_SMART || edit_tool(t) == ED_SHAPE || edit_tool(t) == ED_PEN
+               ? ED_NEEDS_SIZE
+           : edit_tool(t) == ED_CROP ? ED_NO_EDGES
+                                     : NULL;
 }
 
 static void pick_tool(App *a, Tool t) {
@@ -1390,6 +1395,8 @@ static void key_down(App *a, const SDL_KeyboardEvent *e) {
     case SDLK_M:
     case SDLK_Y:
     case SDLK_N:
+    case SDLK_U:
+    case SDLK_P:
         for (int i = TOOL_EDIT; i < TOOL_COUNT; i++)
             if (TOOLS[i].key[0] - 'A' + 'a' == (int)e->key) pick_tool(a, (Tool)i);
         break;

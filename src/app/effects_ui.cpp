@@ -74,7 +74,8 @@ static bool can_keep(const ie_doc *d) {
     const ie_layer_props *p = ie_doc_layer(d, a);
     return p && p->visible && ie_doc_can_filter(d, a) && !ie_doc_has_selection(d) &&
            p->filters.count < IE_LAYER_FILTERS &&
-           (ie_doc_layer_kind(d, a) == IE_LAYER_TEXT || ie_doc_target(d) == IE_TARGET_PIXELS);
+           (ie_doc_layer_kind(d, a) == IE_LAYER_TEXT || ie_doc_layer_kind(d, a) == IE_LAYER_SHAPE ||
+            ie_doc_target(d) == IE_TARGET_PIXELS);
 }
 
 /* The document of the open filter, unless it has been closed or left. */

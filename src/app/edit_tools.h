@@ -22,6 +22,8 @@ enum EditTool {
     ED_CROP,
     ED_GRADIENT,
     ED_TEXT,
+    ED_SHAPE,
+    ED_PEN,
     ED_CLONE,
     ED_HEAL,
     ED_SMUDGE,
