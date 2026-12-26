@@ -56,7 +56,9 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
 6. Use a pen tablet if you have one: pressure can drive size and opacity.
 7. Select with the rectangle (R), ellipse (O), lasso (L) or wand (W). Shift adds,
    Ctrl removes. Then paint, fill, move (V), copy and paste. The Select menu can
-   grow, shrink, feather and invert.
+   grow, shrink, feather and invert. Copy in White Room and paste into another
+   program, and the other way round. Image files copied in the file manager
+   paste as layers too. Edit > Settings can keep the clipboard to White Room.
 8. Resize and turn a layer or a selection with Transform (T). Enter applies,
    Esc goes back.
 9. Crop (C), and try Image size, Canvas size and the turns in the Image menu.
@@ -148,7 +150,10 @@ File > New offers three, and the Image menu changes an open image.
 - Turning, stretching or painting on a text needs pixels: the editor turns it
   into pixels or asks you to.
 - Clone reads the active layer only.
-- Copy and paste work inside the editor, not with other programs.
+- On Linux and macOS, what you copied can be pasted elsewhere only while White
+  Room is open. On Windows it stays after you quit. On Linux with X11, a
+  picture that takes more than about 16 MB as a PNG does not reach other programs.
+- Programs that cannot paste PNG get the picture on white, without transparency.
 - While you transform a layer, it is shown on top of the layers above it. The
   applied result is in the right order.
 - Selections are not saved in the project file.

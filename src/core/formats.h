@@ -57,6 +57,9 @@ bool svg_guard(const uint8_t *data, size_t len, fmt_err e);
 /* *exact tells whether every colour was kept. */
 bool gif_encode(const uint8_t *px, int w, int h, ie_buf *out, bool *exact);
 
+/* ---- dib.c ---- */
+bool dib_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e);
+
 /* ---- tiff.c ---- */
 #define TIFF_TAGS_MAX 512
 typedef struct tiff_tag { uint16_t id, type; uint64_t count; size_t at; } tiff_tag;
