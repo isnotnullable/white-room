@@ -4,6 +4,7 @@
 #define IE_DOC_INTERNAL_H
 
 #include "ie/ie_canvas.h"
+#include "ie/ie_colour.h"
 #include "ie/ie_edit.h"
 
 #include <string.h>
@@ -105,6 +106,12 @@ struct ie_doc {
     int lift_lo, lift_hi;
     adjust_slot adjust[ADJUST_SLOTS];
     uint64_t adjust_clock;
+    /* manage.c */
+    ie_profile *profile;                       /* of the colours in the layers; NULL = sRGB */
+    ie_look look;                              /* of the view; holds its profiles */
+    uint32_t look_version;                     /* counts changes of these two */
+    ie_convert *to_srgb[2], *from_srgb, *show; /* made when first needed */
+    bool show_tried;
 };
 
 /* ---- one stored pixel: A8, RGBA8, RGBA16 or RGBA32F, told apart by its size ---- */
@@ -225,6 +232,7 @@ void doc_invalidate_entry(ie_doc *d, int i); /* everything entry i can influence
 void doc_copy_tile_out(const ie_doc *d, const ie_tile *t, int tx, int ty, ie_format to, void *px);
 
 layer_px *doc_px_new(ie_format fmt);
+bool doc_px_like(layer_px *px, const layer_px *was); /* copies all but the pixels */
 void doc_px_unref(layer_px *p);
 void doc_text_unref(layer_text *t);
 /* Copy w*h pixels to (x0, y0); empty pixels add no tiles. `from` is A8 for an
@@ -288,6 +296,20 @@ bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel
                  void *out);
 /* The same for every tile there is, into a new store. */
 layer_px *doc_compose_px(ie_doc *d, int lo, int hi, bool clip, ie_channel ch);
+
+/* manage.c */
+/* Are the numbers of this channel other than sRGB? */
+bool doc_managed(const ie_doc *d, ie_channel ch);
+/* Is the view nothing but the layers' numbers? */
+bool doc_plain_view(const ie_doc *d, ie_channel ch);
+/* A row of the document's colours to sRGB, or to what the view shows. */
+void doc_out_srgb(ie_doc *d, ie_channel ch, ie_format to, void *dst, ie_format from, const void *src, size_t n, int x,
+                  int y);
+void doc_show(ie_doc *d, ie_channel ch, uint8_t *dst, ie_format from, const void *src, size_t n, int x, int y);
+/* From sRGB to the document's colours: pixels in its format, or one 8-bit colour. */
+void doc_in_srgb(ie_doc *d, ie_channel ch, void *dst, const uint8_t *src, size_t n);
+void doc_rgb_in(const ie_doc *d, ie_channel ch, uint8_t out[3], const uint8_t rgb[3]);
+void doc_colours_free(ie_doc *d);
 
 /* paint.c */
 /* Turn the T * T bytes of a mask at px into opaque grey RGBA8, in place. */

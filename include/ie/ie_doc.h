@@ -3,6 +3,7 @@
 #define IE_DOC_H
 
 #include "ie_adjust.h"
+#include "ie_colour.h"
 #include "ie_composite.h"
 #include "ie_material.h"
 #include "ie_tile.h"
@@ -76,6 +77,20 @@ ie_format ie_doc_format(const ie_doc *d);
 bool ie_doc_set_format(ie_doc *d, ie_format fmt);
 /* The same without history, for file loaders. After a failure only free it. */
 bool ie_doc_load_format(ie_doc *d, ie_format fmt);
+
+/* The colour profile that the numbers of all colour layers belong to; NULL is
+ * sRGB, and a profile that shows them just like sRGB counts as that. Functions
+ * without _px in their names take and give sRGB whatever the profile is. Those
+ * with it, and the ones that load, use the document's own numbers. */
+const ie_profile *ie_doc_profile(const ie_doc *d);
+/* One undo step each. Assigning keeps the numbers, so the picture looks
+ * different; converting changes the numbers and keeps the look. */
+bool ie_doc_assign_profile(ie_doc *d, const ie_profile *p);
+bool ie_doc_convert_profile(ie_doc *d, const ie_profile *p, ie_intent intent, bool black_point);
+bool ie_doc_load_profile(ie_doc *d, const ie_profile *p); /* without history or converting, for file loaders */
+/* How the view shows the document. NULL for as it is. Not saved. */
+void ie_doc_set_look(ie_doc *d, const ie_look *look);
+const ie_look *ie_doc_look(const ie_doc *d);
 
 /* ---- layers ---- */
 int ie_doc_layer_count(const ie_doc *d);

@@ -236,6 +236,7 @@ uint32_t ie_node_version(const ie_doc *d, int32_t node) {
         MIX(m.px ? d->space->v[m.node].version : it->mask->outside);
     }
     if (d->srgb_mix) MIX(1);
+    if (d->look_version) MIX(d->look_version);
     if (d->lift_on) {
         MIX(d->lift_lo + 1);
         MIX(d->lift_hi + 1);
@@ -286,7 +287,16 @@ static bool blend_sources(const source *src, const ie_layer_props *const *props,
     return true;
 }
 
-bool ie_node_render(const ie_doc *d, int32_t node, uint8_t *rgba) { return space_render(d, node, IE_FMT_RGBA8, rgba); }
+bool ie_node_render(const ie_doc *d, int32_t node, uint8_t *rgba) {
+    if (doc_plain_view(d, IE_CH_COLOUR)) return space_render(d, node, IE_FMT_RGBA8, rgba);
+    const size_t row = T * ie_format_bpp(d->fmt);
+    uint8_t *px = (uint8_t *)malloc(T * row);
+    const bool any = px && space_render(d, node, d->fmt, px);
+    for (int y = 0; any && y < T; y++) /* only the converter it keeps changes */
+        doc_show((ie_doc *)(uintptr_t)d, IE_CH_COLOUR, rgba + (size_t)y * T * 4, d->fmt, px + (size_t)y * row, T, 0, y);
+    free(px);
+    return any;
+}
 
 bool space_render(const ie_doc *d, int32_t node, ie_format fmt, void *out) {
     if (doc_needs_tree(d)) /* only the cache of prepared adjustments changes */
@@ -542,6 +552,7 @@ ie_doc *ie_doc_to_infinite(ie_doc *src) {
     if (!d) return NULL;
     d->local_only = src->local_only;
     d->srgb_mix = d->saved_srgb_mix = src->srgb_mix;
+    d->profile = ie_profile_ref(src->profile);
     d->fmt = src->fmt;
     bool ok = true;
     for (int i = 0; ok && i < src->list.count; i++) {
@@ -836,13 +847,17 @@ static void on_paper(const uint8_t paper[4], ie_format fmt, uint8_t *px) {
 
 bool space_pick(ie_doc *d, int x, int y, uint8_t rgba[4]) {
     const int32_t n = space_step(d->space, d->cam.node, ie_floordiv(x, T), ie_floordiv(y, T));
-    uint8_t *px = (uint8_t *)malloc(T * T * 4);
+    const size_t bpp = ie_format_bpp(d->fmt);
+    uint8_t *px = (uint8_t *)malloc(T * T * bpp);
     if (n < 0 || !px) {
         free(px);
         return false;
     }
     memset(rgba, 0, 4);
-    if (ie_node_render(d, n, px)) memcpy(rgba, px + (size_t)(ie_floormod(y, T) * T + ie_floormod(x, T)) * 4, 4);
+    if (space_render(d, n, d->fmt, px)) {
+        const int tx = (int)ie_floormod(x, T), ty = (int)ie_floormod(y, T);
+        doc_out_srgb(d, IE_CH_COLOUR, IE_FMT_RGBA8, rgba, d->fmt, px + ((size_t)ty * T + (size_t)tx) * bpp, 1, tx, ty);
+    }
     free(px);
     on_paper(d->paper, IE_FMT_RGBA8, rgba);
     return true;
@@ -889,7 +904,9 @@ ie_doc *ie_doc_view_snapshot(ie_doc *d) {
     uint8_t *px = (uint8_t *)malloc(n * bpp);
     ie_doc *out = NULL;
     if (px && space_read(d, NULL, v->node, (int64_t)floor(v->x), (int64_t)floor(v->y), w, h, d->fmt, px)) {
-        for (size_t i = 0; i < n; i++) on_paper(d->paper, d->fmt, px + i * bpp);
+        uint8_t paper[4] = { 0, 0, 0, d->paper[3] };
+        doc_rgb_in(d, IE_CH_COLOUR, paper, d->paper);
+        for (size_t i = 0; i < n; i++) on_paper(paper, d->fmt, px + i * bpp);
         ie_layer_props p;
         memset(&p, 0, sizeof p);
         memcpy(p.name, "Background", 11);
@@ -903,6 +920,7 @@ ie_doc *ie_doc_view_snapshot(ie_doc *d) {
         }
         if (out) {
             out->local_only = out->saved_local_only = d->local_only;
+            (void)ie_doc_load_profile(out, d->profile);
             out->srgb_mix = out->saved_srgb_mix = d->srgb_mix;
         }
     }

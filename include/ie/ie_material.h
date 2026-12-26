@@ -81,7 +81,8 @@ const uint8_t *ie_material_pixels(const ie_material *m, ie_channel ch);
 /* The area of a channel that changed since the last call, false if none. */
 bool ie_material_take_dirty(ie_material *m, ie_channel ch, ie_mat_rect *r);
 
-/* One channel at full size over its default value, for export: W*H*4 bytes. */
+/* One channel at full size over its default value, for export: W*H*4 bytes.
+ * Colours are always sRGB here, whatever the document's profile is. */
 bool ie_material_flatten(ie_doc *d, ie_channel ch, uint8_t *rgba);
 /* The same as RGBA8, RGBA16 or RGBA32F. */
 bool ie_material_flatten_px(ie_doc *d, ie_channel ch, ie_format fmt, void *px);

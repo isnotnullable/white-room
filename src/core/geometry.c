@@ -889,6 +889,16 @@ bool ie_doc_lift_bounds(const ie_doc *d, int *x0, int *y0, int *x1, int *y1) {
     return true;
 }
 
+/* RGBA8 of the document as the view shows it. */
+static void show_tile(ie_doc *d, ie_channel ch, uint8_t *tile) {
+    if (doc_plain_view(d, ch)) return;
+    uint8_t line[IE_TILE_SIZE * 4];
+    for (int y = 0; y < IE_TILE_SIZE; y++, tile += sizeof line) {
+        memcpy(line, tile, sizeof line);
+        doc_show(d, ch, tile, IE_FMT_RGBA8, line, IE_TILE_SIZE, 0, y);
+    }
+}
+
 /* From the coarsest level that is fine enough. */
 static uint8_t *lift_infinite(ie_doc *d, const int b[4], int max_side, int *w, int *h, int *k) {
     int32_t node = doc_frame(d);
@@ -920,6 +930,7 @@ static uint8_t *lift_infinite(ie_doc *d, const int b[4], int max_side, int *w, i
             if (!doc_compose(d, d->lift_lo, d->lift_hi + 1, space_key(d->space, n), false, IE_CH_COLOUR, false,
                              IE_FMT_RGBA8, tile))
                 continue;
+            show_tile(d, IE_CH_COLOUR, tile);
             const uint8_t *sel = d->lift_sel ? space_tile(d, d->sel, n, sb) : NULL;
             if (d->lift_sel && !sel && !d->sel->outside) continue;
             for (int y = 0; y < IE_TILE_SIZE; y++)
@@ -964,6 +975,7 @@ uint8_t *ie_doc_lift_image(ie_doc *d, int max_side, int *w, int *h, int *k) {
             const ie_tile_key key = ie_key(0, tx, ty);
             if (!doc_compose(d, d->lift_lo, d->lift_hi + 1, key, false, d->channel, false, IE_FMT_RGBA8, tile))
                 continue;
+            show_tile(d, d->channel, tile);
             const uint8_t *sel = d->lift_sel ? doc_sel_tile(d, tx, ty) : NULL;
             if (d->lift_sel && !sel) continue;
             const int64_t ox = tx * IE_TILE_SIZE - x0, oy = ty * IE_TILE_SIZE - y0;

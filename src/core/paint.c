@@ -620,7 +620,11 @@ static bool add_target(ie_doc *d, stroke *s, int layer, ie_tile_store *store, co
     if (!d->space && !(on->tiles = (before *)calloc((size_t)d->nx * (size_t)d->ny, sizeof(before)))) return false;
     on->store = store;
     on->channel = ie_doc_layer_channel(d, layer);
-    memcpy(on->rgb, rgb, 3);
+    if (s->mask)
+        memcpy(on->rgb, rgb, 3);
+    else
+        doc_rgb_in(d, on->channel, on->rgb, rgb);
+    if (!s->count) memcpy(s->brush.rgb, on->rgb, 3);
     s->count++;
     return true;
 }
@@ -973,6 +977,12 @@ static bool paint_rect(ie_doc *d, const char *label, int x0, int y0, int w, int 
     return ok;
 }
 
+/* A colour as the active layer or mask takes it. */
+static void colour_in(const ie_doc *d, ie_target target, uint8_t out[4], const uint8_t rgba[4]) {
+    memcpy(out, rgba, 4);
+    if (target != IE_TARGET_MASK) doc_rgb_in(d, ie_doc_layer_channel(d, d->list.active), out, rgba);
+}
+
 static void shade_solid(void *user, int x, int y, int n, ie_format fmt, void *out) {
     (void)x;
     (void)y;
@@ -1019,7 +1029,7 @@ bool ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) 
     if (rgba[3] == 0) return true;
     if (d->space) {
         uint8_t c[4];
-        memcpy(c, rgba, 4);
+        colour_in(d, target, c, rgba);
         return fill_view(d, x, y, c, tolerance);
     }
     const size_t W = (size_t)d->w, H = (size_t)d->h;
@@ -1052,7 +1062,7 @@ bool ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) 
     for (size_t i = 0; ok && i < W * H; i++)
         if (hit[i]) hit[i] = 255;
     uint8_t c[4];
-    memcpy(c, rgba, 4);
+    colour_in(d, target, c, rgba);
     ok = ok && doc_paint(d, "Fill", hit, shade_solid, c);
     free(hit);
     return ok;
@@ -1102,6 +1112,10 @@ bool ie_doc_gradient(ie_doc *d, const ie_gradient *g) {
     grad q;
     q.g = *g;
     q.g.opacity = clamp01(g->opacity);
+    ie_target target;
+    if (!doc_target_px(d, &target)) return false;
+    colour_in(d, target, q.g.from, g->from);
+    colour_in(d, target, q.g.to, g->to);
     q.dx = g->x1 - g->x0;
     q.dy = g->y1 - g->y0;
     const double len2 = q.dx * q.dx + q.dy * q.dy;

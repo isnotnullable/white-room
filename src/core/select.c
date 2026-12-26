@@ -426,7 +426,7 @@ static uint8_t *layer_flat(const ie_doc *d, int i) {
 
 static uint8_t *picture_flat(ie_doc *d) {
     uint8_t *img = (uint8_t *)malloc((size_t)d->w * (size_t)d->h * 4);
-    if (img && !ie_doc_flatten(d, img)) {
+    if (img && !ie_doc_flatten_px(d, IE_FMT_RGBA8, img)) {
         free(img);
         img = NULL;
     }
@@ -846,7 +846,17 @@ static uint8_t *space_copy(ie_doc *d, bool whole_picture, ie_format fmt, int *x,
 }
 
 uint8_t *ie_doc_copy_selected(ie_doc *d, bool whole_picture, int *x, int *y, int *w, int *h) {
-    return (uint8_t *)ie_doc_copy_selected_px(d, whole_picture, IE_FMT_RGBA8, x, y, w, h);
+    const ie_channel ch = whole_picture ? d->channel : ie_doc_layer_channel(d, d->list.active < 0 ? 0 : d->list.active);
+    if (d->list.active < 0 || !doc_managed(d, ch))
+        return (uint8_t *)ie_doc_copy_selected_px(d, whole_picture, IE_FMT_RGBA8, x, y, w, h);
+    const size_t bpp = ie_format_bpp(d->fmt);
+    uint8_t *own = (uint8_t *)ie_doc_copy_selected_px(d, whole_picture, d->fmt, x, y, w, h);
+    uint8_t *out = own ? (uint8_t *)malloc((size_t)*w * (size_t)*h * 4) : NULL;
+    for (int r = 0; out && r < *h; r++)
+        doc_out_srgb(d, ch, IE_FMT_RGBA8, out + (size_t)r * (size_t)*w * 4, d->fmt, own + (size_t)r * (size_t)*w * bpp,
+                     (size_t)*w, 0, r);
+    free(own);
+    return out;
 }
 
 void *ie_doc_copy_selected_px(ie_doc *d, bool whole_picture, ie_format fmt, int *x, int *y, int *w, int *h) {
@@ -858,7 +868,8 @@ void *ie_doc_copy_selected_px(ie_doc *d, bool whole_picture, ie_format fmt, int 
     if (!whole_picture && ie_tile_store_count(src) == 0) return NULL;
     const size_t bpp = ie_format_bpp(fmt), W = (size_t)(x1 - x0);
     /* The view has 8 bits, so more than that has to be made again. */
-    const bool again = whole_picture && fmt != IE_FMT_RGBA8 && d->fmt != IE_FMT_RGBA8;
+    const bool again = whole_picture &&
+                       ((fmt != IE_FMT_RGBA8 && d->fmt != IE_FMT_RGBA8) || !doc_plain_view(d, d->channel));
     ie_tile *own = again ? ie_tile_new(fmt) : NULL;
     if (again && !own) return NULL;
     uint8_t *out = (uint8_t *)calloc(W * (size_t)(y1 - y0), bpp);

@@ -98,8 +98,10 @@ layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font
                         if (s[x2] > o[x2]) o[x2] = s[x2];
                 }
             }
+            uint8_t ink[3];
+            doc_rgb_in(d, IE_CH_COLOUR, ink, t->rgb);
             for (size_t i = 0; ok && i < (size_t)w * (size_t)h; i++) {
-                memcpy(rgba + i * 4, t->rgb, 3);
+                memcpy(rgba + i * 4, ink, 3);
                 rgba[i * 4 + 3] = cov[i];
             }
             ok = ok && doc_px_fill(d, px, x0, y0, (int)w, (int)h, IE_FMT_RGBA8, rgba);

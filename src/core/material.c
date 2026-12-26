@@ -219,6 +219,15 @@ bool ie_material_has_channel(const ie_doc *d, ie_channel ch) {
 static void flatten_tile(ie_doc *d, ie_channel ch, int tx, int ty, ie_format fmt, void *out) {
     if (!d->list.count || !doc_compose(d, 0, d->list.count, ie_key(0, tx, ty), true, ch, ch != IE_CH_COLOUR, fmt, out))
         memset(out, 0, IE_TILE_PIXELS * ie_format_bpp(fmt));
+    else if (doc_managed(d, ch)) { /* textures are sRGB for everyone */
+        const size_t row = IE_TILE_SIZE * ie_format_bpp(fmt);
+        float line[IE_TILE_SIZE * 4];
+        for (int y = 0; y < IE_TILE_SIZE; y++) {
+            uint8_t *o = (uint8_t *)out + (size_t)y * row;
+            memcpy(line, o, row);
+            doc_out_srgb(d, ch, fmt, o, fmt, line, IE_TILE_SIZE, 0, y);
+        }
+    }
 }
 
 ie_material *ie_material_new(const ie_doc *d, int max_side) {
