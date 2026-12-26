@@ -762,6 +762,15 @@ void ed_release(Editor *e) {
     let_go(e);
 }
 
+static void toggle_clip(Editor *e) {
+    ie_doc *d = e->h.doc;
+    const int a = ie_doc_active(d);
+    ed_settle(e);
+    if (ie_doc_layer(d, a)->clip) ie_doc_set_clip(d, a, false);
+    else if (!ie_doc_can_clip(d, a)) say(e, "There is no layer below that this one can be clipped to.");
+    else ie_doc_set_clip(d, a, true);
+}
+
 bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
     const bool cmd = (k->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0, shift = (k->mod & SDL_KMOD_SHIFT) != 0;
     ie_doc *d = e->h.doc;
@@ -778,7 +787,7 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
         case SDLK_X: copy(e, false, true); return true;
         case SDLK_V: paste(e); return true;
         case SDLK_J: ed_settle(e); if (!ie_doc_layer_from_selected(d, shift)) say(e, "There is nothing to copy here."); return true;
-        case SDLK_G: ed_settle(e); if (shift) ie_doc_ungroup(d, ie_doc_active(d)); else ie_doc_group_layer(d, ie_doc_active(d), "Group"); return true;
+        case SDLK_G: ed_settle(e); if (k->mod & SDL_KMOD_ALT) toggle_clip(e); else if (shift) ie_doc_ungroup(d, ie_doc_active(d)); else ie_doc_group_layer(d, ie_doc_active(d), "Group"); return true;
         default: return false;
         }
     }
@@ -869,6 +878,7 @@ void ed_layer_menu(Editor *e) {
     if (ImGui::MenuItem("Group", KEY_CTRL "+G")) { ed_settle(e); ie_doc_group_layer(d, a, "Group"); }
     if (ImGui::MenuItem("Ungroup", KEY_CTRL "+Shift+G", false, full)) { ed_settle(e); ie_doc_ungroup(d, a); }
     if (ImGui::MenuItem("Merge group", NULL, false, full)) { ed_settle(e); if (!ie_doc_merge_group(d, a)) say(e, "This group holds several texture channels."); }
+    if (ImGui::MenuItem("Clip to layer below", KEY_CTRL "+Alt+G", ie_doc_layer(d, a)->clip, ie_doc_layer(d, a)->clip || ie_doc_can_clip(d, a))) toggle_clip(e);
     if (ImGui::BeginMenu("New adjustment")) { adjustment_items(e); ImGui::EndMenu(); }
     if (ImGui::BeginMenu("Mask")) { mask_items(e); ImGui::EndMenu(); }
     if (ImGui::MenuItem("Turn text into pixels", NULL, false, kind == IE_LAYER_TEXT)) { ed_settle(e); ie_doc_rasterize(d, a); }
@@ -922,6 +932,14 @@ void ed_image_menu(Editor *e) {
     ImGui::EndDisabled();
     if (endless(e)) ImGui::TextDisabled("An infinite canvas has no size or edges.");
     ImGui::Separator();
+    if (ImGui::BeginMenu("Blend layers in")) {
+        const bool srgb = ie_doc_srgb_blending(d);
+        if (ImGui::MenuItem("sRGB values", NULL, srgb)) { ed_settle(e); ie_doc_set_srgb_blending(d, true); }
+        ImGui::SetItemTooltip("As most other editors do. Middle grey is neutral in Overlay, Soft light and the like.");
+        if (ImGui::MenuItem("Linear light", NULL, !srgb)) { ed_settle(e); ie_doc_set_srgb_blending(d, false); }
+        ImGui::SetItemTooltip("As real light mixes. Soft edges between strong colours look cleaner.");
+        ImGui::EndMenu();
+    }
     if (ImGui::MenuItem("Flatten image")) { ed_settle(e); if (!ie_doc_flatten_layers(d)) say(e, "The image could not be flattened: out of memory."); }
 }
 
@@ -1207,21 +1225,45 @@ void ed_layer_panel(Editor *e) {
         ie_layer_props p = *ie_doc_layer(d, a);
         if (ImGui::Checkbox("Blend with layers below", &p.pass_through)) { ed_settle(e); ie_doc_set_props(d, a, &p, "Group blending"); }
     }
-    const float gap = ImGui::GetStyle().ItemSpacing.x, bw = (ImGui::GetContentRegionAvail().x - gap * 2) / 3;
+    const float gap = ImGui::GetStyle().ItemSpacing.x, bw = (ImGui::GetContentRegionAvail().x - gap * 3) / 4;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x * 0.5f, ImGui::GetStyle().FramePadding.y));
     if (ImGui::Button("Group", ImVec2(bw, 0))) { ed_settle(e); ie_doc_add_group(d, "Group"); }
     ImGui::SetItemTooltip("Add an empty group. " KEY_CTRL "+G puts the active layer into a new one.");
+    ImGui::SameLine();
+    const bool clip = ie_doc_layer(d, a)->clip;
+    ImGui::BeginDisabled(!clip && !ie_doc_can_clip(d, a));
+    if (clip) theme_push_choice(true);
+    if (ImGui::Button("Clip", ImVec2(bw, 0))) toggle_clip(e);
+    if (clip) theme_pop_choice();
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Show this layer only where the layer below has pixels. Press again to release it.");
     ImGui::SameLine();
     if (ImGui::Button("Mask", ImVec2(bw, 0))) ImGui::OpenPopup("mask");
     ImGui::SameLine();
     if (ImGui::Button("Adjust", ImVec2(bw, 0))) ImGui::OpenPopup("adjust");
     ImGui::SetItemTooltip("Add an adjustment layer. With a selection it starts out limited to it.");
+    ImGui::PopStyleVar();
     if (ImGui::BeginPopup("mask")) { mask_items(e); ImGui::EndPopup(); }
     if (ImGui::BeginPopup("adjust")) { adjustment_items(e); ImGui::EndPopup(); }
 }
 
+/* Children stand further right than their group, clipped layers than their base. */
+static float row_indent(const ie_doc *d, int i) {
+    return ((float)ie_doc_layer_depth(d, i) + (ie_doc_clip_base(d, i) >= 0 ? 1.0f : 0.0f)) * ImGui::GetFontSize() * 0.9f;
+}
+
 void ed_row_begin(Editor *e, int i) {
-    const int depth = ie_doc_layer_depth(e->h.doc, i);
-    if (depth) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (float)depth * ImGui::GetFontSize() * 0.9f);
+    const float indent = row_indent(e->h.doc, i), em = ImGui::GetFontSize();
+    if (indent > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+    if (ie_doc_clip_base(e->h.doc, i) < 0) return;
+    /* A small arrow down to the layer it is clipped to. */
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float x = at.x - em * 0.5f, y = at.y + ImGui::GetFrameHeight() * 0.5f, s = em * 0.22f, line = SDL_max(1.0f, em * 0.09f);
+    const ImU32 col = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const ImVec2 bend[3] = { ImVec2(x + s * 1.4f, y - s * 1.2f), ImVec2(x, y - s * 1.2f), ImVec2(x, y + s * 1.6f) };
+    const ImVec2 tip[3] = { ImVec2(x - s, y + s * 0.6f), ImVec2(x, y + s * 1.6f), ImVec2(x + s, y + s * 0.6f) };
+    ImGui::GetWindowDrawList()->AddPolyline(bend, 3, col, line);
+    ImGui::GetWindowDrawList()->AddPolyline(tip, 3, col, line);
 }
 
 void ed_row_end(Editor *e, int i) {
@@ -1231,7 +1273,7 @@ void ed_row_end(Editor *e, int i) {
     const bool mask = ie_doc_has_mask(d, i);
     const float em = ImGui::GetFontSize(), right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
     const float kx = right - (mask ? em * 1.8f : 0) - ImGui::CalcTextSize(KIND[kind]).x;
-    const float name_end = ImGui::GetCursorPosX() + (float)ie_doc_layer_depth(d, i) * em * 0.9f + ImGui::GetFrameHeightWithSpacing() +
+    const float name_end = ImGui::GetCursorPosX() + row_indent(d, i) + ImGui::GetFrameHeightWithSpacing() +
                            ImGui::CalcTextSize(ie_doc_layer(d, i)->name).x + em * 0.5f;
     if (kind != IE_LAYER_RASTER && name_end < kx) {   /* a long name goes first */
         ImGui::SameLine(kx);

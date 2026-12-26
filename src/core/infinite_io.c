@@ -1,16 +1,18 @@
 /* SPDX-License-Identifier: MIT */
 /* The .iem file: an infinite document. All numbers are little endian.
  *
- *   8 bytes  magic, u32 format version (1 or 2), u32 CRC-32 of everything after it
+ *   8 bytes  magic, u32 format version (1 to 3), u32 CRC-32 of everything after it
  *   u32 node count, i32 level of node 0, u32 start node (level 0)
  *   u32 view node, 3 x f64 x and y of the view's middle and zoom, 4 bytes paper colour (RGBA)
  *   u32 layer count, u32 active layer
+ *   only in version 3: u8 bits per channel (8), u8 flags (1 = layers are
+ *     blended as plain sRGB values, not in linear light)
  *   per node but the first: u32 parent (an earlier node), u8 quadrant
  *   per layer, bottom first: u16 name length, name (UTF-8), u32 opacity in
  *     millionths, u8 visible, u8 blend mode (ie_blend), u32 tile count
  *     per tile: u32 node, u32 size, zlib stream of 256 x 256 RGBA8 pixels
- *     only in version 2: u8 kind (ie_layer_kind), u8 depth, u8 flags (1 has a
- *       mask, 2 the mask is off, 4 pass through), then
+ *     from version 2 on: u8 kind (ie_layer_kind), u8 depth, u8 flags (1 has a
+ *       mask, 2 the mask is off, 4 pass through, 8 clipped, only in version 3), then
  *       adjustment: u32 type, 5 x f32, u32 point count, 8 x f32 x, 8 x f32 y
  *       text: u32 node that x and y count from, 2 x f64 x and y, f32 size,
  *         f32 line distance, u32 align, 3 bytes colour, u16 length and font
@@ -19,8 +21,8 @@
  *         with 256 x 256 bytes that say how much is hidden
  *
  * Node 0 is the coarsest one. Only nodes that lead to a tile, the view or the
- * start are written. Version 1 is written when no layer needs version 2, so
- * that older versions of the editor can open the file. */
+ * start are written. The lowest version that can hold everything is
+ * written, so that older versions of the editor can open the file. */
 #include "infinite.h"
 #include "infinite_io.h"
 #include "deflate.h"
@@ -35,7 +37,8 @@
 
 static const char MAGIC[8] = { 'I', 'E', 'M', 'D', 'O', 'C', 0x1A, '\n' };
 
-enum { HAS_MASK = 1, MASK_OFF = 2, PASS_THROUGH = 4 };
+enum { HAS_MASK = 1, MASK_OFF = 2, PASS_THROUGH = 4, CLIPPED = 8 };
+enum { SRGB_BLENDING = 1 };
 
 static size_t tile_bytes(const ie_tile_store *s) { return IE_TILE_PIXELS * (size_t)ie_format_bpp(ie_tile_store_format(s)); }
 
@@ -90,7 +93,8 @@ static void put_extra(save *s, const layer_item *it) {
     ie_buf *b = s->out;
     put(b, (uint32_t)it->kind, 1);
     put(b, (uint32_t)it->depth, 1);
-    put(b, (it->mask ? HAS_MASK : 0u) | (it->props.mask_off ? MASK_OFF : 0u) | (it->props.pass_through ? PASS_THROUGH : 0u), 1);
+    put(b, (it->mask ? HAS_MASK : 0u) | (it->props.mask_off ? MASK_OFF : 0u) | (it->props.pass_through ? PASS_THROUGH : 0u) |
+           (it->props.clip ? CLIPPED : 0u), 1);
     if (it->kind == IE_LAYER_ADJUST) {
         const ie_adjust *a = &it->props.adjust;
         put(b, (uint32_t)a->type, 4);
@@ -132,6 +136,7 @@ bool iem_encode(const ie_doc *d, ie_buf *out) {
         if (it->text) need(&s, it->text->node);
         plain = plain && item_plain(it);
     }
+    const int version = d->srgb_mix || doc_has_clips(d) ? 3 : plain ? 1 : 2;
     /* Breadth first from the root, so that parents come before children. */
     int32_t count = 0;
     order[count++] = sp->root;
@@ -146,7 +151,7 @@ bool iem_encode(const ie_doc *d, ie_buf *out) {
 
     const size_t start = out->len;
     ie_buf_append(out, MAGIC, 8);
-    put(out, plain ? 1 : 2, 4);
+    put(out, (uint32_t)version, 4);
     put(out, 0, 4);                      /* CRC, filled in below */
     put(out, (uint32_t)count, 4);
     put(out, (uint32_t)sp->v[sp->root].level, 4);
@@ -158,6 +163,7 @@ bool iem_encode(const ie_doc *d, ie_buf *out) {
     ie_buf_append(out, d->paper, 4);
     put(out, (uint32_t)d->list.count, 4);
     put(out, (uint32_t)(d->list.active < 0 ? 0 : d->list.active), 4);
+    if (version >= 3) { put(out, 8, 1); put(out, d->srgb_mix ? SRGB_BLENDING : 0, 1); }
     for (int32_t i = 1; i < count; i++) {
         put(out, (uint32_t)(s.index[sp->v[order[i]].parent] - 1), 4);
         put(out, sp->v[order[i]].q, 1);
@@ -169,7 +175,7 @@ bool iem_encode(const ie_doc *d, ie_buf *out) {
         put(out, it->props.visible, 1);
         put(out, (uint32_t)it->props.blend, 1);
         put_tiles(&s, it->px->store);
-        if (!plain) put_extra(&s, it);
+        if (version >= 2) put_extra(&s, it);
     }
     free(s.index);
     free(order);
@@ -230,7 +236,7 @@ static const char *get_tiles(reader *r, const ie_space *sp, uint32_t nodes, ie_t
 }
 
 /* What version 2 adds to the layer that was just loaded. */
-static const char *get_extra(reader *r, ie_doc *d, uint32_t nodes) {
+static const char *get_extra(reader *r, ie_doc *d, uint32_t nodes, uint32_t version) {
     layer_item *it = &d->list.items[d->list.count - 1];
     const uint32_t kind = (uint32_t)get(r, 1), depth = (uint32_t)get(r, 1), flags = (uint32_t)get(r, 1);
     if (r->bad || kind > IE_LAYER_TEXT || depth > IE_DOC_MAX_DEPTH) return DAMAGED;
@@ -240,6 +246,7 @@ static const char *get_extra(reader *r, ie_doc *d, uint32_t nodes) {
     it->depth = (int)depth;
     it->props.mask_off = (flags & MASK_OFF) != 0;
     it->props.pass_through = (flags & PASS_THROUGH) != 0;
+    it->props.clip = version >= 3 && (flags & CLIPPED) != 0;
     if (kind == IE_LAYER_ADJUST) {
         ie_adjust a;
         a.type = (int32_t)(uint32_t)get(r, 4);
@@ -284,7 +291,8 @@ static const char *get_extra(reader *r, ie_doc *d, uint32_t nodes) {
 ie_doc *iem_decode(const uint8_t *data, size_t len, bool *simplified, char *err, size_t errlen) {
     reader r = { data + 8, data + len, false };
     const uint32_t version = (uint32_t)get(&r, 4);
-    if (version != 1 && version != 2) return fail(NULL, err, errlen, "This project was made by a newer version of the editor.");
+    static const char NEWER[] = "This project was made by a newer version of the editor.";
+    if (version < 1 || version > 3) return fail(NULL, err, errlen, NEWER);
     if (get(&r, 4) != ie_io_crc32(data + 16, len - 16)) return fail(NULL, err, errlen, DAMAGED);
     const uint32_t nodes = (uint32_t)get(&r, 4);
     const int32_t root_level = (int32_t)(uint32_t)get(&r, 4);
@@ -294,12 +302,15 @@ ie_doc *iem_decode(const uint8_t *data, size_t len, bool *simplified, char *err,
     v.x = get_f64(&r); v.y = get_f64(&r); v.zoom = get_f64(&r);
     const uint8_t *paper = take(&r, 4);
     const uint32_t layers = (uint32_t)get(&r, 4), active = (uint32_t)get(&r, 4);
+    const uint32_t bits = version >= 3 ? (uint32_t)get(&r, 1) : 8, how = version >= 3 ? (uint32_t)get(&r, 1) : 0;
     if (r.bad || nodes < 1 || nodes > INT32_MAX || (nodes - 1) > (size_t)(r.end - r.p) / 5 || home >= nodes || cam >= nodes ||
         layers < 1 || layers > IE_DOC_MAX_LAYERS || active >= layers ||
         !(v.zoom > 0.5 && v.zoom <= 1.0) || !(fabs(v.x) < 1e6) || !(fabs(v.y) < 1e6))
         return fail(NULL, err, errlen, DAMAGED);
+    if (bits != 8) return fail(NULL, err, errlen, NEWER);
     ie_doc *d = ie_doc_new_infinite(paper);
     if (!d) return fail(NULL, err, errlen, MEMORY);
+    d->srgb_mix = (how & SRGB_BLENDING) != 0;
     ie_space *sp = d->space;
     sp->v[0].level = root_level;
     for (uint32_t i = 1; i < nodes; i++) {
@@ -325,7 +336,7 @@ ie_doc *iem_decode(const uint8_t *data, size_t len, bool *simplified, char *err,
         const char *why = s ? get_tiles(&r, sp, nodes, s) : MEMORY;
         if (!why && !doc_push_layer(d, &p, s)) why = MEMORY;
         if (why) { ie_tile_store_free(s); return fail(d, err, errlen, why); }
-        if (version == 2 && (why = get_extra(&r, d, nodes)) != NULL) return fail(d, err, errlen, why);
+        if (version >= 2 && (why = get_extra(&r, d, nodes, version)) != NULL) return fail(d, err, errlen, why);
     }
     if (d->list.items[d->list.count - 1].depth) return fail(d, err, errlen, DAMAGED);
     doc_invalidate_all(d);

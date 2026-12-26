@@ -25,22 +25,25 @@ WebP, GIF, TGA and `.iem` files do not hold it.
 ## PSD
 
 Kept in both directions: layers, groups, layer masks, names, opacity,
-visibility, the blend modes the editor has, and levels, curves, invert,
+visibility, clipping, all blend modes that Photoshop has, and levels, curves, invert,
 threshold and posterize adjustments. Hue/saturation is kept too; brightness and
 contrast is written as a curve with the same effect.
 
 When opening:
 
-- Text, smart objects and shapes become pixels. Layer effects, other blend modes
-  and other adjustments are left out.
-- Clipped layers get a mask with the same effect.
+- Text, smart objects and shapes become pixels. Layer effects and other
+  adjustments are left out.
+- Layers are blended as sRGB values, as in Photoshop. If linear light matches the
+  picture in the file better, that is used instead.
 - When the result looks different from the picture saved in the file, that
   picture is added as a hidden top layer named "Original look".
 
-When saving, text layers become pixels. Use `.ora` to keep them as text.
+When saving, text layers become pixels. Use `.ora` to keep them as text. The
+editor's own blend modes (Soft darken, Soft lighten, Exposure, Local contrast,
+Shade, Tint and Tone) are written as the most similar mode that PSD has.
 
-Layers are blended in linear light, so soft edges and see-through layers can
-look slightly different in a program that blends otherwise.
+Images set to **Image > Blend layers in > Linear light** can look different in
+other programs, which blend sRGB values.
 
 ## TIFF
 

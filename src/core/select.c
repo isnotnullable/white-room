@@ -708,7 +708,8 @@ uint8_t *ie_doc_copy_selected(ie_doc *d, bool whole_picture, int *x, int *y, int
 
 bool ie_doc_layer_from_selected(ie_doc *d, bool cut) {
     int x, y, w, h;
-    const int a = d->list.active;
+    const int a = d->list.active, base = ie_doc_clip_base(d, a);
+    const int at = a < 0 ? 0 : doc_clip_top(d, base < 0 ? a : base) + 1;     /* above what is clipped */
     if (a < 0 || (cut && d->list.items[a].kind != IE_LAYER_RASTER)) return false;
     if (d->space) {                                  /* with all detail, not just what this level shows */
         layer_px *from = d->list.items[a].px, *all = NULL, *rest = NULL;
@@ -723,8 +724,8 @@ bool ie_doc_layer_from_selected(ie_doc *d, bool cut) {
         layer_item it = doc_item_new(px, IE_LAYER_RASTER, cut ? "Cut" : "Copy");
         it.depth = d->list.items[a].depth;
         if (cut) { doc_px_unref(from); d->list.items[a].px = rest; }
-        if (!doc_list_insert(&d->list, a + 1, &it)) { doc_px_unref(px); return doc_edit_abort(d); }
-        d->list.active = a + 1;
+        if (!doc_list_insert(&d->list, at, &it)) { doc_px_unref(px); return doc_edit_abort(d); }
+        d->list.active = at;
         d->edit_mask = false;
         doc_invalidate_all(d);
         return doc_edit_commit(d);
@@ -738,9 +739,9 @@ bool ie_doc_layer_from_selected(ie_doc *d, bool cut) {
     layer_item it = doc_item_new(px, IE_LAYER_RASTER, cut ? "Cut" : "Copy");
     it.depth = d->list.items[a].depth;
     if (cut && !clear_px(d, d->list.items[a].px, false)) { doc_px_unref(px); return doc_edit_abort(d); }
-    if (!doc_list_insert(&d->list, a + 1, &it)) { doc_px_unref(px); return doc_edit_abort(d); }
-    d->list.active = a + 1;
+    if (!doc_list_insert(&d->list, at, &it)) { doc_px_unref(px); return doc_edit_abort(d); }
+    d->list.active = at;
     d->edit_mask = false;
-    doc_invalidate_entry(d, a + 1);
+    doc_invalidate_entry(d, at);
     return doc_edit_commit(d);
 }
