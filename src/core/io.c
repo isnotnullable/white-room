@@ -574,6 +574,7 @@ typedef struct tag {
     bool wrap, pass_through, has_adjust, has_text, mask_off, local_only, clip, srgb_blending, own;
     const char *recipe, *recipe_end; /* still escaped */
     const char *shape, *shape_end;
+    const char *rich, *rich_end; /* the rest of a text, still escaped */
     char mask[64];
     long mask_x, mask_y;
     ie_adjust adjust;
@@ -884,6 +885,9 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
         else if (KEY("iem:text")) {
             unescape(t->text.text, sizeof t->text.text, v, p);
             t->has_text = true;
+        } else if (KEY("iem:text-rich")) {
+            t->rich = v;
+            t->rich_end = p;
         } else if (KEY("iem:font"))
             unescape(t->text.font, sizeof t->text.font, v, p);
         else if (KEY("iem:text-x"))
@@ -1097,6 +1101,13 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         }
         /* Other programs do not say it for the whole. */
         const bool finer = ie_format_bpp(fmt) > ie_format_bpp(ie_doc_format(d));
+        if (t.has_text && t.rich) {
+            const size_t cap = (size_t)(t.rich_end - t.rich) + 1;
+            char *rich = (char *)malloc(cap);
+            if (rich) unescape(rich, cap, t.rich, t.rich_end);
+            if (!rich || !ie_text_read(rich, &t.text)) *simplified = true; /* damaged: plain text */
+            free(rich);
+        }
         const bool ok = (!finer || ie_doc_load_format(d, fmt)) &&
                         ie_doc_load_entry_px(d, kind, refs[i].depth, &props, (int)x, (int)y, w, h, fmt, px) &&
                         (!t.has_text || ie_doc_load_text(d, &t.text));
@@ -1646,6 +1657,13 @@ static void own_attributes(ie_buf *b, const ie_doc *d, int i) {
         snprintf(s, sizeof s, "\" iem:text-align=\"%d\" iem:text-colour=\"%d\"", (int)t->align,
                  t->rgb[0] << 16 | t->rgb[1] << 8 | t->rgb[2]);
         buf_str(b, s);
+        char *rich = ie_text_write(t, &b->failed);
+        if (rich) {
+            buf_str(b, " iem:text-rich=\"");
+            xml_escape(b, rich);
+            buf_str(b, "\"");
+            free(rich);
+        }
     }
 }
 

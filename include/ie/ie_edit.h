@@ -3,6 +3,7 @@
 #define IE_EDIT_H
 
 #include "ie_doc.h"
+#include "ie_text.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -183,21 +184,21 @@ typedef enum ie_turn { IE_TURN_LEFT = 0, IE_TURN_RIGHT, IE_TURN_HALF, IE_FLIP_X,
 bool ie_doc_turn_image(ie_doc *d, ie_turn t);
 
 /* ---- text ---- */
-#define IE_TEXT_MAX 2048
-typedef struct ie_text {
-    char text[IE_TEXT_MAX]; /* UTF-8, lines separated by \n */
-    char font[256];         /* a name, for finding the font again */
-    double x, y;            /* anchor: start of the first baseline */
-    float size;             /* pixels per em */
-    float line;             /* line distance, 1 = the font's own */
-    int32_t align;          /* 0 left, 1 centre, 2 right of the anchor */
-    uint8_t rgb[3];
-} ie_text;
+/* ie_text is in ie_text.h. */
 const ie_text *ie_doc_text(const ie_doc *d, int i); /* NULL for other layers */
 /* Show the text on layer i, or on a new layer above the active one when i < 0.
  * Works like ie_doc_preview_props: call it on each keystroke and end with
  * ie_doc_commit_preview. `font` is a TrueType or OpenType file. */
 bool ie_doc_preview_text(ie_doc *d, int i, const ie_text *t, const uint8_t *font, size_t font_len, int font_index);
+/* The same for a text with several fonts: fonts[k] is for font k of the text
+ * (see ie_text_style). A font that is missing or unreadable is drawn with
+ * fonts[0]. */
+typedef struct ie_font_data {
+    const uint8_t *data;
+    size_t len;
+    int index;
+} ie_font_data;
+bool ie_doc_preview_text_fonts(ie_doc *d, int i, const ie_text *t, const ie_font_data *fonts, int nfonts);
 bool ie_doc_load_text(ie_doc *d, const ie_text *t); /* for loaders: mark the top entry */
 bool ie_font_ok(const uint8_t *font, size_t len, int index);
 

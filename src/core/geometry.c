@@ -605,16 +605,56 @@ static bool sane_map(const mapping *map, const doc_rect *box) {
     return x0 > -far && y0 > -far && x1 < far && y1 < far && (x1 - x0) * (y1 - y0) <= 2.0 * IE_DOC_MAX_PIXELS;
 }
 
-/* Can the text object follow the matrix? Only moves and even scaling. */
+/* Can the text object follow the matrix? Straight text follows any that keeps
+ * an area; text on a path only what keeps the path's shape. */
 static layer_text *move_text(const layer_text *t, const double m[6]) {
-    if (fabs(m[1]) > 1e-9 || fabs(m[3]) > 1e-9 || !(m[0] > 0) || fabs(m[0] - m[4]) > 1e-3 * m[0]) return NULL;
+    const double det = m[0] * m[4] - m[1] * m[3];
+    if (!(fabs(det) > 1e-9)) return NULL;
+    const bool even = fabs(m[1]) <= 1e-9 && fabs(m[3]) <= 1e-9 && m[0] > 0 && fabs(m[0] - m[4]) <= 1e-3 * m[0];
+    const bool similar = det > 0 && fabs(m[0] - m[4]) <= 1e-6 * sqrt(det) && fabs(m[1] + m[3]) <= 1e-6 * sqrt(det);
+    if (t->t.path_n && !even && !similar) return NULL;
     layer_text *n = (layer_text *)malloc(sizeof *n);
     if (!n) return NULL;
     *n = *t;
     n->refs = 1;
-    n->t.x = m[0] * t->t.x + m[2];
-    n->t.y = m[4] * t->t.y + m[5];
-    n->t.size = (float)(t->t.size * m[0]);
+    ie_text *o = &n->t;
+    o->x = m[0] * t->t.x + m[1] * t->t.y + m[2];
+    o->y = m[3] * t->t.x + m[4] * t->t.y + m[5];
+    if (even || t->t.path_n) { /* the sizes can say it */
+        const float k = (float)(even ? m[0] : sqrt(det));
+        o->size *= k;
+        o->spacing = t->t.spacing; /* counts in ems */
+        o->baseline *= k;
+        o->paragraph *= k;
+        o->box_w *= k;
+        o->box_h *= k;
+        o->path_offset *= k;
+        for (int i = 0; i < o->nruns; i++) {
+            o->runs[i].style.size *= k;
+            o->runs[i].style.baseline *= k;
+        }
+        for (int i = 0; i < o->path_n; i++) {
+            ie_anchor *a = &o->path[i];
+            double *p[3] = { &a->x, &a->in_x, &a->out_x };
+            for (int j = 0; j < 3; j++) { /* each x is followed by its y */
+                const double x = p[j][0], y = p[j][1];
+                p[j][0] = m[0] * x + m[1] * y + m[2];
+                p[j][1] = m[3] * x + m[4] * y + m[5];
+            }
+        }
+        return n;
+    }
+    const bool plain = !o->m[0] && !o->m[1] && !o->m[2] && !o->m[3];
+    const double a = plain ? 1 : o->m[0], b = plain ? 0 : o->m[1], c = plain ? 0 : o->m[2], d = plain ? 1 : o->m[3];
+    o->m[0] = (float)(m[0] * a + m[1] * c);
+    o->m[1] = (float)(m[0] * b + m[1] * d);
+    o->m[2] = (float)(m[3] * a + m[4] * c);
+    o->m[3] = (float)(m[3] * b + m[4] * d);
+    for (int i = 0; i < 4; i++)
+        if (!(fabsf(o->m[i]) < 1000.0f)) {
+            free(n);
+            return NULL;
+        }
     return n;
 }
 

@@ -75,6 +75,19 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
 10. Draw a gradient (D) and write text (X). Click a text again to change it. The font list shows each
    name in its own font. Point at one to see all its characters, and turn the
    mouse wheel with Shift held for the next page.
+    - Drag instead of clicking to write in a box that wraps the words. Drag its
+      corner to resize it. Align can justify the lines of a box.
+    - Select part of the text in the field to give it its own font, size,
+      colour, bold, italic, underline, strike out, letter spacing or height
+      above the line. Bold and italic are made from the font at hand; for a
+      font's own, choose that font.
+    - Click near the outline of a shape or pen path to write along it, or pick
+      the path under Path. Start moves the text along it.
+    - Text stays text when turned, skewed or mirrored. Text on a path also
+      follows moves, even scaling and turning.
+    - Not yet: typing and selecting directly on the image, vertical text, and
+      scripts that join or reorder letters. A path is copied into the text, so
+      changing the shape later does not move the text.
 11. Add an adjustment layer with Adjust: curves, levels, exposure, colour
    balance, vibrance, white balance, photo filter, black and white, channel
    mixer, selective colour, gradient map and others. With a selection it starts
