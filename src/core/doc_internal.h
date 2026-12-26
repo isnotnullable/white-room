@@ -356,7 +356,22 @@ void doc_sel_flat(const ie_doc *d, uint8_t *cov);
 typedef struct doc_rect {
     int64_t x0, y0, x1, y1;
 } doc_rect;
-bool doc_px_bounds(const layer_px *p, doc_rect *r);      /* exact; false when empty */
+bool doc_px_bounds(const layer_px *p, doc_rect *r); /* exact; false when empty */
+
+/* ---- resampling, geometry.c and warp.c ---- */
+/* n pixels from (x0, y) as floats (premultiplied linear light, or one value per
+ * pixel for A8), repeating the edge of `box` outside it. */
+void doc_px_fetch(const ie_tile_store *s, const doc_rect *box, int64_t x0, int64_t y, int n, float *out);
+/* Store a finished 256 x 256 tile of such floats, scaled by the coverage `k`. */
+bool doc_px_put(layer_px *out, int64_t tx, int64_t ty, const float *px, const float *k);
+/* The same in two steps, of which the first may run on several threads at once. */
+ie_tile *doc_px_tile(ie_format fmt, const float *px, const float *k, bool *ok);
+bool doc_px_place(layer_px *out, int64_t tx, int64_t ty, ie_tile *t);
+/* new = old * f + t along each axis. */
+layer_px *doc_px_scale(const layer_px *src, const doc_rect *box, double fx, double tx, double fy, double ty,
+                       ie_filter filter);
+/* The pixels of `box` in the new shape; a new, possibly empty, store. */
+layer_px *doc_px_warp(const layer_px *src, const ie_warp *w, ie_filter filter);
 bool doc_px_outside(const ie_doc *d, const layer_px *p); /* any pixel off the canvas? */
 
 /* effects_doc.c: the document drops the running preview of a filter. */

@@ -23,8 +23,14 @@ enum Drag {
     DRAG_LINE,
     DRAG_CROP,
     DRAG_CENTRE,
-    DRAG_PICK
+    DRAG_PICK,
+    DRAG_CORNER, /* a corner or side of a skewed or distorted box */
+    DRAG_POINT,  /* a control point of a warp */
+    DRAG_BEND    /* the warped picture itself */
 };
+/* What dragging does with the transform tool. */
+enum TMode { T_FREE, T_SKEW, T_DISTORT, T_PERSPECTIVE, T_WARP };
+enum { GRID = 32 }; /* cells along each side of a bent preview */
 enum Ask { ASK_NONE, ASK_IMAGE_SIZE, ASK_CANVAS_SIZE, ASK_GROW, ASK_SHRINK, ASK_FEATHER };
 
 struct Vec {
@@ -37,7 +43,11 @@ struct Session {
     bool on;
     double x0, y0, x1, y1;      /* the lifted pixels' box */
     double tx, ty, sx, sy, deg; /* scale, turn about the centre, move */
-    double unit;                /* moves go in steps of this: 1, or less when zoomed in further */
+    /* Before those, the box can take another shape: its corners (top left, top
+     * right, bottom right, bottom left), or a warp's control points once bent. */
+    double quad[4][2], mesh[16][2];
+    bool curved;
+    double unit; /* moves go in steps of this: 1, or less when zoomed in further */
     SDL_Texture *tex;
     float u, v; /* used part of the texture */
 };
@@ -59,8 +69,11 @@ struct Editor {
     int tolerance;
     bool connected, whole;
 
-    Session s, s0; /* now, and at the start of the drag */
-    int hx, hy;    /* dragged handle, -1..1 each */
+    Session s, s0;         /* now, and at the start of the drag */
+    int hx, hy;            /* dragged handle, -1..1 each */
+    TMode tmode, dmode;    /* chosen, and of the drag going on */
+    int point;             /* dragged corner 0..3, side 4..7 or control point 0..15 */
+    double bend_u, bend_v; /* where the warped picture was taken hold of */
     bool keep_ratio, nearest;
 
     bool crop_on, crop_cut;
@@ -298,6 +311,74 @@ static Vec apply(const double m[6], double x, double y) {
     return v;
 }
 
+static void box_corners(const Session *s, double q[4][2]) {
+    q[0][0] = q[3][0] = s->x0;
+    q[1][0] = q[2][0] = s->x1;
+    q[0][1] = q[1][1] = s->y0;
+    q[2][1] = q[3][1] = s->y1;
+}
+
+static bool session_distorted(const Session *s) {
+    double q[4][2];
+    box_corners(s, q);
+    if (s->curved) return true;
+    for (int i = 0; i < 4; i++)
+        if (s->quad[i][0] != q[i][0] || s->quad[i][1] != q[i][1]) return true;
+    return false;
+}
+
+/* The box with its new shape, before scale, turn and move. */
+static ie_warp session_shape(const Session *s) {
+    ie_warp w;
+    SDL_zero(w);
+    w.box[0] = s->x0;
+    w.box[1] = s->y0;
+    w.box[2] = s->x1;
+    w.box[3] = s->y1;
+    w.curved = s->curved;
+    SDL_memcpy(w.p, s->curved ? s->mesh : s->quad, s->curved ? sizeof s->mesh : sizeof s->quad);
+    return w;
+}
+
+/* The same as it ends up in the document. */
+static ie_warp session_warp(const Session *s) {
+    ie_warp w = session_shape(s);
+    double m[6];
+    session_matrix(s, m);
+    for (int i = 0; i < (w.curved ? 16 : 4); i++) {
+        const Vec v = apply(m, w.p[i][0], w.p[i][1]);
+        w.p[i][0] = v.x;
+        w.p[i][1] = v.y;
+    }
+    return w;
+}
+
+/* The control points of the shape as it is, bent or not yet. */
+static void session_mesh(const Session *s, double mesh[16][2]) {
+    const ie_warp w = session_shape(s);
+    for (int j = 0; j < 4; j++)
+        for (int i = 0; i < 4; i++) {
+            if (s->curved) {
+                mesh[j * 4 + i][0] = s->mesh[j * 4 + i][0];
+                mesh[j * 4 + i][1] = s->mesh[j * 4 + i][1];
+            } else
+                ie_warp_point(&w, i / 3.0, j / 3.0, &mesh[j * 4 + i][0], &mesh[j * 4 + i][1]);
+        }
+}
+
+/* The upright rectangle around the shape, which the free handles hold. */
+static void frame_box(const Session *s, double b[4]) {
+    const ie_warp w = session_shape(s);
+    b[0] = b[2] = w.p[0][0];
+    b[1] = b[3] = w.p[0][1];
+    for (int i = 1; i < (w.curved ? 16 : 4); i++) {
+        b[0] = SDL_min(b[0], w.p[i][0]);
+        b[1] = SDL_min(b[1], w.p[i][1]);
+        b[2] = SDL_max(b[2], w.p[i][0]);
+        b[3] = SDL_max(b[3], w.p[i][1]);
+    }
+}
+
 static bool session_begin(Editor *e, bool quiet) {
     if (e->s.on) return true;
     int x0, y0, x1, y1, w = 0, h = 0, k = 1;
@@ -334,23 +415,26 @@ static bool session_begin(Editor *e, bool quiet) {
     e->s.u = (float)(x1 - x0) / (float)(w * k);
     e->s.v = (float)(y1 - y0) / (float)(h * k);
     e->s.sx = e->s.sy = e->s.unit = 1;
+    box_corners(&e->s, e->s.quad);
     e->s.on = true;
     return true;
 }
 
 static bool session_changed(const Session *s) {
-    return s->tx != 0 || s->ty != 0 || s->sx != 1 || s->sy != 1 || s->deg != 0;
+    return s->tx != 0 || s->ty != 0 || s->sx != 1 || s->sy != 1 || s->deg != 0 || session_distorted(s);
 }
 
 static void session_end(Editor *e, bool apply_it) {
     if (!e->s.on) return;
     double m[6];
     session_matrix(&e->s, m);
-    const bool changed = session_changed(&e->s);
+    const bool changed = session_changed(&e->s), shaped = session_distorted(&e->s);
+    const ie_warp w = session_warp(&e->s);
+    const ie_filter f = e->nearest ? IE_FILTER_NEAREST : IE_FILTER_SMOOTH;
     e->s.on = false;
     drop_texture(e);
     ie_doc_lift_end(e->h.doc);
-    if (apply_it && changed && !ie_doc_transform(e->h.doc, m, e->nearest ? IE_FILTER_NEAREST : IE_FILTER_SMOOTH))
+    if (apply_it && changed && !(shaped ? ie_doc_warp(e->h.doc, &w, f) : ie_doc_transform(e->h.doc, m, f)))
         say(e, "The transform failed: the result is too large, too far away or has no area.");
     let_go(e);
 }
@@ -670,10 +754,10 @@ static bool find_handle(ImVec2 c, ImVec2 ax, ImVec2 ay, float x, float y, int *h
 }
 
 static void session_frame(const Editor *e, ImVec2 *c, ImVec2 *ax, ImVec2 *ay) {
-    double m[6];
+    double m[6], r[4];
     session_matrix(&e->s, m);
-    const Vec a = apply(m, e->s.x0, e->s.y0), b = apply(m, e->s.x1, e->s.y0), d = apply(m, e->s.x0, e->s.y1),
-              f = apply(m, e->s.x1, e->s.y1);
+    frame_box(&e->s, r);
+    const Vec a = apply(m, r[0], r[1]), b = apply(m, r[2], r[1]), d = apply(m, r[0], r[3]), f = apply(m, r[2], r[3]);
     const ImVec2 pa = to_win(e, a.x, a.y), pb = to_win(e, b.x, b.y), pd = to_win(e, d.x, d.y), pf = to_win(e, f.x, f.y);
     *c = ImVec2((pa.x + pf.x) / 2, (pa.y + pf.y) / 2);
     *ax = ImVec2((pb.x - pa.x) / 2, (pb.y - pa.y) / 2);
@@ -685,6 +769,214 @@ static void crop_frame(const Editor *e, ImVec2 *c, ImVec2 *ax, ImVec2 *ay) {
     *c = ImVec2((a.x + b.x) / 2, (a.y + b.y) / 2);
     *ax = ImVec2((b.x - a.x) / 2, 0);
     *ay = ImVec2(0, (b.y - a.y) / 2);
+}
+
+/* An infinite canvas takes only what stays a parallelogram. */
+static bool mode_ok(const Editor *e, TMode m) {
+    if (m == T_FREE) return true;
+    if (endless(e) && m != T_SKEW) return false;
+    return !e->s.on || !e->s.curved || m == T_WARP;
+}
+
+/* Where the corners and then the middles of the sides are on screen. */
+static void quad_points(const Editor *e, ImVec2 p[8]) {
+    const ie_warp w = session_warp(&e->s);
+    for (int i = 0; i < 4; i++) p[i] = to_win(e, w.p[i][0], w.p[i][1]);
+    for (int i = 0; i < 4; i++) p[4 + i] = ImVec2((p[i].x + p[(i + 1) % 4].x) / 2, (p[i].y + p[(i + 1) % 4].y) / 2);
+}
+
+static int point_at(const ImVec2 *p, int n, float x, float y) {
+    int best = -1;
+    float near = handle_size() + 3.0f;
+    for (int i = 0; i < n; i++)
+        if (dist(p[i], x, y) <= near) {
+            near = dist(p[i], x, y);
+            best = i;
+        }
+    return best;
+}
+
+static bool in_quad(const ImVec2 p[4], float x, float y) {
+    int sides = 0;
+    for (int i = 0; i < 4; i++) {
+        const ImVec2 a = p[i], b = p[(i + 1) % 4];
+        sides += (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x) > 0 ? 1 : -1;
+    }
+    return sides == 4 || sides == -4;
+}
+
+static ImVec2 shape_at(const Editor *e, const ie_warp *w, double u, double v) {
+    double x, y;
+    ie_warp_point(w, u, v, &x, &y);
+    return to_win(e, x, y);
+}
+
+/* The (u, v) of a warped picture under (x, y), if it is on it. */
+static bool warp_hit(const Editor *e, float x, float y, double *u, double *v) {
+    const ie_warp w = session_warp(&e->s);
+    float near = 1e30f, cell = 0;
+    for (int j = 0; j <= GRID; j++)
+        for (int i = 0; i <= GRID; i++) {
+            const ImVec2 p = shape_at(e, &w, (double)i / GRID, (double)j / GRID);
+            const float d = dist(p, x, y);
+            if (d >= near) continue;
+            near = d;
+            *u = (double)i / GRID;
+            *v = (double)j / GRID;
+            const ImVec2 q = shape_at(e, &w, (double)(i < GRID ? i + 1 : i - 1) / GRID,
+                                      (double)(j < GRID ? j + 1 : j - 1) / GRID);
+            cell = dist(p, q.x, q.y);
+        }
+    return near <= cell * 0.75f + 3.0f;
+}
+
+static void transform_press(Editor *e, float x, float y, SDL_Keymod mod) {
+    if (!session_begin(e, false)) return;
+    e->s0 = e->s;
+    TMode mode = mode_ok(e, e->tmode) ? e->tmode : T_FREE;
+    const bool ctrl = (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+    ImVec2 p[16];
+    quad_points(e, p);
+    /* With Ctrl the free handles distort; a side skews, and with Alt and Shift
+     * a corner changes the perspective. */
+    if (mode == T_FREE && ctrl && !e->s.curved) {
+        const int i = point_at(p, 8, x, y);
+        if (i >= 0) {
+            const bool both = (mod & SDL_KMOD_ALT) && (mod & SDL_KMOD_SHIFT);
+            const TMode m = i >= 4 ? T_SKEW : both ? T_PERSPECTIVE : T_DISTORT;
+            if (mode_ok(e, m)) mode = m;
+        }
+    }
+    e->dmode = mode;
+    if (mode == T_WARP) {
+        session_mesh(&e->s, e->s0.mesh);
+        double m[6];
+        session_matrix(&e->s, m);
+        for (int i = 0; i < 16; i++) {
+            const Vec v = apply(m, e->s0.mesh[i][0], e->s0.mesh[i][1]);
+            p[i] = to_win(e, v.x, v.y);
+        }
+        e->point = point_at(p, 16, x, y);
+        e->drag = e->point >= 0 ? DRAG_POINT : warp_hit(e, x, y, &e->bend_u, &e->bend_v) ? DRAG_BEND : DRAG_ROTATE;
+        return;
+    }
+    if (mode != T_FREE) {
+        e->point = point_at(p, 8, x, y);
+        /* Only whole sides keep a parallelogram. */
+        if (e->point >= 0 && (e->point >= 4 || !endless(e))) {
+            e->drag = DRAG_CORNER;
+            return;
+        }
+        e->drag = in_quad(p, x, y) ? DRAG_MOVE : DRAG_ROTATE;
+        return;
+    }
+    ImVec2 c, ax, ay;
+    session_frame(e, &c, &ax, &ay);
+    if (find_handle(c, ax, ay, x, y, &e->hx, &e->hy))
+        e->drag = DRAG_HANDLE;
+    else {
+        /* Inside the box: solve for the position along the two half axes. */
+        const float det = ax.x * ay.y - ax.y * ay.x, qx = x - c.x, qy = y - c.y;
+        const float u = det != 0 ? (qx * ay.y - qy * ay.x) / det : 2, v = det != 0 ? (ax.x * qy - ax.y * qx) / det : 2;
+        e->drag = SDL_fabsf(u) <= 1 && SDL_fabsf(v) <= 1 ? DRAG_MOVE : DRAG_ROTATE;
+    }
+}
+
+/* A way in the document as a way before scale and turn. */
+static Vec undo_way(const Session *s, double dx, double dy) {
+    double m[6];
+    session_matrix(s, m);
+    const double det = m[0] * m[4] - m[1] * m[3];
+    if (det == 0) return Vec{ 0, 0 };
+    return Vec{ (m[4] * dx - m[1] * dy) / det, (m[0] * dy - m[3] * dx) / det };
+}
+
+static void drag_corner(Editor *e, SDL_Keymod mod) {
+    const Session *s0 = &e->s0;
+    const ie_warp from = session_warp(s0);
+    double dx = e->to.x - e->from.x, dy = e->to.y - e->from.y;
+    if (mod & SDL_KMOD_SHIFT && e->dmode == T_DISTORT) {
+        if (SDL_fabs(dx) > SDL_fabs(dy))
+            dy = 0;
+        else
+            dx = 0;
+    }
+    dx = snap(dx, e->s.unit);
+    dy = snap(dy, e->s.unit);
+    double by[4][2] = { { 0 } };
+    const int i = e->point;
+    if (i >= 4) { /* a side: both its corners */
+        const int a = i - 4, b = (a + 1) % 4;
+        if (e->dmode != T_DISTORT) { /* slide it along itself */
+            const double lx = from.p[b][0] - from.p[a][0], ly = from.p[b][1] - from.p[a][1], l = lx * lx + ly * ly;
+            const double t = l > 0 ? (dx * lx + dy * ly) / l : 0;
+            dx = lx * t;
+            dy = ly * t;
+        }
+        by[a][0] = by[b][0] = dx;
+        by[a][1] = by[b][1] = dy;
+    } else if (e->dmode == T_DISTORT) {
+        by[i][0] = dx;
+        by[i][1] = dy;
+    } else { /* along whichever of the two sides the drag follows */
+        const int across = i ^ 1, down = 3 - i;
+        int n = across;
+        double best = -1, mx = 0, my = 0;
+        for (int k = 0; k < 2; k++) {
+            const int o = k ? down : across;
+            const double lx = from.p[o][0] - from.p[i][0], ly = from.p[o][1] - from.p[i][1],
+                         l = SDL_sqrt(lx * lx + ly * ly);
+            const double t = l > 0 ? (dx * lx + dy * ly) / (l * l) : 0;
+            if (SDL_fabs(t) * l <= best) continue;
+            best = SDL_fabs(t) * l;
+            n = o;
+            mx = lx * t;
+            my = ly * t;
+        }
+        by[i][0] = mx;
+        by[i][1] = my;
+        if (e->dmode == T_PERSPECTIVE) { /* the other end of that side mirrors it */
+            by[n][0] = -mx;
+            by[n][1] = -my;
+        }
+    }
+    Session next = e->s;
+    for (int k = 0; k < 4; k++) {
+        const Vec v = undo_way(s0, by[k][0], by[k][1]);
+        next.quad[k][0] = s0->quad[k][0] + v.x;
+        next.quad[k][1] = s0->quad[k][1] + v.y;
+    }
+    const ie_warp w = session_shape(&next);
+    if (ie_warp_valid(&w)) e->s = next; /* else the shape stays as it was */
+}
+
+static void drag_warp(Editor *e) {
+    const Session *s0 = &e->s0;
+    const Vec d = undo_way(s0, snap(e->to.x - e->from.x, e->s.unit), snap(e->to.y - e->from.y, e->s.unit));
+    double share[16] = { 0 };
+    if (e->drag == DRAG_POINT) {
+        const int i = e->point % 4, j = e->point / 4;
+        share[e->point] = 1;
+        if ((i == 0 || i == 3) && (j == 0 || j == 3)) { /* a corner takes its handles along */
+            const int ni = i ? 2 : 1, nj = j ? 2 : 1;
+            share[j * 4 + ni] = share[nj * 4 + i] = share[nj * 4 + ni] = 1;
+        }
+    } else { /* the smallest change that moves the held point by d */
+        const double u = e->bend_u, v = e->bend_v;
+        const double bu[4] = { (1 - u) * (1 - u) * (1 - u), 3 * (1 - u) * (1 - u) * u, 3 * (1 - u) * u * u, u * u * u };
+        const double bv[4] = { (1 - v) * (1 - v) * (1 - v), 3 * (1 - v) * (1 - v) * v, 3 * (1 - v) * v * v, v * v * v };
+        double sum = 0;
+        for (int k = 0; k < 16; k++) {
+            share[k] = bu[k % 4] * bv[k / 4];
+            sum += share[k] * share[k];
+        }
+        for (int k = 0; k < 16; k++) share[k] /= sum;
+    }
+    for (int k = 0; k < 16; k++) {
+        e->s.mesh[k][0] = s0->mesh[k][0] + d.x * share[k];
+        e->s.mesh[k][1] = s0->mesh[k][1] + d.y * share[k];
+    }
+    e->s.curved = true;
 }
 
 /* A position that was noted down while the frame was at another node. */
@@ -810,20 +1102,7 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
             e->drag = DRAG_MOVE;
         }
         break;
-    case ED_TRANSFORM:
-        if (!session_begin(e, false)) break;
-        e->s0 = e->s;
-        session_frame(e, &c, &ax, &ay);
-        if (find_handle(c, ax, ay, x, y, &e->hx, &e->hy))
-            e->drag = DRAG_HANDLE;
-        else {
-            /* Inside the box: solve for the position along the two half axes. */
-            const float det = ax.x * ay.y - ax.y * ay.x, qx = x - c.x, qy = y - c.y;
-            const float u = det != 0 ? (qx * ay.y - qy * ay.x) / det : 2,
-                        v = det != 0 ? (ax.x * qy - ax.y * qx) / det : 2;
-            e->drag = SDL_fabsf(u) <= 1 && SDL_fabsf(v) <= 1 ? DRAG_MOVE : DRAG_ROTATE;
-        }
-        break;
+    case ED_TRANSFORM: transform_press(e, x, y, mod); break;
     case ED_CROP:
         e->drag = DRAG_CROP;
         SDL_memcpy(e->crop0, e->crop, sizeof e->crop0);
@@ -861,7 +1140,10 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
 
 static void drag_handle(Editor *e, SDL_Keymod mod) {
     const Session *s0 = &e->s0;
-    const double w = s0->x1 - s0->x0, h = s0->y1 - s0->y0, cx = (s0->x0 + s0->x1) / 2, cy = (s0->y0 + s0->y1) / 2;
+    double r[4];
+    frame_box(s0, r);
+    const double w = r[2] - r[0], h = r[3] - r[1], cx = (s0->x0 + s0->x1) / 2, cy = (s0->y0 + s0->y1) / 2;
+    const double fx = (r[0] + r[2]) / 2, fy = (r[1] + r[3]) / 2;
     double c, n, m[6];
     session_axes(s0, &c, &n);
     session_matrix(s0, m);
@@ -870,7 +1152,8 @@ static void drag_handle(Editor *e, SDL_Keymod mod) {
         p.x = snap(p.x, e->s.unit);
         p.y = snap(p.y, e->s.unit);
     } /* straight boxes keep whole-pixel edges */
-    const Vec a = apply(m, cx - e->hx * w / 2, cy - e->hy * h / 2); /* the opposite handle stays put */
+    const double ox = fx - e->hx * w / 2, oy = fy - e->hy * h / 2;
+    const Vec a = apply(m, ox, oy); /* the opposite handle stays put */
     const double dx = p.x - a.x, dy = p.y - a.y;
     double sx = e->hx ? (dx * c + dy * n) * e->hx / w : s0->sx, sy = e->hy ? (dy * c - dx * n) * e->hy / h : s0->sy;
     if (e->hx && e->hy && (e->keep_ratio != ((mod & SDL_KMOD_SHIFT) != 0))) {
@@ -881,11 +1164,11 @@ static void drag_handle(Editor *e, SDL_Keymod mod) {
     const double least = e->s.unit;
     if (SDL_fabs(sx) * w < least) sx = (sx < 0 ? -least : least) / w;
     if (SDL_fabs(sy) * h < least) sy = (sy < 0 ? -least : least) / h;
-    const double lx = e->hx * w * sx / 2, ly = e->hy * h * sy / 2;
+    const double lx = (ox - cx) * sx, ly = (oy - cy) * sy;
     e->s.sx = sx;
     e->s.sy = sy;
-    e->s.tx = a.x + lx * c - ly * n - cx;
-    e->s.ty = a.y + lx * n + ly * c - cy;
+    e->s.tx = a.x - (lx * c - ly * n) - cx;
+    e->s.ty = a.y - (lx * n + ly * c) - cy;
 }
 
 void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
@@ -914,6 +1197,13 @@ void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
         break;
     case DRAG_HANDLE:
         if (e->far) drag_handle(e, mod);
+        break;
+    case DRAG_CORNER:
+        if (e->far) drag_corner(e, mod);
+        break;
+    case DRAG_POINT:
+    case DRAG_BEND:
+        if (e->far) drag_warp(e);
         break;
     case DRAG_ROTATE: {
         if (!e->far) break;
@@ -1456,6 +1746,31 @@ static void transform_options(Editor *e) {
         ImGui::TextWrapped("This layer has nothing to transform.");
         return;
     }
+    static const char *const MODES[] = { "Free", "Skew", "Distort", "Perspective", "Warp" };
+    static const char *const HINTS[] = {
+        "Drag a handle to scale, inside to move, outside to turn. With Ctrl a corner distorts and a side skews.",
+        "Drag a side to slant it, or a corner along one of its sides.", "Drag each corner or side anywhere.",
+        "Drag a corner along a side: the other end of that side mirrors it.",
+        "Drag a point, or the picture itself, to bend it."
+    };
+    if (!mode_ok(e, e->tmode)) e->tmode = T_FREE;
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    for (int i = 0; i < 5; i++) {
+        const float width = ImGui::CalcTextSize(MODES[i]).x + style.FramePadding.x * 2;
+        if (i && ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right) ImGui::SameLine();
+        const bool on = e->tmode == (TMode)i, ok = mode_ok(e, (TMode)i);
+        ImGui::BeginDisabled(!ok);
+        if (on) theme_push_choice(true);
+        if (ImGui::Button(MODES[i])) e->tmode = (TMode)i;
+        if (on) theme_pop_choice();
+        ImGui::EndDisabled();
+        if (!ok)
+            ImGui::SetItemTooltip("%s", endless(e) ? "Not on an infinite canvas yet" : "Apply or reset the warp first");
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", HINTS[e->tmode]);
+    ImGui::PopStyleColor();
     float pos[2] = { (float)s->tx, (float)s->ty }, size[2] = { (float)(s->sx * 100), (float)(s->sy * 100) },
           deg = (float)s->deg;
     if (ImGui::DragFloat2("Move", pos, 1.0f, -20000, 20000, "%.0f px")) {
@@ -1869,6 +2184,95 @@ static void handles(ImDrawList *dl, ImVec2 c, ImVec2 ax, ImVec2 ay) {
         }
 }
 
+/* The lifted pixels in their new shape. */
+static void preview(const Editor *e, ImDrawList *dl, const ie_warp *w) {
+    const bool flat = !w->curved && SDL_fabs(w->p[0][0] + w->p[2][0] - w->p[1][0] - w->p[3][0]) < 1e-6 &&
+                      SDL_fabs(w->p[0][1] + w->p[2][1] - w->p[1][1] - w->p[3][1]) < 1e-6;
+    const int n = flat ? 1 : GRID;
+    dl->PushTexture((ImTextureID)(intptr_t)e->s.tex);
+    dl->PrimReserve(n * n * 6, (n + 1) * (n + 1));
+    const ImDrawIdx first = (ImDrawIdx)dl->_VtxCurrentIdx;
+    for (int j = 0; j <= n; j++)
+        for (int i = 0; i <= n; i++) {
+            const double u = (double)i / n, v = (double)j / n;
+            dl->PrimWriteVtx(shape_at(e, w, u, v), ImVec2((float)u * e->s.u, (float)v * e->s.v), IM_COL32_WHITE);
+        }
+    for (int j = 0; j < n; j++)
+        for (int i = 0; i < n; i++) {
+            const ImDrawIdx a = (ImDrawIdx)(first + j * (n + 1) + i), b = (ImDrawIdx)(a + 1),
+                            d = (ImDrawIdx)(a + n + 1), c = (ImDrawIdx)(d + 1);
+            const ImDrawIdx six[6] = { a, b, c, a, c, d };
+            for (int k = 0; k < 6; k++) dl->PrimWriteIdx(six[k]);
+        }
+    dl->PopTexture();
+}
+
+/* A line across the shape at a fixed u (down) or v (across). */
+static void shape_line(const Editor *e, ImDrawList *dl, const ie_warp *w, double at, bool down) {
+    ImVec2 p[GRID + 1];
+    for (int i = 0; i <= GRID; i++) {
+        const double t = (double)i / GRID;
+        p[i] = shape_at(e, w, down ? at : t, down ? t : at);
+    }
+    two_lines(dl, p, GRID + 1, false);
+}
+
+static void knob(ImDrawList *dl, ImVec2 p, float r, bool round) {
+    if (round) {
+        dl->AddCircleFilled(p, r, IM_COL32(255, 255, 255, 255));
+        dl->AddCircle(p, r, IM_COL32(0, 0, 0, 255));
+    } else {
+        dl->AddRectFilled(ImVec2(p.x - r, p.y - r), ImVec2(p.x + r, p.y + r), IM_COL32(255, 255, 255, 255));
+        dl->AddRect(ImVec2(p.x - r, p.y - r), ImVec2(p.x + r, p.y + r), IM_COL32(0, 0, 0, 255));
+    }
+}
+
+/* The outline and handles of the transform tool. */
+static void shape_overlay(const Editor *e, ImDrawList *dl, const ie_warp *w) {
+    const TMode mode = e->drag != DRAG_NONE ? e->dmode : mode_ok(e, e->tmode) ? e->tmode : T_FREE;
+    for (int i = 0; i < 2; i++) {
+        shape_line(e, dl, w, i, true);
+        shape_line(e, dl, w, i, false);
+    }
+    if (mode == T_WARP) {
+        for (int i = 1; i < 3; i++) {
+            shape_line(e, dl, w, i / 3.0, true);
+            shape_line(e, dl, w, i / 3.0, false);
+        }
+        double mesh[16][2], m[6];
+        session_mesh(&e->s, mesh);
+        session_matrix(&e->s, m);
+        ImVec2 p[16];
+        for (int i = 0; i < 16; i++) {
+            const Vec v = apply(m, mesh[i][0], mesh[i][1]);
+            p[i] = to_win(e, v.x, v.y);
+        }
+        static const int CORNERS[4] = { 0, 3, 12, 15 };
+        for (int corner : CORNERS) { /* lines to the corner's handles */
+            const ImVec2 a[2] = { p[corner], p[corner % 4 ? corner - 1 : corner + 1] },
+                         b[2] = { p[corner], p[corner / 4 ? corner - 4 : corner + 4] };
+            two_lines(dl, a, 2, false);
+            two_lines(dl, b, 2, false);
+        }
+        for (int i = 0; i < 16; i++) knob(dl, p[i], handle_size() * ((i % 4) % 3 || (i / 4) % 3 ? 0.8f : 1.0f), true);
+    } else if (mode != T_FREE) {
+        ImVec2 p[8];
+        quad_points(e, p);
+        for (int i = 0; i < 8; i++) knob(dl, p[i], handle_size(), false);
+    } else {
+        ImVec2 c, ax, ay;
+        session_frame(e, &c, &ax, &ay);
+        if (session_distorted(&e->s)) {
+            const ImVec2 q[4] = { ImVec2(c.x - ax.x - ay.x, c.y - ax.y - ay.y),
+                                  ImVec2(c.x + ax.x - ay.x, c.y + ax.y - ay.y),
+                                  ImVec2(c.x + ax.x + ay.x, c.y + ax.y + ay.y),
+                                  ImVec2(c.x - ax.x + ay.x, c.y - ax.y + ay.y) };
+            two_lines(dl, q, 4, true);
+        }
+        handles(dl, c, ax, ay);
+    }
+}
+
 void ed_overlay(Editor *e, float mx, float my, bool over) {
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     const SDL_FRect &a = e->h.area;
@@ -1900,18 +2304,9 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
         }
     }
     if (e->s.on) {
-        session_frame(e, &c, &ax, &ay);
-        const ImVec2 q[4] = { ImVec2(c.x - ax.x - ay.x, c.y - ax.y - ay.y),
-                              ImVec2(c.x + ax.x - ay.x, c.y + ax.y - ay.y),
-                              ImVec2(c.x + ax.x + ay.x, c.y + ax.y + ay.y),
-                              ImVec2(c.x - ax.x + ay.x, c.y - ax.y + ay.y) };
-        if (e->s.tex)
-            dl->AddImageQuad((ImTextureID)(intptr_t)e->s.tex, q[0], q[1], q[2], q[3], ImVec2(0, 0), ImVec2(e->s.u, 0),
-                             ImVec2(e->s.u, e->s.v), ImVec2(0, e->s.v));
-        if (e->h.tool == ED_TRANSFORM) {
-            two_lines(dl, q, 4, true);
-            handles(dl, c, ax, ay);
-        }
+        const ie_warp w = session_warp(&e->s);
+        if (e->s.tex) preview(e, dl, &w);
+        if (e->h.tool == ED_TRANSFORM) shape_overlay(e, dl, &w);
     }
     if (e->drag == DRAG_SHAPE && e->far) {
         double b[4];
