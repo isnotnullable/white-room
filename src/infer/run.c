@@ -475,9 +475,10 @@ static bool whole(runner *k, ie_run_result *res) {
             t->name = "Cutout";
             break;
         case IE_TASK_SEAMLESS: t->name = "Seamless texture"; break;
+        case IE_TASK_COLOURISE: t->name = "Colourised"; break;
         default: t->name = "Restyled image"; break;
         }
-        if (r->task == IE_TASK_FILTER) /* what was transparent stays so */
+        if (r->task == IE_TASK_FILTER || r->task == IE_TASK_COLOURISE) /* what was transparent stays so */
             for (size_t p = 0; p < n; p++)
                 if (in->px[p * 4 + 3] < t->image.px[p * 4 + 3]) t->image.px[p * 4 + 3] = in->px[p * 4 + 3];
         if (r->task != IE_TASK_PBR_MAPS) break; /* one picture is enough */

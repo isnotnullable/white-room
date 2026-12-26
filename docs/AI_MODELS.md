@@ -87,6 +87,18 @@ There is no model for restoring faces. The ones we looked at have terms that do
 not fit this project: CodeFormer allows only non-commercial use, and GFPGAN
 lists non-commercial components beside its Apache-2.0 licence.
 
+### Colourising
+
+AI > Colourise adds colour to a black and white photo, as a new layer. The
+model decides the colours from a 512-pixel copy, and they are put on the
+lightness of the full picture, so no detail is lost. The colours are a guess
+and often not the real ones. An old scan with a brown tint is treated as grey.
+
+| Model | Download | Licence |
+| --- | --- | --- |
+| DDColor | 912 MB | Apache-2.0 |
+| DDColor small | 220 MB | Apache-2.0 |
+
 ### Texture maps
 
 AI > Texture maps works without a model. The built-in method guesses from light
@@ -99,7 +111,7 @@ highlights baked into a photo show up in all three.
 ### Where the files come from
 
 Models are downloaded from their authors and checked against a known SHA-256.
-The upscalers, repair models and texture map models are published as PyTorch files, which ONNX Runtime cannot read by
+The upscalers, repair, colourising and texture map models are published as PyTorch files, which ONNX Runtime cannot read by
 itself. The folder `graphs` holds a small description of each network that
 points to the weights inside the author's file, so nothing has to be converted.
 `tools/pth_graphs.py` makes those descriptions:
@@ -119,7 +131,7 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 
 | Field | Meaning |
 | --- | --- |
-| `task` | `inpaint`, `upscale`, `background_removal`, `depth`, `edit`, `restore` or `pbr` |
+| `task` | `inpaint`, `upscale`, `background_removal`, `depth`, `edit`, `restore`, `colourise` or `pbr` |
 | `size` | the model takes only squares of this many pixels |
 | `max_size` | larger pictures are cut into overlapping parts of this size |
 | `multiple` | sides must be a multiple of this |

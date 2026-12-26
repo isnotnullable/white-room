@@ -141,6 +141,20 @@
           "bytes": 8938652, "sha256": "5b973ecb8bae9d96d14d77b8a8f1d88fb6a8580bcc1bb55d2872811acdc4277d"
         }
       ]
+    },
+    {
+      "id": "ddcolor-large", "name": "DDColor", "task": "colourise", "note": "The better colours.",
+      "file": "ddcolor_modelscope.pth", "graph": "ddcolor_modelscope.graph.onnx", "size": 512,
+      "license": "Apache-2.0", "license_url": "https://github.com/piddnad/DDColor/blob/master/LICENSE",
+      "url": "https://huggingface.co/piddnad/ddcolor_modelscope/resolve/060f67494e31883a4b13cb27f889f3154847ada4/pytorch_model.bin",
+      "bytes": 911914869, "sha256": "d81711971ec59200da26d5e8a1afae8dd3778d495ea8ad7a7dadc769f403f7e7"
+    },
+    {
+      "id": "ddcolor-tiny", "name": "DDColor small", "task": "colourise", "note": "A quarter of the download, and faster.",
+      "file": "ddcolor_paper_tiny.pth", "graph": "ddcolor_paper_tiny.graph.onnx", "size": 512,
+      "license": "Apache-2.0", "license_url": "https://github.com/piddnad/DDColor/blob/master/LICENSE",
+      "url": "https://huggingface.co/piddnad/ddcolor_paper_tiny/resolve/cf9fd99c1d7472689ec7413441c1b799a51866a3/pytorch_model.bin",
+      "bytes": 220372845, "sha256": "8a1277bc90a1bfbb6d2d83933a9a6bc821931879ca93e26e4fcec12165d41fce"
     }
   ]
 }

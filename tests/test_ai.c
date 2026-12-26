@@ -637,6 +637,40 @@ static void test_local(char **argv) {
     }
     ie_image_free(&grain);
     r.input = im;
+    /* Colouring, when it is there: the lightness must stay what it was. */
+    static const char *const COLOUR[] = { "ddcolor-tiny", "ddcolor-large" };
+    for (int i = 0; i < 2; i++) {
+        plug have;
+        if (!plug_open(&have, "onnx_local", set, 3, COLOUR[i], err, sizeof err)) {
+            fprintf(stderr, "%s skipped: %s\n", COLOUR[i], err);
+            continue;
+        }
+        ie_image grey = picture(160, 100);
+        for (int y = 0; y < 100; y++)
+            for (int x = 0; x < 160; x++) memset(at(&grey, x, y), 40 + x, 3);
+        at(&grey, 3, 3)[3] = 0;
+        r.input = grey;
+        r.task = IE_TASK_COLOURISE;
+        r.scale = 0;
+        JOB_OK("onnx_local", set, 3, COLOUR[i], &r);
+        CHECK(res.count == 1 && res.out[0].image.w == 160 && res.out[0].image.h == 100);
+        if (res.count == 1) {
+            CHECK(at(&res.out[0].image, 3, 3)[3] == 0);
+            for (int x = 10; x < 160; x += 35) {
+                const uint8_t *p = at(&res.out[0].image, x, 50);
+                /* The luminance of the pixel, back as a grey value. A colour
+                 * that had to be cut off to fit the screen is left out. */
+                if (p[0] % 255 == 0 || p[1] % 255 == 0 || p[2] % 255 == 0) continue;
+                double l = 0;
+                static const double PART[3] = { 0.2126, 0.7152, 0.0722 };
+                for (int c = 0; c < 3; c++) l += PART[c] * pow((p[c] / 255.0 + 0.055) / 1.055, 2.4);
+                CHECK(fabs((1.055 * pow(l, 1 / 2.4) - 0.055) * 255.0 - (40 + x)) < 8.0);
+            }
+        }
+        ie_run_result_free(&res);
+        ie_image_free(&grey);
+        r.input = im;
+    }
     /* The texture maps, when they are there: parts must join without a trace. */
     plug maps;
     if (plug_open(&maps, "onnx_local", set, 3, "pbrify", err, sizeof err)) {

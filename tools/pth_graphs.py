@@ -18,7 +18,8 @@ Transformer" (Chen et al., 2023; code Apache-2.0); "Towards Flexible Blind JPEG
 Artifacts Removal" (FBCNN, Jiang et al., 2021; code Apache-2.0); "Simple
 Baselines for Image Restoration" (NAFNet, Chen et al., 2022; code MIT);
 "Practical Blind Denoising via Swin-Conv-UNet and Data Synthesis" (SCUNet,
-Zhang et al., 2022; code Apache-2.0); "Swift Parameter-free Attention Network"
+Zhang et al., 2022; code Apache-2.0); "DDColor: Towards Photo-Realistic Image
+Colorization via Dual Decoders" (Kang et al., 2023; code Apache-2.0); "Swift Parameter-free Attention Network"
 (SPAN, Wan et al., 2023; code Apache-2.0), as trained by Kim2091 for PBRify
 (CC0).
 """
@@ -147,6 +148,10 @@ class Graph:
 
     def norm(self, x, name):
         return self.op("LayerNormalization", x, self.weight(name + ".weight"), self.weight(name + ".bias"), axis=-1, epsilon=1e-5)
+
+    def norm_at(self, x, name, eps):
+        return self.op("LayerNormalization", x, self.weight(name + ".weight"), self.weight(name + ".bias"),
+                       axis=-1, epsilon=eps)
 
     def leaky(self, x, slope):
         return self.op("LeakyRelu", x, alpha=slope)
@@ -562,6 +567,133 @@ def pbrify(g):
     return g.op("Concat", *out, axis=1)
 
 
+def ddcolor(g):
+    """DDColor: a ConvNeXt that reads a grey picture, a way back up to full
+    size, and 100 learned "colour queries" that decide the two colour channels
+    of CIE Lab. It works on squares of 512 pixels."""
+    SIDE, WIDE, HEADS = 512, 256, 8
+
+    def count(prefix, at):
+        return 1 + max(int(k.split(".")[at]) for k in g.w if k.startswith(prefix))
+
+    def conv(x, name, weight=None, stride=1, pad=None, groups=1):
+        k = g.w[name + (".weight_orig" if weight else ".weight")][1][2]
+        inputs = [x, weight or g.weight(name + ".weight")]
+        if name + ".bias" in g.w:
+            inputs.append(g.weight(name + ".bias"))
+        return g.op("Conv", *inputs, kernel_shape=[k, k], strides=[stride, stride], group=groups,
+                    pads=[k // 2 if pad is None else pad] * 4)
+
+    def spectral(name):
+        """The trained weight over its largest singular value, worked out from
+        the two vectors stored with it, once, when the model is loaded."""
+        weight = g.weight(name + ".weight_orig")
+        flat = g.reshape(weight, g.w[name + ".weight_orig"][1][0], -1)
+        along = g.op("MatMul", flat, g.weight(name + ".weight_v"))
+        sigma = g.op("ReduceSum", g.op("Mul", g.weight(name + ".weight_u"), along), keepdims=0)
+        return g.op("Div", weight, sigma)
+
+    def layer_norm(x, name, eps):       # over the channels of each pixel
+        y = g.op("LayerNormalization", g.turn(x, 0, 2, 3, 1), g.weight(name + ".weight"), g.weight(name + ".bias"),
+                 axis=-1, epsilon=eps)
+        return g.turn(y, 0, 3, 1, 2)
+
+    def batch_norm(x, name):
+        return g.op("BatchNormalization", x, g.weight(name + ".weight"), g.weight(name + ".bias"),
+                    g.weight(name + ".running_mean"), g.weight(name + ".running_var"), epsilon=1e-5)
+
+    def upwards(x, name, scale):
+        """Pixel shuffle, then a small blur against chequered patterns."""
+        x = g.op("DepthToSpace", g.op("Relu", x), blocksize=scale, mode="CRD")
+        x = g.op("Pad", x, g.const([0, 0, 1, 1, 0, 0, 0, 0]), mode="edge")
+        return g.op("AveragePool", x, kernel_shape=[2, 2], strides=[1, 1])
+
+    x0 = g.op("Div", g.op("Sub", "image", g.weight("mean")), g.weight("std"))
+    x, features = x0, []
+    for level in range(4):
+        name = f"encoder.arch.downsample_layers.{level}"
+        if level == 0:
+            x = layer_norm(conv(x, name + ".0", stride=4, pad=0), name + ".1", 1e-6)
+        else:
+            x = conv(layer_norm(x, name + ".0", 1e-6), name + ".1", stride=2, pad=0)
+        for i in range(count(f"encoder.arch.stages.{level}.", 4)):
+            b = f"encoder.arch.stages.{level}.{i}"
+            y = conv(x, b + ".dwconv", groups=g.w[b + ".dwconv.weight"][1][0])
+            y = g.norm_at(g.turn(y, 0, 2, 3, 1), b + ".norm", 1e-6)
+            y = g.linear(g.gelu(g.linear(y, b + ".pwconv1")), b + ".pwconv2")
+            y = g.op("Mul", y, g.weight(b + ".gamma"))
+            x = g.op("Add", x, g.turn(y, 0, 3, 1, 2))
+        features.append(layer_norm(x, f"encoder.arch.norm{level}", 1e-6))
+
+    x, scales = features[3], []
+    for i in range(3):
+        n = f"decoder.layers.{i}"
+        up = upwards(batch_norm(conv(x, n + ".shuf.conv.0", spectral(n + ".shuf.conv.0")), n + ".shuf.conv.1"),
+                     n + ".shuf", 2)
+        joined = g.op("Relu", g.op("Concat", up, batch_norm(features[2 - i], n + ".bn"), axis=1))
+        x = batch_norm(g.op("Relu", conv(joined, n + ".conv.0", spectral(n + ".conv.0"))), n + ".conv.2")
+        scales.append(x)
+    n = "decoder.last_shuf.conv.0"
+    pixels = upwards(conv(x, n, spectral(n)), n, 4)
+
+    # What the queries look at: three sizes, each with where its pixels are.
+    d = "decoder.color_decoder"
+
+    def places(side):
+        line = (np.arange(1, side + 1) / (side + 1e-6) * 2 * math.pi)[:, None]
+        wave = line / 10000 ** (2 * (np.arange(128) // 2) / 128)
+        wave = np.stack((np.sin(wave[:, 0::2]), np.cos(wave[:, 1::2])), 2).reshape(side, 128)
+        # Only the line is stored; the square is filled when the model loads.
+        full = g.const([side, side, 128])
+        down = g.op("Expand", g.const(wave[:, None], np.float32), full)
+        along = g.op("Expand", g.const(wave[None], np.float32), full)
+        return g.reshape(g.op("Concat", down, along, axis=2), 1, side * side, WIDE)
+
+    sources = []
+    for i, side in enumerate((SIDE // 16, SIDE // 8, SIDE // 4)):
+        y = g.turn(g.reshape(conv(scales[i], f"{d}.input_proj.{i}"), 1, WIDE, -1), 0, 2, 1)
+        y = g.op("Add", y, g.op("Gather", g.weight(f"{d}.level_embed.weight"), g.const([i]), axis=0))
+        sources.append((y, places(side)))
+
+    def rows(name, part):               # one third of a weight that holds three
+        a, b = part * WIDE, (part + 1) * WIDE
+        weight = g.op("Slice", g.weight(name + ".in_proj_weight"), g.const([a]), g.const([b]), g.const([0]))
+        bias = g.op("Slice", g.weight(name + ".in_proj_bias"), g.const([a]), g.const([b]), g.const([0]))
+        return weight, bias
+
+    def attend(q, k, v, name):
+        def project(t, part):
+            weight, bias = rows(name, part)
+            t = g.op("Add", g.op("MatMul", t, g.turn(weight, 1, 0)), bias)
+            return g.turn(g.reshape(t, 1, -1, HEADS, WIDE // HEADS), 0, 2, 1, 3)
+        q, k, v = project(q, 0), project(k, 1), project(v, 2)
+        a = g.op("MatMul", g.op("Mul", q, g.real((WIDE // HEADS) ** -0.5)), g.turn(k, 0, 1, 3, 2))
+        x = g.op("MatMul", g.op("Softmax", a, axis=-1), v)
+        return g.linear(g.reshape(g.turn(x, 0, 2, 1, 3), 1, -1, WIDE), name + ".out_proj")
+
+    where = g.op("Unsqueeze", g.weight(f"{d}.query_embed.weight"), g.const([0]))
+    out = g.op("Unsqueeze", g.weight(f"{d}.query_feat.weight"), g.const([0]))
+    for i in range(count(d + ".transformer_ffn_layers.", 3)):
+        memory, at = sources[i % 3]
+        n = f"{d}.transformer_cross_attention_layers.{i}"
+        y = attend(g.op("Add", out, where), g.op("Add", memory, at), memory, n + ".multihead_attn")
+        out = g.norm_at(g.op("Add", out, y), n + ".norm", 1e-5)
+        n = f"{d}.transformer_self_attention_layers.{i}"
+        both = g.op("Add", out, where)
+        out = g.norm_at(g.op("Add", out, attend(both, both, out, n + ".self_attn")), n + ".norm", 1e-5)
+        n = f"{d}.transformer_ffn_layers.{i}"
+        y = g.linear(g.op("Relu", g.linear(out, n + ".linear1")), n + ".linear2")
+        out = g.norm_at(g.op("Add", out, y), n + ".norm", 1e-5)
+    out = g.norm_at(out, d + ".decoder_norm", 1e-5)
+    for i in range(3):
+        out = g.linear(out, f"{d}.color_embed.layers.{i}")
+        if i < 2:
+            out = g.op("Relu", out)
+    maps = g.reshape(g.op("MatMul", out, g.reshape(pixels, 1, WIDE, -1)), 1, -1, SIDE, SIDE)
+    n = "refine_net.0.0"
+    return conv(g.op("Concat", maps, x0, axis=1), n, spectral(n))
+
+
 FILES = {
     "realesr-general-x4v3.pth": compact,
     "RealESRGAN_x4plus.pth": rrdb,
@@ -571,6 +703,8 @@ FILES = {
     "NAFNet-GoPro-width64.pth": nafnet,
     "scunet_color_real_psnr.pth": scunet,
     "1x-PBRify_NormalV3.pth": pbrify,
+    "ddcolor_modelscope.pth": ddcolor,
+    "ddcolor_paper_tiny.pth": ddcolor,
 }
 
 if __name__ == "__main__":
@@ -584,4 +718,4 @@ if __name__ == "__main__":
             continue
         graph = Graph(source)
         name = "PBRify" if build is pbrify else file[:-4]
-        graph.save(build(graph), os.path.join(sys.argv[2], name + ".graph.onnx"), 9 if build is pbrify else 3)
+        graph.save(build(graph), os.path.join(sys.argv[2], name + ".graph.onnx"), {pbrify: 9, ddcolor: 2}.get(build, 3))

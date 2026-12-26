@@ -29,6 +29,8 @@ const ai_task_info AI_TASK[AI_TASKS] = {
       "Changes the picture as described. With a mask, only the part under it." },
     { IE_TASK_RESTORE, "restore", "Repair photo",
       "Removes noise, JPEG blocks or motion blur, as a new layer. The model you choose says which of these." },
+    { IE_TASK_COLOURISE, "colourise", "Colourise",
+      "Gives a black and white photo colour, as a new layer. The colours are a guess." },
 };
 
 const ai_template AI_TEMPLATE[AI_TEMPLATES] = {
@@ -298,9 +300,9 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
         const char *name;
         ie_task task;
     } NAMES[] = {
-        { "inpaint", IE_TASK_INPAINT }, { "upscale", IE_TASK_UPSCALE }, { "background_removal", IE_TASK_BG_REMOVE },
-        { "depth", IE_TASK_DEPTH },     { "edit", IE_TASK_FILTER },     { "restore", IE_TASK_RESTORE },
-        { "pbr", IE_TASK_PBR_MAPS }
+        { "inpaint", IE_TASK_INPAINT }, { "upscale", IE_TASK_UPSCALE },    { "background_removal", IE_TASK_BG_REMOVE },
+        { "depth", IE_TASK_DEPTH },     { "edit", IE_TASK_FILTER },        { "restore", IE_TASK_RESTORE },
+        { "pbr", IE_TASK_PBR_MAPS },    { "colourise", IE_TASK_COLOURISE }
     };
     char path[1300];
     int n = 0;

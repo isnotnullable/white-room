@@ -140,9 +140,9 @@ static void add_catalog(const char *path) {
         const char *name;
         uint32_t bit;
     } TASKS[] = {
-        { "inpaint", IE_TASK_INPAINT }, { "upscale", IE_TASK_UPSCALE }, { "background_removal", IE_TASK_BG_REMOVE },
-        { "depth", IE_TASK_DEPTH },     { "edit", IE_TASK_FILTER },     { "restore", IE_TASK_RESTORE },
-        { "pbr", IE_TASK_PBR_MAPS }
+        { "inpaint", IE_TASK_INPAINT }, { "upscale", IE_TASK_UPSCALE },    { "background_removal", IE_TASK_BG_REMOVE },
+        { "depth", IE_TASK_DEPTH },     { "edit", IE_TASK_FILTER },        { "restore", IE_TASK_RESTORE },
+        { "pbr", IE_TASK_PBR_MAPS },    { "colourise", IE_TASK_COLOURISE }
     };
     yyjson_doc *d = read_json(path);
     yyjson_val *o;
@@ -421,14 +421,10 @@ static void *open_model(const char *id, char *err, size_t errlen) {
 
 static uint8_t to_byte(float v) { return (uint8_t)(!(v > 0.0f) ? 0 : v >= 255.0f ? 255 : (int)(v + 0.5f)); }
 
-/* ---- texture maps ---- */
+/* ---- one picture in, one tensor out ---- */
 
-/* The network looks no further than this to each side, so parts that overlap
- * by it give exactly what one large run would. */
-enum { PBR_MARGIN = 32, PBR_CORE = 448 };
-
-/* One part: `pix` is [1, 3, h, w], and `*out` gets [1, 9, h, w]. */
-static bool pbr_part(engine *e, float *pix, int w, int h, OrtValue **out, char *err, size_t errlen) {
+/* `pix` is [1, 3, h, w]; `*out` gets what the model makes of it. */
+static bool infer(engine *e, float *pix, int w, int h, OrtValue **out, char *err, size_t errlen) {
     const int64_t shape[4] = { 1, 3, h, w };
     const char *in_name = e->in_name[0], *out_name = e->out_name;
     OrtValue *iv = NULL;
@@ -446,6 +442,12 @@ static bool pbr_part(engine *e, float *pix, int w, int h, OrtValue **out, char *
     e->ort->ReleaseValue(iv);
     return ok;
 }
+
+/* ---- texture maps ---- */
+
+/* The network looks no further than this to each side, so parts that overlap
+ * by it give exactly what one large run would. */
+enum { PBR_MARGIN = 32, PBR_CORE = 448 };
 
 /* Height, normal and roughness. The network gives normals with green pointing
  * down (DirectX); the editor wants it up unless "directx" is set. */
@@ -475,7 +477,7 @@ static bool run_pbr(engine *e, const ie_infer_request *q, ip_output *out, char *
             if (!ok) snprintf(err, errlen, "Out of memory.");
             for (size_t i = 0; ok && i < n; i++)
                 for (size_t c = 0; c < 3; c++) pix[c * n + i] = (float)part.px[i * 4 + c] / 255.0f;
-            ok = ok && pbr_part(e, pix, w, h, &ov, err, errlen) &&
+            ok = ok && infer(e, pix, w, h, &ov, err, errlen) &&
                  !bad(e, e->ort->GetTensorMutableData(ov, (void **)&res), err, errlen);
             for (int y = 0; ok && y < ch; y++)
                 for (int x = 0; x < cw; x++) {
@@ -503,11 +505,92 @@ static bool run_pbr(engine *e, const ie_infer_request *q, ip_output *out, char *
     return ok;
 }
 
+/* ---- colour for black and white photos ---- */
+
+/* CIE Lab with the D65 white of sRGB. */
+static const float WHITE_X = 0.950456f, WHITE_Z = 1.088754f;
+
+static float from_srgb(float v) { return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f); }
+static float to_srgb(float v) {
+    if (!(v > 0.0f)) return 0.0f;
+    return v <= 0.0031308f ? v * 12.92f : v < 1.0f ? 1.055f * powf(v, 1.0f / 2.4f) - 0.055f : 1.0f;
+}
+
+/* Lightness (0 to 100) of a pixel, and the luminance it stands for. */
+static float lightness(const float linear[256], const uint8_t *p, float *luminance) {
+    const float y = 0.212671f * linear[p[0]] + 0.715160f * linear[p[1]] + 0.072169f * linear[p[2]];
+    if (luminance) *luminance = y;
+    return y > 0.008856f ? 116.0f * cbrtf(y) - 16.0f : 903.3f * y;
+}
+
+static float unbend(float f) { return f > 6.0f / 29.0f ? f * f * f : (f - 16.0f / 116.0f) / 7.787f; }
+
+static void lab_to_rgb(float l, float a, float b, uint8_t *rgb) {
+    const float fy = (l + 16.0f) / 116.0f;
+    const float y = l > 7.9996f ? fy * fy * fy : l / 903.3f;
+    const float f = l > 7.9996f ? fy : 7.787f * y + 16.0f / 116.0f;
+    const float x = WHITE_X * unbend(f + a / 500.0f), z = WHITE_Z * unbend(f - b / 200.0f);
+    rgb[0] = to_byte(to_srgb(3.240479f * x - 1.537150f * y - 0.498535f * z) * 255.0f);
+    rgb[1] = to_byte(to_srgb(-0.969256f * x + 1.875991f * y + 0.041556f * z) * 255.0f);
+    rgb[2] = to_byte(to_srgb(0.055648f * x - 0.204043f * y + 1.057311f * z) * 255.0f);
+}
+
+/* The model sees a small grey copy and answers with the two colour channels.
+ * Those are stretched back and put on the lightness of the picture itself, so
+ * no detail is lost. */
+static bool run_colourise(engine *e, const ie_infer_request *q, ip_output *out, char *err, size_t errlen) {
+    const ie_image in = ip_input(q);
+    const int side = e->m->size > 0 ? e->m->size : 512;
+    const size_t n = (size_t)side * (size_t)side;
+    float linear[256];
+    for (int i = 0; i < 256; i++) linear[i] = from_srgb((float)i / 255.0f);
+    ie_image small = { 0, 0, NULL };
+    float *pix = (float *)malloc(n * 3 * sizeof(float)), *ab = NULL;
+    OrtValue *ov = NULL;
+    bool ok = pix && ie_image_resize(&small, &in, side, side, false) && ie_image_alloc(&out->image[0], in.w, in.h);
+    if (!ok) snprintf(err, errlen, "Out of memory.");
+    for (size_t i = 0; ok && i < n; i++) {
+        float y;
+        lightness(linear, small.px + i * 4, &y);
+        pix[i] = pix[n + i] = pix[2 * n + i] = to_srgb(y);
+    }
+    ok = ok && infer(e, pix, side, side, &ov, err, errlen) &&
+         !bad(e, e->ort->GetTensorMutableData(ov, (void **)&ab), err, errlen);
+    for (int y = 0; ok && y < in.h; y++) {
+        float fy = ((float)y + 0.5f) * (float)side / (float)in.h - 0.5f;
+        fy = fy < 0.0f ? 0.0f : fy > (float)(side - 1) ? (float)(side - 1) : fy;
+        const int y0 = (int)fy, y1 = y0 + 1 < side ? y0 + 1 : y0;
+        for (int x = 0; x < in.w; x++) {
+            float fx = ((float)x + 0.5f) * (float)side / (float)in.w - 0.5f;
+            fx = fx < 0.0f ? 0.0f : fx > (float)(side - 1) ? (float)(side - 1) : fx;
+            const int x0 = (int)fx, x1 = x0 + 1 < side ? x0 + 1 : x0;
+            float c[2];
+            for (int k = 0; k < 2; k++) {
+                const float *p = ab + (size_t)k * n;
+                const float top = p[(size_t)y0 * side + x0] +
+                                  (p[(size_t)y0 * side + x1] - p[(size_t)y0 * side + x0]) * (fx - x0),
+                            low = p[(size_t)y1 * side + x0] +
+                                  (p[(size_t)y1 * side + x1] - p[(size_t)y1 * side + x0]) * (fx - x0);
+                c[k] = top + (low - top) * (fy - y0);
+            }
+            const size_t i = ((size_t)y * (size_t)in.w + (size_t)x) * 4;
+            lab_to_rgb(lightness(linear, in.px + i, NULL), c[0], c[1], out->image[0].px + i);
+            out->image[0].px[i + 3] = 255;
+        }
+    }
+    out->count = ok;
+    if (ov) e->ort->ReleaseValue(ov);
+    ie_image_free(&small);
+    free(pix);
+    return ok;
+}
+
 static bool run(const char *id, void *state, const ie_infer_request *q, ip_output *out, char *err, size_t errlen) {
     (void)id;
     engine *e = (engine *)state;
     const model *m = e->m;
     if (m->task == IE_TASK_PBR_MAPS) return run_pbr(e, q, out, err, errlen);
+    if (m->task == IE_TASK_COLOURISE) return run_colourise(e, q, out, err, errlen);
     const ie_image in = ip_input(q);
     ie_image sent = { 0, 0, NULL }, wide = { 0, 0, NULL }, got = { 0, 0, NULL };
     int w = in.w, h = in.h;

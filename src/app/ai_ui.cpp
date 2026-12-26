@@ -1451,7 +1451,7 @@ static void options(ie_doc *d, const Model *m) {
     const ie_task task = AI_TASK[g.task].task;
     const float em = ImGui::GetFontSize();
     if (m && (m->caps & IE_CAP_PROMPT) && task != IE_TASK_UPSCALE && task != IE_TASK_BG_REMOVE &&
-        task != IE_TASK_RESTORE) {
+        task != IE_TASK_RESTORE && task != IE_TASK_COLOURISE) {
         const bool needed = task == IE_TASK_TEXT_TO_IMAGE || task == IE_TASK_FILTER;
         ImGui::TextUnformatted(needed ? "Describe it" : "Describe it (optional)");
         ImGui::InputTextMultiline("##prompt", g.prompt, sizeof g.prompt, ImVec2(-1, em * 4.5f),
