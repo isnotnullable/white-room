@@ -73,9 +73,13 @@ the editor does not stop a picture that ComfyUI has already begun.
 SSD-1B, a smaller form of SDXL, makes pictures from a description on this
 computer. "Get" downloads about 4.5 GB. It is not offered on phones.
 
-- Licence: its author, Segmind, gives it out under Apache-2.0. It was distilled
-  from Stability AI's SDXL, which has a licence of its own with rules about
-  use (CreativeML Open RAIL++-M).
+- Licences: it was distilled from Stability AI's SDXL, whose licence,
+  [CreativeML Open RAIL++-M](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md),
+  asks that its rules about use go with every model made from it. Its author,
+  Segmind, gives it out under Apache-2.0. The editor names both, and you should
+  take the rules about use to apply. They forbid, among other things, breaking
+  the law and harming people. The licence claims no rights over your pictures.
+  This is not an open-source licence, unlike the editor's own.
 - It makes pictures of about a megapixel, in the trained proportions closest to
   the canvas, then scales and crops them to the canvas.
 - It runs 25 steps. There is no progress bar yet, and Cancel ends the job.

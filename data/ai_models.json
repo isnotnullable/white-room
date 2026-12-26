@@ -99,6 +99,35 @@
       "license": "MIT", "license_url": "https://github.com/isl-org/MiDaS/blob/master/LICENSE",
       "url": "https://github.com/isl-org/MiDaS/releases/download/v2_1/model-small.onnx",
       "bytes": 66764249, "sha256": "2d8c6cb8f415229daf1eb041024208e2608c9f98e17c81cc7c6ecb449c56fd58"
+    },
+    {
+      // SDXL made smaller by Segmind, who gives it out under Apache-2.0. SDXL's
+      // licence asks that its rules about use go with what is made from it, so
+      // both are named. The files are the authors' own.
+      "id": "ssd-1b", "name": "SSD-1B, image from text", "task": "text_to_image",
+      "note": "Wants a large graphics card. The processor alone takes many minutes.",
+      "file": "ssd-1b-unet.safetensors", "graph": "ssd-1b-unet.graph.onnx",
+      "license": "CreativeML Open RAIL++-M and Apache-2.0",
+      "license_url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md",
+      "url": "https://huggingface.co/segmind/SSD-1B/resolve/60987f37e94cd59c36b1cba832b9f97b57395a10/unet/diffusion_pytorch_model.fp16.safetensors",
+      "bytes": 2662790608, "sha256": "40d8ea9159f3e875278dacc7879442d58c45850cf13c62f5e26681061c51829a",
+      "parts": [
+        { "role": "text", "file": "ssd-1b-text-encoder.safetensors", "graph": "ssd-1b-text.graph.onnx",
+          "url": "https://huggingface.co/segmind/SSD-1B/resolve/60987f37e94cd59c36b1cba832b9f97b57395a10/text_encoder/model.fp16.safetensors",
+          "bytes": 246144864, "sha256": "5487ea0eee9c9a9bff8abd097908d4deff3ae1fa87b3b67397f8b9538139d447" },
+        { "role": "text2", "file": "ssd-1b-text-encoder-2.safetensors", "graph": "ssd-1b-text2.graph.onnx",
+          "url": "https://huggingface.co/segmind/SSD-1B/resolve/60987f37e94cd59c36b1cba832b9f97b57395a10/text_encoder_2/model.fp16.safetensors",
+          "bytes": 1389382880, "sha256": "d3df577f6e3799c8e1bd9b40e30133710e02e8e25d0ce48cdcc790e7dfe12d6d" },
+        { "role": "vae", "file": "ssd-1b-vae.safetensors", "graph": "ssd-1b-vae.graph.onnx",
+          "url": "https://huggingface.co/segmind/SSD-1B/resolve/60987f37e94cd59c36b1cba832b9f97b57395a10/vae/diffusion_pytorch_model.fp16.safetensors",
+          "bytes": 167335342, "sha256": "6353737672c94b96174cb590f711eac6edf2fcce5b6e91aa9d73c5adc589ee48" },
+        { "role": "vocab", "file": "ssd-1b-vocab.json",
+          "url": "https://huggingface.co/segmind/SSD-1B/resolve/60987f37e94cd59c36b1cba832b9f97b57395a10/tokenizer/vocab.json",
+          "bytes": 1059962, "sha256": "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349" },
+        { "role": "merges", "file": "ssd-1b-merges.txt",
+          "url": "https://huggingface.co/segmind/SSD-1B/resolve/60987f37e94cd59c36b1cba832b9f97b57395a10/tokenizer/merges.txt",
+          "bytes": 524619, "sha256": "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a" }
+      ]
     }
   ]
 }

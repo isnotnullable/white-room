@@ -179,7 +179,6 @@ void df_tokens(const df_words *w, const char *text, int64_t pad, int64_t out[DF_
     for (const unsigned char *s = (const unsigned char *)text; *s && len + 4 < sizeof clean;) {
         uint32_t c;
         s += decode(s, &c);
-        if (c == 0x2019) c = '\''; /* a typed apostrophe */
         len += (size_t)encode(lower(c), clean + len);
     }
     clean[len] = 0;
