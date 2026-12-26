@@ -1,0 +1,20 @@
+name: benchmark
+on:
+  push:
+    branches: [claude/project-thread-iom3fm]
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON
+          cmake --build build --config Release --parallel --target ie_benchmark
+          mkdir bench
+          cp "$(find build -name ie_benchmark.exe | head -1)" bench/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-windows
+          path: bench
