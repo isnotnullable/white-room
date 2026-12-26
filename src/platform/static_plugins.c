@@ -7,7 +7,7 @@
 #include "ie/ie_plugin_api.h"
 
 #define IE_STATIC_PLUGINS(X)                                                                                           \
-    X(builtin) X(onnx_local) X(sdapi) X(ie_http) X(openai_images) X(google_images) X(stability_images)
+    X(builtin) X(onnx_local) X(sdapi) X(ie_http) X(comfyui) X(openai_images) X(google_images) X(stability_images)
 
 #define DECLARE(name) bool ie_plugin_entry_##name(uint32_t host_api_version, ie_provider *out);
 IE_STATIC_PLUGINS(DECLARE)

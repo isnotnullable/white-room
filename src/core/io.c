@@ -478,8 +478,7 @@ static void zip_finish(zip_out *z) {
 
 /* ---- ZIP reading ---- */
 
-/* Extract one entry into a malloc'd buffer with a NUL after the data. */
-static uint8_t *zip_read(const uint8_t *z, size_t n, const char *name, size_t *out_len) {
+uint8_t *ie_io_unzip(const uint8_t *z, size_t n, const char *name, size_t *out_len) {
     if (n < 22) return NULL;
     size_t e = n - 22;
     const size_t stop = n > 22 + 65535 ? n - 22 - 65535 : 0;
@@ -549,7 +548,7 @@ static bool load_extras(ie_doc *d, const uint8_t *z, size_t n) {
             memcpy(name, z + p + 46, nl);
             name[nl] = 0;
             size_t len = 0;
-            uint8_t *data = zip_read(z, n, name, &len);
+            uint8_t *data = ie_io_unzip(z, n, name, &len);
             const bool ok = data && ie_doc_load_attachment(d, name + dl, data, len);
             free(data);
             if (!ok) return false;
@@ -839,7 +838,7 @@ static bool load_mask(ie_doc *d, const uint8_t *data, size_t len, const tag *t, 
                       size_t errlen) {
     size_t pn = 0;
     int w = 0, h = 0;
-    uint8_t *png = zip_read(data, len, t->mask, &pn);
+    uint8_t *png = ie_io_unzip(data, len, t->mask, &pn);
     if (!png) {
         set_err(err, errlen, "The project file is damaged: the mask of layer \"%.64s\" is missing.", t->label);
         return false;
@@ -857,7 +856,7 @@ static bool load_mask(ie_doc *d, const uint8_t *data, size_t len, const tag *t, 
 
 static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, char *err, size_t errlen) {
     size_t xn = 0;
-    char *xml = (char *)zip_read(data, len, "stack.xml", &xn);
+    char *xml = (char *)ie_io_unzip(data, len, "stack.xml", &xn);
     if (!xml) {
         set_err(err, errlen, "The project file is damaged: its layer list cannot be read.");
         return NULL;
@@ -901,7 +900,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
             }
             if (t.profile[0]) {
                 size_t pn = 0;
-                uint8_t *icc = zip_read(data, len, t.profile, &pn);
+                uint8_t *icc = ie_io_unzip(data, len, t.profile, &pn);
                 ie_profile *own = fmt_rgb_profile(icc, pn);
                 if (!own) *simplified = true;
                 (void)ie_doc_load_profile(d, own);
@@ -979,9 +978,9 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         ie_format fmt = IE_FMT_RGBA8;
         if (kind == IE_LAYER_RASTER) {
             size_t pn = 0;
-            uint8_t *png = t.deep[0] ? zip_read(data, len, t.deep, &pn) : NULL;
+            uint8_t *png = t.deep[0] ? ie_io_unzip(data, len, t.deep, &pn) : NULL;
             const bool real = png != NULL; /* else what is there for other programs will do */
-            if (!png) png = zip_read(data, len, t.src, &pn);
+            if (!png) png = ie_io_unzip(data, len, t.src, &pn);
             if (!png) {
                 set_err(err, errlen, "The project file is damaged: layer \"%.64s\" is missing.", t.label);
                 goto fail;
@@ -1042,6 +1041,29 @@ fail:
     return NULL;
 }
 
+/* A document with this picture as its only layer. Frees what the picture holds. */
+static ie_doc *whole(fmt_image *im, const char *layer_name, char *err, size_t errlen) {
+    ie_layer_props p;
+    memset(&p, 0, sizeof p);
+    snprintf(p.name, sizeof p.name, "%s", layer_name && layer_name[0] ? layer_name : "Background");
+    p.opacity = 1.0f;
+    p.visible = true;
+    ie_doc *d = ie_doc_new(im->w, im->h);
+    if (!d || !ie_doc_load_format(d, im->fmt) || !ie_doc_load_profile(d, im->profile) ||
+        !ie_doc_load_entry_px(d, IE_LAYER_RASTER, 0, &p, 0, 0, im->w, im->h, im->fmt, im->px)) {
+        ie_doc_free(d);
+        d = NULL;
+        set_err(err, errlen, "Out of memory.");
+    } else {
+        ie_doc_set_dpi(d, im->dpi);
+        ie_doc_set_srgb_blending(d, im->fmt != IE_FMT_RGBA32F); /* as other programs do */
+        ie_doc_mark_saved(d);
+    }
+    free(im->px);
+    ie_profile_unref(im->profile);
+    return d;
+}
+
 static const char NO_PDF[] = "PDF files can be exported, but not opened.";
 static bool is_pdf(const uint8_t *data, size_t len) { return len >= 5 && !memcmp(data, "%PDF-", 5); }
 
@@ -1062,26 +1084,8 @@ ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bo
     if (psd_is(data, len)) {
         const fmt_err e = { err, errlen };
         d = psd_decode(data, len, layer_name, &im.simplified, im.note, sizeof im.note, e);
-    } else if (decode_image(data, len, &im, err, errlen)) {
-        ie_layer_props p;
-        memset(&p, 0, sizeof p);
-        snprintf(p.name, sizeof p.name, "%s", layer_name && layer_name[0] ? layer_name : "Background");
-        p.opacity = 1.0f;
-        p.visible = true;
-        d = ie_doc_new(im.w, im.h);
-        if (!d || !ie_doc_load_format(d, im.fmt) || !ie_doc_load_profile(d, im.profile) ||
-            !ie_doc_load_entry_px(d, IE_LAYER_RASTER, 0, &p, 0, 0, im.w, im.h, im.fmt, im.px)) {
-            ie_doc_free(d);
-            d = NULL;
-            set_err(err, errlen, "Out of memory.");
-        } else {
-            ie_doc_set_dpi(d, im.dpi);
-            ie_doc_set_srgb_blending(d, im.fmt != IE_FMT_RGBA32F); /* as other programs do */
-            ie_doc_mark_saved(d);
-        }
-        free(im.px);
-        ie_profile_unref(im.profile);
-    }
+    } else if (decode_image(data, len, &im, err, errlen))
+        d = whole(&im, layer_name, err, errlen);
     if (d) {
         *simplified = im.simplified;
         set_err(err, errlen, "%s", im.note);
@@ -1126,6 +1130,15 @@ bool ie_io_import_dib(ie_doc *d, const uint8_t *data, size_t len, const char *la
     fmt_image im;
     memset(&im, 0, sizeof im);
     return dib_decode(data, len, &im, e) && place(d, &im, layer_name, err, errlen);
+}
+
+ie_doc *ie_io_decode_dib(const uint8_t *data, size_t len, const char *layer_name, char *err, size_t errlen) {
+    const fmt_err e = { err, errlen };
+    fmt_image im;
+    memset(&im, 0, sizeof im);
+    ie_doc *d = dib_decode(data, len, &im, e) ? whole(&im, layer_name, err, errlen) : NULL;
+    if (d) set_err(err, errlen, "%s", im.note);
+    return d;
 }
 
 /* ---- encoding ---- */

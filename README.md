@@ -19,6 +19,8 @@ limits.
 - C11 core with a stable C API. The app layer uses C-style C++, only for the
   Dear ImGui panels.
 - Tile-based documents with copy-on-write undo.
+- Several images open at once, each in a tab with its own undo history, view and
+  recovery copy.
 - Opens and saves PNG, JPEG, PSD, TIFF, OpenEXR, Radiance HDR, WebP, GIF, BMP and
   TGA, opens SVG and raw photos, and exports PDF. See [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md).
 - New images in paper sizes (A0 to A7, B3 to B5, Letter, Legal, Tabloid, photo
@@ -57,7 +59,7 @@ contributing.
 | `plugins/` | Model connections. `classic_maps` is an example and not used by the app |
 | `packaging/` | What the macOS app bundle needs |
 | `data/ai_models.json` | Open models the editor offers to download |
-| `tools/` | Converts one model that is not published as ONNX |
+| `tools/` | Describes the upscalers that are not published as ONNX, see [AI_MODELS.md](docs/AI_MODELS.md) |
 | `tests/` | Unit tests for the core, file formats and the plugin interface |
 | `third_party/` | Vendored Dear ImGui, stb, libwebp, LunaSVG, yyjson, cgltf, ufbx, MikkTSpace, Little CMS, TinyEXR, two ICC profiles, glslang, SPIRV-Cross and the ONNX Runtime headers, see [THIRD_PARTY.md](THIRD_PARTY.md) |
 

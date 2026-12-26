@@ -16,7 +16,14 @@ void colour_ui_open_print(void);             /* the dialog that makes a file for
  * a text for the status bar or NULL; *failed says that it is a problem. */
 const char *colour_ui_frame(SDL_Window *win, ie_doc *d, const char *path, bool *failed);
 void colour_ui_event(const SDL_Event *e); /* the window may have moved to another screen */
-void colour_ui_doc_replaced(void);        /* the next document starts without a proof */
+/* What each open document has for itself of how it is shown. */
+typedef struct colour_ui_view {
+    float exposure;
+    bool proofing;
+} colour_ui_view;
+colour_ui_view colour_ui_get_view(void);
+void colour_ui_set_view(const colour_ui_view *v); /* another document shows; NULL: a new one, without a proof */
+void colour_ui_doc_closes(const ie_doc *d);       /* before it is freed */
 void colour_ui_quit(void);
 
 /* What the status bar says about the colours; empty when there is nothing special. */

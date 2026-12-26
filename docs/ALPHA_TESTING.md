@@ -14,7 +14,7 @@ Work on copies of your files. This is an early test version.
   refuses it at first. Then open System Settings, Privacy & Security, scroll down
   and choose Open Anyway. Up to macOS 14, right-click and Open does the same.
 
-You can also drop an image on the window or pass a file on the command line.
+You can also drop images on the window or pass files on the command line.
 If the picture area looks wrong, pick another entry under View > Graphics and
 restart, or start once with `--renderer software`.
 
@@ -30,7 +30,7 @@ list show when the graphics card took over.
 While you have unsaved changes, White Room keeps a recovery copy of them, by
 default every 2 minutes. It is made in the background, and your own files are not
 touched. After a crash or a power cut, the next start offers what was left. You
-can open or delete each copy, or leave it for later under File > Recover unsaved
+can open or delete each copy, open them all, or leave it for later under File > Recover unsaved
 work. A recovered picture has its layers, but not its undo history. Copies are
 deleted when you save or choose "Don't save", and unopened ones after 30 days.
 
@@ -45,6 +45,9 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
 1. Open a photo (PNG, JPEG, WebP, TIFF, PSD, EXR, HDR, GIF, BMP, TGA, SVG or a raw photo),
    scroll to zoom, hold Space and drag to move. What each type can hold is in
    [FILE_FORMATS.md](FILE_FORMATS.md).
+   Choose several files at once, or drop them on the window: each gets a tab.
+   Ctrl+Tab goes to the next one and Ctrl+W closes one. A dot marks unsaved
+   changes. An empty image that you never touched makes way for the first file.
 2. Paint with the brush (B), change size with `[` and `]`, erase (E), fill
    (G), pick a colour (Alt+click). Choose colours on the wheel: the ring sets the
    hue, the triangle how pure, light or dark it is.
@@ -59,6 +62,8 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    grow, shrink, feather and invert. Copy in White Room and paste into another
    program, and the other way round. Image files copied in the file manager
    paste as layers too. Edit > Settings can keep the clipboard to White Room.
+   Edit > Paste as new image (Ctrl+Shift+V) makes an image of its own instead,
+   as large as what was copied. Copied files open as if you had chosen them.
 8. Resize and turn a layer or a selection with Transform (T). Enter applies,
    Esc goes back.
 9. Crop (C), and try Image size, Canvas size and the turns in the Image menu.
@@ -79,7 +84,8 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
 15. AI > Texture maps, Make seamless and Upscale work without any model. For
    better results open AI > Models and keys and get a model, or add a server
    or service. Select an area, or paint it with the AI mask tool (K), then AI > Fill selected area.
-   See [AI_MODELS.md](AI_MODELS.md).
+   AI > Upscale lists its models with a Get button each; the first one also
+   installs the library they need. See [AI_MODELS.md](AI_MODELS.md).
 16. File > New: choose A4, A5, Letter or another paper under Size, and a
    resolution. 300 DPI is usual for print. Any other number can be typed in at
    the end of the list. Image > Image size changes the resolution later.
@@ -190,6 +196,8 @@ File > New offers three, and the Image menu changes an open image.
   ligatures are not shaped, and a character missing from the font has no
   replacement from another font. If the font of a text is not installed, editing
   it uses another one.
+- Going to another tab stops a bake in the material workspace, and turns the
+  model back to where it started.
 - Turning, stretching or painting on a text needs pixels: the editor turns it
   into pixels or asks you to.
 - Clone and heal read the active layer only.

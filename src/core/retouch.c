@@ -412,7 +412,8 @@ static bool smooth(float *v, uint8_t *is, int w, int h) {
     }
                 ADD(x > 0, at - 1)
                 ADD(x + 1 < w, at + 1)
-                ADD(y > 0, at - W) ADD(y + 1 < h, at + W)
+                ADD(y > 0, at - W)
+                ADD(y + 1 < h, at + W)
 #undef ADD
                     for (int c = 0; k && c < 4; c++) v[at * 4 + (size_t)c] = sum[c] / (float)k;
             }

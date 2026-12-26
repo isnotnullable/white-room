@@ -35,6 +35,8 @@ typedef struct ie_buf {
 
 void ie_buf_append(ie_buf *b, const void *p, size_t n);
 void ie_buf_free(ie_buf *b);
+/* One file out of a ZIP archive, malloc'd with a NUL after the data, or NULL. */
+uint8_t *ie_io_unzip(const uint8_t *z, size_t n, const char *name, size_t *out_len);
 
 /* By file name extension, ignoring case. */
 ie_file_kind ie_io_kind_from_path(const char *path);
@@ -56,6 +58,8 @@ bool ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *
 /* The same for a picture as Windows keeps it on the clipboard (CF_DIB and
  * CF_DIBV5): a BMP file without its first 14 bytes. */
 bool ie_io_import_dib(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name, char *err, size_t errlen);
+/* That as a document of its own. */
+ie_doc *ie_io_decode_dib(const uint8_t *data, size_t len, const char *layer_name, char *err, size_t errlen);
 /* The other way: 24 bits, on white. `out` holds ie_dib_size bytes. */
 size_t ie_dib_size(int w, int h);
 void ie_dib_write(const uint8_t *rgba, int w, int h, uint8_t *out);

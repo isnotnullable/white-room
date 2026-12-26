@@ -19,7 +19,7 @@
 | Little CMS | 2.20 | MIT | `third_party/lcms2`, without its plug-ins |
 | TinyEXR, with code from OpenEXR | 1.0.13 | BSD 3-clause | `third_party/tinyexr` |
 | ICC profiles FOGRA39L Coated and GRACoL TR006 Coated | from colord | CC0 1.0 (public domain) | `third_party/icc`, built into the program |
-| ONNX Runtime | 1.32.0 | MIT | headers in `third_party/onnxruntime`; the library is loaded at run time when present. The phone apps contain it |
+| ONNX Runtime | 1.32.0 | MIT | headers in `third_party/onnxruntime`; the library is loaded at run time when present, and the editor can download it. The phone apps contain it |
 
 ## SDL
 ```

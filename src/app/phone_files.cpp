@@ -64,7 +64,8 @@ bool phone_files_export(const char *path) {
     return mobile_export(g.win, path, mime);
 }
 
-void phone_files_home(const char *path, char *out, size_t cap) {
+void phone_files_home(const char *path, bool (*taken)(void *user, const char *path), void *user, char *out,
+                      size_t cap) {
     if (!SDL_strncmp(path, g.docs, SDL_strlen(g.docs))) {
         SDL_strlcpy(out, path, cap);
         return;
@@ -75,7 +76,8 @@ void phone_files_home(const char *path, char *out, size_t cap) {
     const char *ext = dot ? app_basename(path) + (dot - stem) : "";
     if (dot) *dot = 0;
     SDL_snprintf(out, cap, "%s%s%s", g.docs, stem, ext);
-    for (int i = 2; app_file_exists(out) && i < 1000; i++) SDL_snprintf(out, cap, "%s%s %d%s", g.docs, stem, i, ext);
+    for (int i = 2; (app_file_exists(out) || taken(user, out)) && i < 1000; i++)
+        SDL_snprintf(out, cap, "%s%s %d%s", g.docs, stem, i, ext);
 }
 
 /* ---- the list of documents ---- */

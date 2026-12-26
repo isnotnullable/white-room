@@ -43,6 +43,9 @@ const ai_template AI_TEMPLATE[AI_TEMPLATES] = {
     { "ie_http", "ie_ie_http", "Own model server",
       "A small server you write yourself, for any model. docs/AI_SERVER.md describes it.", "http://127.0.0.1:8910",
       NULL, false, true, false, true },
+    { "comfyui", "ie_comfyui", "ComfyUI (SeedVR2)",
+      "Upscaling with SeedVR2, which ComfyUI runs on your graphics card. Needs ComfyUI 0.28 or newer with the SeedVR2 models.",
+      "http://127.0.0.1:8188", NULL, false, true, false, true },
     { "openai", "ie_openai_images", "OpenAI", "Paid service. Needs an API key from OpenAI.", NULL,
       "gpt-image-2.6-sunburst", true, true, true, true },
     { "google", "ie_google_images", "Google Gemini", "Paid service. Needs an API key from Google AI Studio.", NULL,
@@ -315,6 +318,7 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
         get(m->url, sizeof m->url, o, "url");
         get(m->source, sizeof m->source, o, "source");
         get(m->sha256, sizeof m->sha256, o, "sha256");
+        get(m->note, sizeof m->note, o, "note");
         m->bytes = yyjson_get_uint(yyjson_obj_get(o, "bytes"));
         m->task = -1;
         const char *task = yyjson_get_str(yyjson_obj_get(o, "task"));
@@ -325,10 +329,79 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
         if (!m->file[0] || SDL_strpbrk(m->file, "/\\:")) continue;
         SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, m->file);
         m->installed = SDL_GetPathInfo(path, NULL);
+        const char *old = yyjson_get_str(yyjson_obj_get(o, "old_file"));
+        if (!m->installed && old && !SDL_strpbrk(old, "/\\:")) {
+            SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, old);
+            m->installed = SDL_GetPathInfo(path, NULL);
+        }
         n++;
     }
     yyjson_doc_free(d);
     return n;
+}
+
+#if defined(_WIN32)
+#  define SYSTEM "windows"
+#elif defined(__APPLE__)
+#  define SYSTEM "macos"
+#else
+#  define SYSTEM "linux"
+#endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+#  define PROCESSOR "arm64"
+#elif defined(__x86_64__) || defined(_M_X64)
+#  define PROCESSOR "x64"
+#else
+#  define PROCESSOR "other"
+#endif
+
+bool ai_runtime_offer(const ai_settings *s, ai_runtime *out) {
+    SDL_zerop(out);
+#if !defined(IE_MOBILE) /* phones have it in the app */
+    char path[1300];
+    SDL_snprintf(path, sizeof path, "%s/ai_models.json", s->app_dir);
+    yyjson_doc *d = read_json(path);
+    yyjson_val *o, *k, *v;
+    size_t i, count, f, files;
+    yyjson_arr_foreach(yyjson_obj_get(yyjson_doc_get_root(d), "runtime"), i, count, o) {
+        if (!yyjson_equals_str(yyjson_obj_get(o, "system"), SYSTEM "-" PROCESSOR)) continue;
+        get(out->version, sizeof out->version, o, "version");
+        get(out->license, sizeof out->license, o, "license");
+        get(out->license_url, sizeof out->license_url, o, "license_url");
+        get(out->url, sizeof out->url, o, "url");
+        get(out->sha256, sizeof out->sha256, o, "sha256");
+        out->bytes = yyjson_get_uint(yyjson_obj_get(o, "bytes"));
+        yyjson_obj_foreach(yyjson_obj_get(o, "files"), f, files, k, v) {
+            const char *as = yyjson_get_str(v);
+            if (out->files == (int)SDL_arraysize(out->name) || !as || SDL_strpbrk(as, "/\\:")) continue;
+            SDL_strlcpy(out->name[out->files], yyjson_get_str(k), sizeof out->name[0]);
+            SDL_strlcpy(out->as[out->files++], as, sizeof out->as[0]);
+        }
+        break;
+    }
+    yyjson_doc_free(d);
+#else
+    (void)s;
+#endif
+    return out->files > 0 && !SDL_strncmp(out->url, "https://", 8) && SDL_strlen(out->sha256) == 64;
+}
+
+bool ai_runtime_slow(const ai_settings *s) {
+#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
+    static const char *const FAST[] = { "DirectML.dll", "onnxruntime_providers_cuda.dll" };
+    char path[1300];
+    if (!ai_runtime_present(s)) return false;
+    for (int i = 0; i < 2; i++) {
+        SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, FAST[i]);
+        if (SDL_GetPathInfo(path, NULL)) return false;
+        SDL_snprintf(path, sizeof path, "%s/%s", s->app_dir, FAST[i]);
+        if (SDL_GetPathInfo(path, NULL)) return false;
+    }
+    return true;
+#else
+    (void)s;
+    return false;
+#endif
 }
 
 bool ai_runtime_present(const ai_settings *s) {

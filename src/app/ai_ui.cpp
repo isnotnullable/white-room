@@ -19,7 +19,7 @@
 #  define IE_VERSION "dev"
 #endif
 
-enum { MAX_MODELS = 128, MAX_ROWS = 12, MAX_DOWNLOADS = 64, THUMB = 320 };
+enum { MAX_MODELS = 128, MAX_ROWS = 12, MAX_DOWNLOADS = 64, THUMB = 320, RUNTIME = -2 };
 
 struct Model {
     int conn; /* index into the connections */
@@ -43,7 +43,7 @@ struct Row { /* a job in the list */
     SDL_Texture *thumb;
     float thumb_w, thumb_h;
     bool local_only, repeats; /* the document was, so its results are too */
-    bool hosted, described, accepted, stopped, settled, applied, opened;
+    bool hosted, described, accepted, stopped, settled, applied, opened, told;
     double charged;
     char error[512];
 };
@@ -65,7 +65,8 @@ static struct {
     void *settle_user;
     Uint32 wake;
     ai_settings set;
-    int doc_serial;
+    int doc_serial, serials; /* of the document that shows, and the last one given out */
+    ai_ui_doc *away;         /* the documents that are open but do not show */
 
     Model model[MAX_MODELS];
     int models;
@@ -93,7 +94,11 @@ static struct {
     ai_download dl[MAX_DOWNLOADS];
     int downloads;
     ai_job *download;
-    int download_at, license_at;
+    int download_at;   /* index into dl, or RUNTIME */
+    bool want_runtime; /* what to download next: this, then that */
+    int want_model;    /* or -1 */
+    ai_runtime runtime;
+    bool runtime_offered, runtime_there, runtime_slow;
     char download_error[400];
     char key_input[512];
     int key_for;
@@ -111,7 +116,21 @@ static struct {
     bool has_status;
 } g;
 
+struct ai_ui_doc {
+    int serial;
+    uint8_t *mask;
+    int w, h, x0, y0, x1, y1;
+    ai_ui_doc *next;
+};
+
 /* ---- small helpers ---- */
+
+/* Is this document open, but behind another one? */
+static bool is_away(int serial) {
+    for (const ai_ui_doc *k = g.away; k; k = k->next)
+        if (k->serial == serial) return true;
+    return false;
+}
 
 static void say(const char *fmt, ...) {
     va_list ap;
@@ -876,6 +895,11 @@ static void poll_rows(ie_doc *d, bool idle) {
             r->applied = true;
         }
         if (s != AI_DONE) continue;
+        if (r->shape == SHAPE_LAYERS && is_away(r->doc)) { /* wait until it shows again */
+            if (!r->told) say("%s finished in another tab. Go there to get the result.", short_name(r));
+            r->told = true;
+            continue;
+        }
         if (r->shape == SHAPE_NEW_IMAGE || r->doc != g.doc_serial) {
             r->settled = true;
             say("%s finished. Open the result from the AI tools window.", short_name(r));
@@ -1019,7 +1043,262 @@ bool ai_ui_covers(float x, float y) {
     return false;
 }
 
+/* ---- getting models ---- */
+
+static void look_in_folder(void) {
+    g.downloads = ai_catalog(&g.set, g.dl, MAX_DOWNLOADS);
+    g.runtime_there = ai_runtime_present(&g.set);
+    g.runtime_slow = ai_runtime_slow(&g.set);
+    g.runtime_offered = ai_runtime_offer(&g.set, &g.runtime);
+}
+
+static void next_download(void) {
+    if (g.download || (!g.want_runtime && g.want_model < 0)) return;
+    if (g.want_runtime) {
+        const ai_runtime *r = &g.runtime;
+        const char *name[AI_MAX_PARTS], *as[AI_MAX_PARTS];
+        for (int i = 0; i < r->files; i++) {
+            name[i] = r->name[i];
+            as[i] = r->as[i];
+        }
+        g.want_runtime = false;
+        g.download_at = RUNTIME;
+        g.download = ai_job_install(r->url, g.set.models_dir, name, as, r->files, r->sha256, r->bytes, g.wake);
+    } else {
+        const ai_download *m = &g.dl[g.want_model];
+        char path[1300];
+        SDL_snprintf(path, sizeof path, "%s/%s", g.set.models_dir, m->file);
+        g.download_at = g.want_model;
+        g.want_model = -1;
+        if (!SDL_strncmp(m->url, "https://", 8) && SDL_strlen(m->sha256) == 64)
+            g.download = ai_job_download(m->url, path, m->sha256, m->bytes, g.wake);
+    }
+    if (!g.download) {
+        g.want_model = -1;
+        SDL_strlcpy(g.download_error, "The download could not be started.", sizeof g.download_error);
+    }
+}
+
+static void download_ended(void) {
+    if (ai_job_state(g.download) == AI_FAILED) {
+        SDL_strlcpy(g.download_error, ai_job_text(g.download), sizeof g.download_error);
+        g.want_model = -1;
+    } else if (g.download_at >= 0 && g.dl[g.download_at].task >= 0) { /* who gets a model wants to use it */
+        char ref[160];
+        SDL_snprintf(ref, sizeof ref, "%s/%s", g.set.c[AI_LOCAL].id, g.dl[g.download_at].id);
+        ai_settings_prefer(&g.set, g.dl[g.download_at].task, ref);
+        changed();
+    }
+    ai_job_free(g.download);
+    g.download = NULL;
+    look_in_folder();
+    refresh();
+    next_download();
+}
+
+static void licence_line(const char *what, const char *license, const char *url, uint64_t bytes, const char *from) {
+    char host[200] = "";
+    ie_url_host(from, host, sizeof host);
+    ImGui::Text("%s: %.0f MB from %s, under the licence %s.", what, (double)bytes / 1e6, host, license);
+    if (!SDL_strncmp(url, "https://", 8) && ImGui::SmallButton("Read the licence")) SDL_OpenURL(url);
+}
+
+/* A button that gets dl[at], or the RUNTIME, and shows how far that is. */
+static void get_button(int at, const char *label) {
+    const ai_download *m = at >= 0 ? &g.dl[at] : NULL;
+    if (m && m->installed) {
+        ImGui::TextDisabled("Installed");
+        return;
+    }
+    ImGui::PushID(at);
+    if (g.download && g.download_at == at) {
+        char t[32];
+        SDL_snprintf(t, sizeof t, "Stop (%.0f%%)", (double)(ai_job_progress(g.download) * 100.0f));
+        if (ImGui::Button(t)) ai_job_stop(g.download);
+    } else if (m && g.want_model == at) {
+        if (ImGui::Button("Waiting")) g.want_model = -1;
+        ImGui::SetItemTooltip("Starts when ONNX Runtime is there. Click to cancel.");
+    } else if (m && !m->url[0]) {
+        if (ImGui::Button("Source...") && !SDL_strncmp(m->source, "https://", 8)) SDL_OpenURL(m->source);
+        ImGui::SetItemTooltip("The author publishes this one in another format, see docs/AI_MODELS.md.");
+    } else {
+        ImGui::BeginDisabled(g.download != NULL);
+        if (ImGui::Button(label)) {
+            g.download_error[0] = 0;
+            ImGui::OpenPopup("Licence");
+        }
+        ImGui::EndDisabled();
+    }
+    if (ImGui::BeginPopup("Licence")) {
+        const bool runtime = !m || (!g.runtime_there && g.runtime_offered);
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
+        if (m) {
+            ImGui::PushID("model");
+            licence_line(m->name, m->license, m->license_url, m->bytes, m->url);
+            ImGui::PopID();
+            ImGui::Spacing();
+        }
+        if (runtime) {
+            if (m)
+                ImGui::TextUnformatted(
+                    "It needs ONNX Runtime, Microsoft's library that runs models. This gets it too.");
+            licence_line("ONNX Runtime", g.runtime.license, g.runtime.license_url, g.runtime.bytes, g.runtime.url);
+            ImGui::Spacing();
+        }
+        ImGui::PopTextWrapPos();
+        if (theme_primary("Agree and download", ImVec2(0, 0)) && !g.download) {
+            g.want_runtime = runtime;
+            g.want_model = m ? at : -1;
+            next_download();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+}
+
+/* Says what is missing to run models here, with a button that installs it. */
+static void runtime_line(void) {
+    const bool busy = g.download && g.download_at == RUNTIME;
+    if (g.runtime_there && !g.runtime_slow && !busy) return;
+    if (!g.runtime_there)
+        warn("ONNX Runtime is missing. Models on this computer need this library to run.");
+    else
+        ImGui::TextWrapped(
+            "Models run on the processor. There is a version of ONNX Runtime that uses the graphics card, which is usually much faster.");
+    if (g.runtime_offered)
+        get_button(RUNTIME, g.runtime_there ? "Get the faster version..." : "Install ONNX Runtime...");
+    else
+        ImGui::TextWrapped(
+            "There is no download for this kind of computer. Put the library into the models folder yourself.");
+}
+
+/* ---- choosing a model ---- */
+
+static void pick(int i, int *model_at) {
+    char ref[160];
+    ref_of(&g.model[i], ref, sizeof ref);
+    ai_settings_prefer(&g.set, g.task, ref);
+    changed();
+    *model_at = i;
+}
+
+static const char *note_of(const Model *m) {
+    if (g.set.c[m->conn].kind == AI_BUILTIN) return "Instant, but adds no detail.";
+    for (int i = 0; g.set.c[m->conn].kind == AI_LOCAL && i < g.downloads; i++)
+        if (!SDL_strcmp(g.dl[i].id, m->id)) return g.dl[i].note;
+    return "";
+}
+
+static int comfyui_kind(void) {
+    for (int t = AI_FIRST_ADDED; t < AI_TEMPLATES; t++)
+        if (!SDL_strcmp(AI_TEMPLATE[t].key, "comfyui")) return t;
+    return -1;
+}
+
+/* SeedVR2 is too large to run in the editor, so it takes another program. */
+static void seedvr2_row(float indent) {
+    const int kind = comfyui_kind();
+    const ai_connection *c = NULL;
+    for (int i = 0; i < g.set.count; i++)
+        if (g.set.c[i].kind == kind) c = &g.set.c[i];
+    for (int i = 0; c && i < g.models; i++)
+        if (g.model[i].conn == (int)(c - g.set.c)) return; /* its models are in the list */
+    ImGui::PushID("seedvr2");
+    ImGui::AlignTextToFramePadding();
+    ImGui::Indent(indent);
+    const float button_x = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() * 7.0f;
+    ImGui::TextUnformatted("SeedVR2");
+    ImGui::SameLine(button_x);
+    if (ImGui::Button("Set up...")) ImGui::OpenPopup("Set up");
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    const Listed *l = c ? listed_of(c->id) : NULL;
+    ImGui::TextWrapped("%s", l && l->error[0]
+                                 ? l->error
+                                 : "Rebuilds the most detail. Needs a good graphics card and ComfyUI, a free program.");
+    ImGui::PopStyleColor();
+    ImGui::Unindent(indent);
+    if (ImGui::BeginPopup("Set up")) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+        ImGui::TextUnformatted("1. Install ComfyUI and start it.");
+        ImGui::TextUnformatted(
+            "2. In ComfyUI, open the Template Library, search for SeedVR2 and choose \"Image Upscale: SeedVR2 3B\". It offers to download the models, about 4 GB.");
+        ImGui::TextUnformatted("3. Come back and press Connect. ComfyUI has to be running whenever you use SeedVR2.");
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button("Open the guide")) SDL_OpenURL("https://docs.comfy.org/tutorials/utility/seedvr2");
+        ImGui::SameLine();
+        if (theme_primary(c ? "Look again" : "Connect", ImVec2(0, 0))) {
+            if (c || ai_settings_add(&g.set, kind)) {
+                changed();
+                refresh();
+            } else
+                note("There are too many connections. Remove one in Models and keys first.");
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
+}
+
+/* Upscalers differ a lot in speed and result, so all of them are in view,
+ * those that can still be downloaded too. */
+static void upscaler_list(ie_doc *d, int *model_at) {
+    const bool local = ie_doc_local_only(d);
+    const float indent = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
+    char place[200];
+    ImGui::SeparatorText("Choose your model");
+    for (int i = 0; i < g.models; i++) {
+        const Model *m = &g.model[i];
+        if (!supports(m, g.task)) continue;
+        const bool off = local && leaves(m);
+        ImGui::PushID(i);
+        ImGui::BeginDisabled(off);
+        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImGui::GetStyleColorVec4(ImGuiCol_CheckboxSelectedBg));
+        if (ImGui::RadioButton(m->name, i == *model_at)) pick(i, model_at);
+        ImGui::PopStyleColor();
+        ImGui::EndDisabled();
+        ImGui::Indent(indent);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        const char *about = note_of(m);
+        where(m, place, sizeof place);
+        if (off)
+            ImGui::TextWrapped("Not available: this document is local only.");
+        else if (about[0])
+            ImGui::TextWrapped("%s", about);
+        else
+            ImGui::TextWrapped("Runs %s%s.", leaves(m) ? "on the " : "", place);
+        ImGui::PopStyleColor();
+        ImGui::Unindent(indent);
+        ImGui::PopID();
+    }
+    for (int i = 0; i < g.downloads; i++) {
+        const ai_download *m = &g.dl[i];
+        if (m->installed || m->task != g.task) continue;
+        char label[48];
+        SDL_snprintf(label, sizeof label, "Get %.0f MB", (double)m->bytes / 1e6);
+        ImGui::Indent(indent);
+        ImGui::AlignTextToFramePadding();
+        const float button_x = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() * 7.0f;
+        ImGui::TextUnformatted(m->name);
+        ImGui::SameLine(button_x);
+        get_button(i, label);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", m->note);
+        ImGui::PopStyleColor();
+        ImGui::Unindent(indent);
+    }
+    seedvr2_row(indent);
+    if (g.download_error[0]) warn(g.download_error);
+    if (*model_at >= 0 && g.set.c[g.model[*model_at].conn].kind == AI_LOCAL) runtime_line();
+    if (ImGui::SmallButton("More models...")) g.models_window = true;
+    ImGui::SeparatorText("Settings");
+}
+
 static void model_picker(ie_doc *d, int *model_at) {
+    if (AI_TASK[g.task].task == IE_TASK_UPSCALE) {
+        upscaler_list(d, model_at);
+        return;
+    }
     const bool local = ie_doc_local_only(d);
     char place[200];
     const Model *m = *model_at >= 0 ? &g.model[*model_at] : NULL;
@@ -1032,13 +1311,7 @@ static void model_picker(ie_doc *d, int *model_at) {
             where(o, place, sizeof place);
             SDL_snprintf(row, sizeof row, "%s   (%s)##%d", o->name, place, i);
             const bool off = local && leaves(o);
-            if (ImGui::Selectable(row, i == *model_at, off ? ImGuiSelectableFlags_Disabled : 0)) {
-                char ref[160];
-                ref_of(o, ref, sizeof ref);
-                ai_settings_prefer(&g.set, g.task, ref);
-                changed();
-                *model_at = i;
-            }
+            if (ImGui::Selectable(row, i == *model_at, off ? ImGuiSelectableFlags_Disabled : 0)) pick(i, model_at);
             if (off && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip("Not available: this document is local only.");
         }
@@ -1173,7 +1446,7 @@ static void row_list(ie_doc *d, bool idle) {
                 SDL_strlcpy(text,
                             r->stopped       ? "Stopping"
                             : s == AI_ASKING ? "Waiting for you"
-                            : s == AI_DONE   ? "Done, waits for your edit"
+                            : s == AI_DONE   ? (is_away(r->doc) ? "Done, for another tab" : "Done, waits for your edit")
                                              : "Starting",
                             sizeof text);
             const float full = ImGui::GetContentRegionAvail().x - w - ImGui::GetStyle().ItemSpacing.x;
@@ -1196,7 +1469,7 @@ static void row_list(ie_doc *d, bool idle) {
             else if (r->applied)
                 ImGui::TextDisabled("%s", r->opened ? "Opened" : "Added as a layer");
             else if (r->shape == SHAPE_LAYERS)
-                ImGui::TextWrapped("Finished after another image was opened.");
+                ImGui::TextWrapped("Finished after its image was closed.");
             else
                 ImGui::Text("Ready: %d x %d", out[0].image.w > r->in_w ? out[0].image.w : r->in_w,
                             out[0].image.h > r->in_h ? out[0].image.h : r->in_h);
@@ -1468,12 +1741,11 @@ static void open_models_folder(void) {
 static void downloads(void) {
     ImGui::SeparatorText("Models for this computer");
     ImGui::TextWrapped("The editor comes without models. These are free to use under the licences shown.");
-    if (!ai_runtime_present(&g.set))
-        warn("ONNX Runtime is missing. Models on this computer need its library in the models folder.");
+    runtime_line();
     if (ImGui::Button("Open models folder")) open_models_folder();
     ImGui::SameLine();
     if (ImGui::Button("Look again")) {
-        g.downloads = ai_catalog(&g.set, g.dl, MAX_DOWNLOADS);
+        look_in_folder();
         refresh();
     }
     if (g.download_error[0]) warn(g.download_error);
@@ -1495,45 +1767,7 @@ static void downloads(void) {
             ImGui::TableNextColumn();
             ImGui::Text("%.0f MB", (double)m->bytes / 1e6);
             ImGui::TableNextColumn();
-            if (m->installed)
-                ImGui::TextDisabled("Installed");
-            else if (g.download && g.download_at == i) {
-                char t[32];
-                SDL_snprintf(t, sizeof t, "Stop (%.0f%%)", (double)(ai_job_progress(g.download) * 100.0f));
-                if (ImGui::Button(t)) ai_job_stop(g.download);
-            } else if (!m->url[0]) {
-                if (ImGui::Button("Source...") && !SDL_strncmp(m->source, "https://", 8)) SDL_OpenURL(m->source);
-                ImGui::SetItemTooltip("The author publishes this one in another format, see docs/AI_MODELS.md.");
-            } else {
-                ImGui::BeginDisabled(g.download != NULL);
-                if (ImGui::Button("Get...")) {
-                    g.license_at = i;
-                    g.download_error[0] = 0;
-                    ImGui::OpenPopup("Licence");
-                }
-                ImGui::EndDisabled();
-            }
-            if (ImGui::BeginPopup("Licence")) {
-                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
-                ImGui::Text("%s is published under the licence %s.", m->name, m->license);
-                ImGui::Text("The file (%.0f MB) comes from %.200s", (double)m->bytes / 1e6, m->url);
-                ImGui::PopTextWrapPos();
-                if (!SDL_strncmp(m->license_url, "https://", 8) && ImGui::Button("Read the licence"))
-                    SDL_OpenURL(m->license_url);
-                ImGui::SameLine();
-                if (theme_primary("Agree and download", ImVec2(0, 0)) && !g.download) {
-                    char path[1300];
-                    SDL_snprintf(path, sizeof path, "%s/%s", g.set.models_dir, m->file);
-                    g.download = !SDL_strncmp(m->url, "https://", 8) && SDL_strlen(m->sha256) == 64
-                                     ? ai_job_download(m->url, path, m->sha256, m->bytes, g.wake)
-                                     : NULL;
-                    g.download_at = i;
-                    if (!g.download)
-                        SDL_strlcpy(g.download_error, "The download could not be started.", sizeof g.download_error);
-                    ImGui::CloseCurrentPopup();
-                }
-                ImGui::EndPopup();
-            }
+            get_button(i, "Get...");
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -1600,7 +1834,8 @@ static void wake_tools(void) {
     if (g.ready) return;
     g.ready = true;
     ai_settings_load(&g.set);
-    g.downloads = ai_catalog(&g.set, g.dl, MAX_DOWNLOADS);
+    g.want_model = -1;
+    look_in_folder();
     refresh();
 }
 
@@ -1628,10 +1863,49 @@ void ai_ui_textures_lost(SDL_Renderer *r) {
 }
 
 void ai_ui_doc_replaced(void) {
-    g.doc_serial++;
+    g.doc_serial = ++g.serials;
     g.note[0] = 0;
     mask_drop();
     if (g.ready) refresh();
+}
+
+static void not_away(const ai_ui_doc *k) {
+    for (ai_ui_doc **at = &g.away; *at; at = &(*at)->next)
+        if (*at == k) {
+            *at = k->next;
+            return;
+        }
+}
+
+ai_ui_doc *ai_ui_doc_take(void) {
+    ai_ui_doc *k = (ai_ui_doc *)SDL_malloc(sizeof *k);
+    if (!k) return NULL;
+    *k = ai_ui_doc{ g.doc_serial, g.mask, g.mask_w, g.mask_h, g.mask_x0, g.mask_y0, g.mask_x1, g.mask_y1, g.away };
+    g.away = k;
+    g.mask = NULL;
+    return k;
+}
+
+void ai_ui_doc_back(ai_ui_doc *k) {
+    ai_ui_doc_replaced();
+    if (!k) return;
+    not_away(k);
+    g.doc_serial = k->serial;
+    g.mask = k->mask;
+    g.mask_w = k->w;
+    g.mask_h = k->h;
+    g.mask_x0 = k->x0;
+    g.mask_y0 = k->y0;
+    g.mask_x1 = k->x1;
+    g.mask_y1 = k->y1;
+    SDL_free(k);
+}
+
+void ai_ui_doc_free(ai_ui_doc *k) {
+    if (!k) return;
+    not_away(k);
+    SDL_free(k->mask);
+    SDL_free(k);
 }
 
 void ai_ui_menu(ie_doc *d) {
@@ -1672,12 +1946,7 @@ void ai_ui_windows(ie_doc *d, bool idle, bool editing, void (*settle)(void *), v
     if (g.list_wanted) start_listing(ie_doc_local_only(d));
     poll_listing();
     if (g.download && (ai_job_state(g.download) == AI_DONE || ai_job_state(g.download) == AI_FAILED)) {
-        if (ai_job_state(g.download) == AI_FAILED)
-            SDL_strlcpy(g.download_error, ai_job_text(g.download), sizeof g.download_error);
-        ai_job_free(g.download);
-        g.download = NULL;
-        g.downloads = ai_catalog(&g.set, g.dl, MAX_DOWNLOADS);
-        refresh();
+        download_ended();
     }
     poll_rows(d, idle && !editing);
     if (g.panel) panel(d, idle);

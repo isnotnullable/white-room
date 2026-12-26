@@ -18,7 +18,7 @@ struct matws_host { /* what the editor lends it for one frame */
     float pressure;
     void (*status)(void *user, const char *text);
     void (*error)(void *user, const char *text);
-    void (*example)(void *user, int i); /* open example material i in place of the document */
+    void (*example)(void *user, int i); /* open example material i, later than this call */
     void *user;
 };
 

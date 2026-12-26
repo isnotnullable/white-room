@@ -19,6 +19,13 @@ void ai_ui_windows(ie_doc *d, bool idle, bool editing, void (*settle)(void *), v
 bool ai_ui_covers(float x, float y);       /* one of the windows is there */
 void ai_ui_textures_lost(SDL_Renderer *r); /* go on with this renderer */
 void ai_ui_doc_replaced(void);             /* call after the document was swapped */
+/* What belongs to the document alone: its mask, and which jobs are for it. Take
+ * it away before another document is shown, and give it back later. Taking NULL
+ * back, or nothing, counts as a new document. */
+typedef struct ai_ui_doc ai_ui_doc;
+ai_ui_doc *ai_ui_doc_take(void); /* NULL without memory */
+void ai_ui_doc_back(ai_ui_doc *k);
+void ai_ui_doc_free(ai_ui_doc *k); /* the document was closed */
 /* A text for the status bar, once, or NULL. */
 const char *ai_ui_status(void);
 

@@ -15,10 +15,19 @@ extern "C" {
  * and <name>.lock, which the running program holds. A copy whose lock is free
  * was left behind by a program that did not end properly. */
 
+/* With several documents open, each has a record of its own. Everything below
+ * that is about "the document" means the one whose record is in use. Without
+ * any records there is a single one. */
+typedef struct autosave_doc autosave_doc;
+autosave_doc *autosave_new(void);   /* NULL without memory */
+void autosave_use(autosave_doc *a); /* NULL: the single one */
+/* The document is closed: deletes its copy too. Then another one is in use. */
+void autosave_free(autosave_doc *a);
+
 /* `folder` for copies when the user chose none, ending with a separator. Looks
  * for copies that were left behind, and deletes those that are too old. */
 void autosave_start(const char *folder);
-/* Waits for a write in progress. Copies of unsaved work are left alone; call
+/* Waits for writes in progress and frees all records. Copies of unsaved work are left alone; call
  * autosave_forget first when the user is done with the document. */
 void autosave_end(void);
 
@@ -32,6 +41,8 @@ bool autosave_due(void);
 /* Make it time, and make that copy as fast as possible. */
 void autosave_hurry(void);
 bool autosave_busy(void);
+/* Busy, or in a hurry but not started yet: pictures are done one at a time. */
+bool autosave_wanted(void);
 
 /* The document's work is safe elsewhere or not wanted: delete its copy. */
 void autosave_forget(void);

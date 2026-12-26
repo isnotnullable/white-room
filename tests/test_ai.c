@@ -405,10 +405,15 @@ static void test_builtin(void) {
     ie_image_free(&im);
 }
 
+static bool inverted_px(const uint8_t *in, const uint8_t *out) {
+    return near_px(out, 255 - in[0], 255 - in[1], 255 - in[2], 5);
+}
+
 static void test_hosted(const char *port) {
-    char err[400], url[7][96];
-    static const char *const PATHS[] = { "openai", "compat", "google", "stability", "sd", "own", "refuse" };
-    for (int i = 0; i < 7; i++) snprintf(url[i], sizeof url[i], "http://127.0.0.1:%s/%s", port, PATHS[i]);
+    char err[400], url[9][96];
+    static const char *const PATHS[] = { "openai", "compat", "google", "stability",  "sd",
+                                         "own",    "refuse", "comfy",  "comfy-empty" };
+    for (int i = 0; i < 9; i++) snprintf(url[i], sizeof url[i], "http://127.0.0.1:%s/%s", port, PATHS[i]);
     ie_run_result res;
     ie_run_request r;
     ie_image im = picture(640, 300);
@@ -493,6 +498,19 @@ static void test_hosted(const char *port) {
           strcmp(res.out[1].name, "Roughness map") == 0);
     ie_run_result_free(&res);
 
+    /* ComfyUI: a workflow is sent, waited for and its picture fetched. */
+    static const char SEED[] = "sub\\seedvr2_3b_int8_convrot.safetensors";
+    r.task = IE_TASK_UPSCALE;
+    r.scale = 3;
+    r.seed = 5000000000u;
+    JOB_OK("comfyui", SET(7), SEED, &r);
+    CHECK(res.count == 1 && res.out[0].image.w == 1920 &&
+          inverted_px(at(&im, 300, 100), at(&res.out[0].image, 901, 301)));
+    ie_run_result_free(&res);
+    r.scale = 8; /* this server says that it ran out of memory */
+    CHECK(!job("comfyui", SET(7), SEED, &r, &res, err, sizeof err) && strstr(err, "Allocation on device"));
+    CHECK(!job("comfyui", SET(8), SEED, &r, &res, err, sizeof err) && strstr(err, "Template Library"));
+
     r.task = IE_TASK_INPAINT;
     r.mask = m;
     CHECK(!job("openai_images", SET(6), "default", &r, &res, err, sizeof err) && strstr(err, "refused the API key") &&
@@ -541,6 +559,26 @@ static void test_local(char **argv) {
     CHECK(res.count == 1 && res.out[0].image.w == 1600 && near_px(at(&res.out[0].image, 800, 600), 230, 120, 40, 12) &&
           near_px(at(&res.out[0].image, 100, 100), 40, 60, 70, 12));
     ie_run_result_free(&res);
+    /* The large ones are tested when they are there. A small picture keeps
+     * that short, and its odd sides test the padding of models that need it. */
+    static const char *const LARGE[] = { "realesrgan-x4plus", "real-hat-gan-x4", "real-hat-gan-x4-sharper" };
+    ie_image small;
+    CHECK(ie_image_window(&small, &im, 90, 60, 75, 45, false));
+    r.input = small;
+    for (int i = 0; i < 3; i++) {
+        plug have;
+        if (!plug_open(&have, "onnx_local", set, 3, LARGE[i], err, sizeof err)) {
+            fprintf(stderr, "%s skipped: %s\n", LARGE[i], err);
+            continue;
+        }
+        JOB_OK("onnx_local", set, 3, LARGE[i], &r);
+        const ie_image *big = &res.out[0].image;
+        CHECK(res.count == 1 && big->w == 300 && big->h == 180);
+        CHECK(near_px(at(big, 290, 170), 230, 120, 40, 14) && near_px(at(big, 8, 8), 40, 60, 70, 14));
+        ie_run_result_free(&res);
+    }
+    ie_image_free(&small);
+    r.input = im;
     r.task = IE_TASK_BG_REMOVE;
     JOB_OK("onnx_local", set, 3, "u2netp", &r);
     CHECK(res.count == 1 && at(&res.out[0].image, 200, 150)[3] > 200 && at(&res.out[0].image, 10, 10)[3] < 30);

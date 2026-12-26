@@ -38,8 +38,9 @@ static struct {
     pick print;
     int print_intent;
     bool print_black;
-    char *save_path; /* chosen, not written yet */
-    int save_wait;   /* frames, for the status bar to say so */
+    ie_doc *print_doc; /* the one to export; another may show by the time a file is chosen */
+    char *save_path;   /* chosen, not written yet */
+    int save_wait;     /* frames, for the status bar to say so */
     /* the screen */
     ie_profile *monitor;
     bool monitor_known;
@@ -70,6 +71,7 @@ static struct {
         { IE_PROFILE_CMYK_EUROPE, NULL },
         IE_INTENT_RELATIVE,
         true,
+        NULL,
         NULL,
         0,
         NULL,
@@ -374,10 +376,18 @@ static void show_as_chosen(SDL_Window *win, ie_doc *d) {
     ie_doc_set_look(d, &l); /* does nothing when it is the same */
 }
 
-void colour_ui_doc_replaced(void) {
-    g.exposure = 0;
-    if (g.proofing) g.ink_version++;
-    g.proofing = false;
+colour_ui_view colour_ui_get_view(void) { return { g.exposure, g.proofing }; }
+
+void colour_ui_set_view(const colour_ui_view *v) {
+    const colour_ui_view plain = { 0, false };
+    if (!v) v = &plain;
+    g.exposure = v->exposure;
+    if (g.proofing != v->proofing) g.ink_version++;
+    g.proofing = v->proofing;
+}
+
+void colour_ui_doc_closes(const ie_doc *d) {
+    if (g.print_doc == d) g.print_doc = NULL;
 }
 
 void colour_ui_event(const SDL_Event *e) {
@@ -401,7 +411,7 @@ void colour_ui_describe(const ie_doc *d, char *out, size_t cap) {
 
 void colour_ui_open_print(void) { g.want_print = true; }
 
-static void print_dialog(SDL_Window *win, const ie_doc *d, const char *path) {
+static void print_dialog(SDL_Window *win, ie_doc *d, const char *path) {
     if (!begin_dialog("Export for print", &g.want_print)) return;
     ImGui::TextUnformatted("Makes a flat TIFF file in the colours of a printing press. Your document stays as it is.");
     ImGui::Spacing();
@@ -416,18 +426,28 @@ static void print_dialog(SDL_Window *win, const ie_doc *d, const char *path) {
     (void)d;
 #if !defined(IE_MOBILE)
     static const SDL_DialogFileFilter TIFF[] = { { "TIFF image (*.tif)", "tif;tiff" } };
-    if (end_dialog("Export...", true) && SDL_CompareAndSwapAtomicInt(&g.asking, ASK_NOTHING, ASK_SAVE))
+    if (end_dialog("Export...", true) && SDL_CompareAndSwapAtomicInt(&g.asking, ASK_NOTHING, ASK_SAVE)) {
+        g.print_doc = d;
         SDL_ShowSaveFileDialog(answered, NULL, win, TIFF, 1, start);
+    }
 #else
     (void)end_dialog("Export...", false);
 #endif
 }
 
-static const char *print_write(ie_doc *d, bool *failed) {
+static const char *print_write(bool *failed) {
     if (!g.save_path) return NULL;
     if (--g.save_wait > 0) return "Exporting for print...";
     char *path = g.save_path, *full = NULL;
+    ie_doc *d = g.print_doc;
     g.save_path = NULL;
+    g.print_doc = NULL;
+    if (!d) {
+        SDL_free(path);
+        say("The image was closed before it could be exported for print.");
+        *failed = true;
+        return g.message;
+    }
     const char *dot = SDL_strrchr(app_basename(path), '.');
     const bool named = dot && (!SDL_strcasecmp(dot, ".tif") || !SDL_strcasecmp(dot, ".tiff"));
     if (!named && SDL_asprintf(&full, "%s.tif", path) < 0) full = NULL;
@@ -471,7 +491,7 @@ const char *colour_ui_frame(SDL_Window *win, ie_doc *d, const char *path, bool *
     show_as_chosen(win, d);
     if (const char *t = profile_dialog(win, d, failed)) text = t;
     print_dialog(win, d, path);
-    if (const char *t = print_write(d, failed)) text = t;
+    if (const char *t = print_write(failed)) text = t;
     return text;
 }
 

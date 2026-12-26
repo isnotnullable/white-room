@@ -6,6 +6,7 @@
 
 #include "files.h"
 #include "ie/ie_composite.h"
+#include "ie/ie_edit.h"
 #include "ie/ie_export.h"
 #include "ie/ie_io.h"
 
@@ -45,18 +46,38 @@ static uint8_t *plain_pixels(void) {
 static bool sys_offer(bool keep_here); /* sets g.ours */
 static void sys_withdraw(void);
 static bool sys_any(void);
-static clip_result sys_import(ie_doc *d, char *note, size_t cap);
+typedef struct taker {                          /* who gets what is on the clipboard */
+    ie_doc *into;                               /* as layers of this document, */
+    ie_doc *made;                               /* or, when that is NULL, as a new one */
+    void (*file)(void *user, const char *path); /* and then this gets the files */
+    void *user;
+} taker;
+static clip_result sys_import(taker *t, char *note, size_t cap);
 static void sys_quit(void);
+
+static bool take_picture(taker *t, const uint8_t *data, size_t len, bool dib, char *note, size_t cap) {
+    if (t->into)
+        return dib ? ie_io_import_dib(t->into, data, len, "Pasted", note, cap)
+                   : ie_io_import_layer(t->into, data, len, "Pasted", note, cap);
+    t->made = dib ? ie_io_decode_dib(data, len, "Pasted", note, cap)
+                  : ie_io_decode(data, len, "Pasted", NULL, note, cap);
+    return t->made != NULL;
+}
 
 /* Adds each file that is an image. False when none was, with the reason. */
 typedef struct file_count {
     int tried, added;
     char why[400];
 } file_count;
-static void add_file(ie_doc *d, const char *path, file_count *c) {
+static void add_file(taker *t, const char *path, file_count *c) {
     char err[400] = "";
     if (c->tried++ >= MAX_FILES) return;
-    if (app_import_layer(d, path, err, sizeof err)) c->added++;
+    if (!t->into) {
+        t->file(t->user, path);
+        c->added++;
+        return;
+    }
+    if (app_import_layer(t->into, path, err, sizeof err)) c->added++;
     if (err[0]) SDL_strlcpy(c->why, err, sizeof c->why);
 }
 static clip_result files_done(const file_count *c, char *note, size_t cap) {
@@ -191,7 +212,7 @@ static bool sys_any(void) {
     return IsClipboardFormatAvailable(CF_HDROP);
 }
 
-static clip_result import_files(ie_doc *d, char *note, size_t cap) {
+static clip_result import_files(taker *t, char *note, size_t cap) {
     /* Take the names first: reading the files can take a while. */
     char *path[MAX_FILES];
     int n = 0, all = 0;
@@ -212,20 +233,20 @@ static clip_result import_files(ie_doc *d, char *note, size_t cap) {
     file_count c;
     SDL_zero(c);
     for (int i = 0; i < n; i++) {
-        add_file(d, path[i], &c);
+        add_file(t, path[i], &c);
         SDL_free(path[i]);
     }
     c.tried = SDL_max(c.tried, all);
     return files_done(&c, note, cap);
 }
 
-static clip_result sys_import(ie_doc *d, char *note, size_t cap) {
+static clip_result sys_import(taker *t, char *note, size_t cap) {
     clip_result r = CLIP_NOTHING;
     UINT f;
     bool files_only = IsClipboardFormatAvailable(CF_HDROP);
     for (int i = 0; files_only && (f = picture_format(i)) != 0; i++)
         if (IsClipboardFormatAvailable(f)) files_only = false;
-    if (files_only) return import_files(d, note, cap);
+    if (files_only) return import_files(t, note, cap);
     if (!sys_any()) return CLIP_NOTHING;
     if (!open_clipboard()) {
         SDL_strlcpy(note, "Another program is using the clipboard. Try again.", cap);
@@ -237,8 +258,7 @@ static clip_result sys_import(ie_doc *d, char *note, size_t cap) {
         const uint8_t *p = len ? (const uint8_t *)GlobalLock(m) : NULL;
         if (!p) continue;
         const bool dib = f == CF_DIB || f == CF_DIBV5;
-        const bool ok = dib ? ie_io_import_dib(d, p, len, "Pasted", note, cap)
-                            : ie_io_import_layer(d, p, len, "Pasted", note, cap);
+        const bool ok = take_picture(t, p, len, dib, note, cap);
         GlobalUnlock(m);
         r = ok ? CLIP_PASTED : CLIP_FAILED;
     }
@@ -335,7 +355,7 @@ static char *local_path(char *uri) {
     return path;
 }
 
-static clip_result sys_import(ie_doc *d, char *note, size_t cap) {
+static clip_result sys_import(taker *t, char *note, size_t cap) {
     char **types = SDL_GetClipboardMimeTypes(NULL);
     clip_result r = CLIP_NOTHING;
     /* Files come first: the Mac's Finder adds a picture of the file's icon. */
@@ -348,7 +368,7 @@ static clip_result sys_import(ie_doc *d, char *note, size_t cap) {
         for (char *line = text ? SDL_strtok_r(text, "\r\n", &rest) : NULL; line;
              line = SDL_strtok_r(NULL, "\r\n", &rest)) {
             const char *path = local_path(line);
-            if (path) add_file(d, path, &c);
+            if (path) add_file(t, path, &c);
         }
         SDL_free(text);
         SDL_free(data);
@@ -357,8 +377,7 @@ static clip_result sys_import(ie_doc *d, char *note, size_t cap) {
     for (size_t i = 0; r != CLIP_PASTED && i < SDL_arraysize(PICTURES); i++) {
         size_t len = 0;
         void *data = offered(types, PICTURES[i]) ? SDL_GetClipboardData(PICTURES[i], &len) : NULL;
-        if (data && len)
-            r = ie_io_import_layer(d, (const uint8_t *)data, len, "Pasted", note, cap) ? CLIP_PASTED : CLIP_FAILED;
+        if (data && len) r = take_picture(t, (const uint8_t *)data, len, false, note, cap) ? CLIP_PASTED : CLIP_FAILED;
         SDL_free(data);
     }
     SDL_free(types);
@@ -374,14 +393,49 @@ static void sys_quit(void) { sys_withdraw(); }
 bool clipboard_put(void *px, ie_format fmt, int x, int y, int w, int h, const ie_profile *profile, bool keep_here) {
     void *old = g.im.px;
     ie_profile_unref(g.im.profile);
-    g.im = (clip_image){ px, fmt, x, y, w, h, ie_profile_ref(profile) };
+    g.im = (clip_image){ px, fmt, x, y, w, h, ie_profile_ref(profile), keep_here };
     free(old);
     return g.off || sys_offer(keep_here);
 }
 
 clip_result clipboard_import(ie_doc *d, char *note, size_t cap) {
     note[0] = 0;
-    return g.off || g.ours ? CLIP_NOTHING : sys_import(d, note, cap);
+    taker t = { d, NULL, NULL, NULL };
+    return g.off || g.ours ? CLIP_NOTHING : sys_import(&t, note, cap);
+}
+
+/* The pixels of this program as a document of their own size. */
+static ie_doc *own_doc(void) {
+    ie_layer_props p;
+    SDL_zero(p);
+    SDL_strlcpy(p.name, "Pasted", sizeof p.name);
+    p.opacity = 1;
+    p.visible = true;
+    ie_doc *d = ie_doc_new(g.im.w, g.im.h);
+    if (d && !(ie_doc_load_format(d, g.im.fmt) && ie_doc_load_profile(d, g.im.profile) &&
+               ie_doc_load_entry_px(d, IE_LAYER_RASTER, 0, &p, 0, 0, g.im.w, g.im.h, g.im.fmt, g.im.px))) {
+        ie_doc_free(d);
+        d = NULL;
+    }
+    if (d) {
+        ie_doc_set_srgb_blending(d, g.im.fmt != IE_FMT_RGBA32F); /* as for new images */
+        ie_doc_set_local_only(d, g.im.keep_here);
+    }
+    return d;
+}
+
+clip_result clipboard_open(ie_doc **made, void (*file)(void *, const char *), void *user, char *note, size_t cap) {
+    note[0] = 0;
+    *made = NULL;
+    taker t = { NULL, NULL, file, user };
+    const clip_result r = g.off || g.ours ? CLIP_NOTHING : sys_import(&t, note, cap);
+    if (r == CLIP_NOTHING && g.im.px) {
+        *made = own_doc();
+        if (!*made) SDL_strlcpy(note, "There is not enough memory for another image.", cap);
+        return *made ? CLIP_PASTED : CLIP_FAILED;
+    }
+    *made = t.made;
+    return r;
 }
 
 bool clipboard_any(void) { return g.im.px || (!g.off && sys_any()); }

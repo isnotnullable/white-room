@@ -17,6 +17,7 @@ typedef struct clip_image {
     ie_format fmt;  /* other programs get 8 bits and sRGB */
     int x, y, w, h; /* where in its document it was */
     ie_profile *profile;
+    bool keep_here; /* that document must not leave this computer */
 } clip_image;
 
 /* Takes over px, which was malloc'd. `keep_here`: ask the system not to send
@@ -31,6 +32,10 @@ typedef enum clip_result { CLIP_NOTHING, CLIP_PASTED, CLIP_FAILED } clip_result;
  * CLIP_NOTHING: there is none, or this program copied something later. `note`
  * gets the reason for a failure, or a remark, or nothing. */
 clip_result clipboard_import(ie_doc *d, char *note, size_t cap);
+/* The same as a new image. What this program copied counts too. *made is that
+ * image, or NULL when files were copied: `file` gets the path of each. */
+clip_result clipboard_open(ie_doc **made, void (*file)(void *user, const char *path), void *user, char *note,
+                           size_t cap);
 /* Would pasting do something? Cheap enough for every frame. */
 bool clipboard_any(void);
 
