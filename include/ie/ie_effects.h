@@ -3,6 +3,7 @@
 #define IE_EFFECTS_H
 
 #include "ie_edit.h"
+#include "ie_filters.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -12,28 +13,6 @@ extern "C" {
  * active layer, or its mask when that is what painting changes, within the
  * selection. Each one is described by a table, from which the program makes
  * its menu and its settings. */
-typedef enum ie_effect_type {
-    IE_EFFECT_GAUSSIAN = 0,
-    IE_EFFECT_BOX,
-    IE_EFFECT_MOTION,
-    IE_EFFECT_SPIN,
-    IE_EFFECT_ZOOM,
-    IE_EFFECT_LENS,
-    IE_EFFECT_SURFACE,
-    IE_EFFECT_SHARPEN,
-    IE_EFFECT_HIGH_PASS,
-    IE_EFFECT_ADD_NOISE,
-    IE_EFFECT_REDUCE_NOISE,
-    IE_EFFECT_MEDIAN,
-    IE_EFFECT_TWIRL,
-    IE_EFFECT_BULGE,
-    IE_EFFECT_RIPPLE,
-    IE_EFFECT_WAVES,
-    IE_EFFECT_POLAR,
-    IE_EFFECT_PIXELATE,
-    IE_EFFECT_COUNT
-} ie_effect_type;
-
 typedef enum ie_effect_group {
     IE_EFFECTS_BLUR = 0,
     IE_EFFECTS_SHARPEN,
@@ -41,8 +20,6 @@ typedef enum ie_effect_group {
     IE_EFFECTS_DISTORT,
     IE_EFFECTS_GROUPS
 } ie_effect_group;
-
-#define IE_EFFECT_PARAMS 6
 
 typedef enum ie_param_kind {
     IE_PARAM_NONE = 0,
@@ -68,11 +45,6 @@ typedef struct ie_effect_info {
     const char *about; /* one sentence */
     ie_effect_param param[IE_EFFECT_PARAMS];
 } ie_effect_info;
-
-typedef struct ie_effect {
-    int32_t type;
-    float v[IE_EFFECT_PARAMS]; /* in the order and units of ie_effect_info.param */
-} ie_effect;
 
 const ie_effect_info *ie_effect_about(ie_effect_type type); /* NULL when there is no such type */
 ie_effect ie_effect_default(ie_effect_type type);

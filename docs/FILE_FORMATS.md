@@ -187,3 +187,13 @@ in y, out x, out y, flags), each further font as its length, a colon and its
 name, and each run (first byte, font, size, letter spacing, baseline shift, red,
 green, blue, flags). Font 0 is `iem:font`. An infinite project (`.iem`, version
 6 and on) stores the same string.
+
+## Editable filters in projects
+
+A layer's filters are in the attribute `iem:filters` of its `<layer>`, in the
+order they are applied, separated by `; `. Each is a name (`gaussian`, `box`,
+`motion`, `spin`, `zoom`, `lens`, `surface`, `sharpen`, `high-pass`, `noise`,
+`denoise`, `median`, `twirl`, `bulge`, `ripples`, `waves`, `polar`, `pixelate`),
+then 1 if it is switched off and 0 if not, then its 6 settings. Unknown names are
+skipped. The layer's picture in the file is the one without the filters. PSD files
+get the filtered pixels.

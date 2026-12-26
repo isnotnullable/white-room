@@ -30,7 +30,8 @@ typedef struct comp {
     ie_channel channel;
     int16_t base[IE_DOC_MAX_LAYERS]; /* what the entry is clipped to, or -1 */
     const style_planes *style[IE_DOC_MAX_LAYERS];
-    int y0; /* the row where the style planes begin */
+    int y0;                                       /* the row where the style planes begin */
+    const ie_tile_store *seen[IE_DOC_MAX_LAYERS]; /* the pixels, with filters */
 } comp;
 
 static bool shown(const layer_item *it) { return it->props.visible && it->props.opacity > 0.0f; }
@@ -40,7 +41,8 @@ bool doc_needs_tree(const ie_doc *d) {
     for (int i = 0; i < d->list.count; i++) {
         const layer_item *it = &d->list.items[i];
         if (it->kind == IE_LAYER_GROUP || it->kind == IE_LAYER_ADJUST || it->mask || it->px->wide) return true;
-        if (it->props.clip || it->props.blend == IE_BLEND_DISSOLVE || (!d->space && doc_styled(it))) return true;
+        if (it->props.clip || it->props.blend == IE_BLEND_DISSOLVE) return true;
+        if (!d->space && (doc_styled(it) || doc_has_filters(it))) return true;
     }
     return false;
 }
@@ -322,18 +324,19 @@ typedef struct style_job {
 } style_job;
 
 /* Is there anything of the layer within `reach` of this tile? */
-static bool near_pixels(const ie_doc *d, const layer_item *it, ie_tile_key k, int reach) {
+static bool near_pixels(const ie_doc *d, const ie_tile_store *store, ie_tile_key k, int reach) {
     const int64_t r = (reach + IE_TILE_SIZE - 1) / IE_TILE_SIZE;
     for (int64_t ty = k.ty - r; ty <= k.ty + r; ty++)
         for (int64_t tx = k.tx - r; tx <= k.tx + r; tx++) {
             const int64_t x = d->wrap ? ie_floormod(tx, d->nx) : tx, y = d->wrap ? ie_floormod(ty, d->ny) : ty;
-            if (ie_tile_store_get(it->px->store, ie_key(0, x, y))) return true;
+            if (ie_tile_store_get(store, ie_key(0, x, y))) return true;
         }
     return false;
 }
 
 /* The alpha of the layer, with its mask, in the rectangle from (x0, y0). */
-static void shape_of(const ie_doc *d, int i, int64_t x0, int64_t y0, int w, int h, float *out) {
+static void shape_of(const ie_doc *d, int i, const ie_tile_store *store, int64_t x0, int64_t y0, int w, int h,
+                     float *out) {
     const layer_item *it = &d->list.items[i];
     const size_t bpp = ie_format_bpp(d->fmt);
     const bool lifted = d->lift_on && d->lift_sel && i == d->lift_hi && d->sel;
@@ -351,7 +354,7 @@ static void shape_of(const ie_doc *d, int i, int64_t x0, int64_t y0, int w, int 
             if (d->wrap && n > d->w - px) n = (int)(d->w - px);
             const size_t at = (size_t)(py - ty * IE_TILE_SIZE) * IE_TILE_SIZE + (size_t)(px - tx * IE_TILE_SIZE);
             const ie_tile_key k = ie_key(0, tx, ty);
-            const ie_tile *t = ie_tile_store_get(it->px->store, k);
+            const ie_tile *t = ie_tile_store_get(store, k);
             if (!t)
                 memset(o + x, 0, (size_t)n * sizeof *o);
             else {
@@ -389,7 +392,7 @@ static void style_work(void *user, int j) {
     const ie_style *style = &d->list.items[i].props.style;
     const int m = ie_style_reach(style) + 1, W = s->w + 2 * m, H = s->h + 2 * m;
     float *alpha = (float *)malloc((size_t)W * (size_t)H * sizeof *alpha);
-    if (alpha) shape_of(d, i, s->x0 - m, s->y0 - m, W, H, alpha);
+    if (alpha) shape_of(d, i, s->c->seen[i], s->x0 - m, s->y0 - m, W, H, alpha);
     if (!alpha || !style_render(style, alpha, s->w, s->h, m, &s->planes[j])) s->ok = false;
     free(alpha);
 }
@@ -463,7 +466,16 @@ bool doc_compose_part(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_ch
         if (it->kind == IE_LAYER_ADJUST) {
             if (!gone) c.adj[i] = prog_for(d, &it->props.adjust);
         } else if (!gone) {
-            c.px[i] = layer_tile(d, it->px, k, &extra);
+            c.seen[i] = it->px->store;
+            if (!d->space && doc_has_filters(it)) {
+                /* Layer effects look further than the tile. */
+                const int64_t m = doc_styled(it) ? ie_style_reach(&it->props.style) + 1 : 0;
+                c.seen[i] = doc_filtered_store(d, i, k.tx * IE_TILE_SIZE - m, k.ty * IE_TILE_SIZE - m,
+                                               (k.tx + 1) * IE_TILE_SIZE + m, (k.ty + 1) * IE_TILE_SIZE + m);
+                const ie_tile *t = ie_tile_store_get(c.seen[i], k);
+                c.px[i] = t ? (const uint8_t *)ie_tile_data(t) : NULL;
+            } else
+                c.px[i] = layer_tile(d, it->px, k, &extra);
             any |= c.px[i] != NULL;
         }
         if (it->props.blend == IE_BLEND_DISSOLVE) c.x0 = 0; /* its grain counts from the start of a row */
@@ -475,7 +487,7 @@ bool doc_compose_part(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_ch
         const layer_item *it = &d->list.items[i];
         if (!shown(it) || !doc_styled(it) || ie_doc_layer_channel(d, i) != ch) continue;
         if (d->lift_on && !d->lift_sel && i >= d->lift_lo && i <= d->lift_hi) continue;
-        if (!near_pixels(d, it, k, ie_style_reach(&it->props.style) + 1)) continue;
+        if (!near_pixels(d, c.seen[i], k, ie_style_reach(&it->props.style) + 1)) continue;
         styles.entry[styles.n++] = i;
         any = true;
     }
@@ -574,7 +586,7 @@ static void px_visit(ie_tile_key k, const ie_tile *t, void *user) {
     if (!ie_tile_store_get(c->out, k)) c->ok = false;
 }
 
-/* Effects also put pixels into tiles around the layer's own. */
+/* Filters and effects also put pixels into tiles around the layer's own. */
 typedef struct around_ctx {
     px_ctx *px;
     int64_t r;
@@ -597,15 +609,23 @@ layer_px *doc_compose_px(ie_doc *d, int lo, int hi, bool clip, ie_channel ch) {
      * larger than the canvas anyway. */
     bool styled = false, wide = false;
     for (int i = lo; i < hi; i++) {
-        styled |= !d->space && doc_styled(&d->list.items[i]);
+        styled |= !d->space && (doc_styled(&d->list.items[i]) || doc_has_filters(&d->list.items[i]));
         wide |= d->list.items[i].px->wide;
     }
     if (styled && !wide) clip = true;
     px_ctx c = { d, px->store, lo, hi, clip, true, ch };
     for (int i = lo; i < hi; i++) {
         const layer_item *it = &d->list.items[i];
-        if (!d->space && doc_styled(it)) {
-            around_ctx a = { &c, (ie_style_reach(&it->props.style) + IE_TILE_SIZE) / IE_TILE_SIZE };
+        const bool filtered = !d->space && doc_has_filters(it);
+        if (!d->space && (doc_styled(it) || filtered)) {
+            int reach = doc_styled(it) ? ie_style_reach(&it->props.style) : 0;
+            const int more = filtered ? doc_filters_reach(d, i) : 0;
+            if (more < 0) /* anywhere on the canvas */
+                for (int ty = 0; ty < d->ny; ty++)
+                    for (int tx = 0; tx < d->nx; tx++) px_visit(ie_key(0, tx, ty), NULL, &c);
+            else
+                reach += more;
+            around_ctx a = { &c, (reach + IE_TILE_SIZE) / IE_TILE_SIZE };
             ie_tile_store_foreach(it->px->store, around_visit, &a);
         }
         ie_tile_store_foreach(d->list.items[i].px->store, px_visit, &c);

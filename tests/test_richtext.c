@@ -287,6 +287,22 @@ static void test_files(void) {
         CHECK(ie_doc_preview_text(d, 1, t, g_font, g_len, 0));
         ie_doc_commit_preview(d, NULL);
         CHECK(ie_doc_layer(d, 1)->style.item[0].on);
+        /* So do editable filters, and the text under them can still change. */
+        p = *ie_doc_layer(d, 1);
+        p.filters.count = 1;
+        p.filters.item[0].effect.type = IE_EFFECT_GAUSSIAN;
+        p.filters.item[0].effect.v[0] = 6;
+        CHECK(ie_doc_set_props(d, 1, &p, "Filter"));
+        uint8_t *before = malloc((size_t)640 * 480 * 4), *after = malloc((size_t)640 * 480 * 4);
+        CHECK(before && after && ie_doc_flatten(d, before));
+
+        t->path_offset += 40;
+        CHECK(ie_doc_preview_text(d, 1, t, g_font, g_len, 0));
+        ie_doc_commit_preview(d, NULL);
+        CHECK(ie_doc_layer(d, 1)->filters.count == 1 && ie_doc_flatten(d, after));
+        CHECK(memcmp(before, after, (size_t)640 * 480 * 4) != 0);
+        free(before);
+        free(after);
         saved(d, IE_FILE_ORA, DEPTHS[k]);
         ie_doc_free(d);
 

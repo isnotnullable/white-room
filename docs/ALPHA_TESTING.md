@@ -171,6 +171,21 @@ sample stroke.
 - Projects (.ora) keep shapes. PSD and other formats get pixels.
 - Not on an infinite canvas. On a seamless texture a shape is cut off at the edges.
 
+## Editable filters
+
+A filter from the Filters menu now stays on the layer. It is listed under the
+layer: click its name to change the settings, tick it to show or hide it, use the
+arrows to change the order, or press x to remove it. Right click to apply the
+filters for good. Painting goes on underneath them.
+
+- Untick "Keep editable" in the filter's window to change the pixels for good, as
+  before. With a selection, on a mask or on an infinite canvas that is always so.
+- A layer can keep up to 8 filters.
+- Spin, zoom and the distortions, and any filter too slow to follow the brush,
+  step aside while you paint and return when you lift the pen.
+- Projects (.ora) keep them. Other programs that open the project see the layer
+  without them. PSD files get the filtered pixels.
+
 ## Layer effects
 
 Layer > Layer effects, or the Effects button under the layer buttons, gives a

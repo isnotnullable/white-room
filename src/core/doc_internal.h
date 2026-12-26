@@ -80,6 +80,7 @@ typedef struct view_size { /* the parts of ie_doc that follow from the canvas si
 typedef struct stroke stroke;
 typedef struct ie_space ie_space; /* infinite.h */
 struct ie_fx;
+struct doc_filtered; /* filters.c */
 typedef struct adjust_slot {
     ie_adjust key;
     ie_adjust_prog *prog;
@@ -99,8 +100,9 @@ struct ie_doc {
     int nlevels;
     layer_list preview_before;
     bool preview_open;
-    const char *preview_label; /* a string literal, or NULL */
-    struct ie_fx *fx;          /* the filter being tried out: the preview is its */
+    const char *preview_label;     /* a string literal, or NULL */
+    struct ie_fx *fx;              /* the filter being tried out: the preview is its */
+    struct doc_filtered *filtered; /* what layers look like with their filters */
     stroke *stroke;
     ie_channel channel; /* what the view shows */
     extra_list extra;
@@ -312,6 +314,11 @@ static inline bool doc_styled(const layer_item *it) {
            ie_style_any(&it->props.style);
 }
 
+static inline bool doc_has_filters(const layer_item *it) {
+    return (it->kind == IE_LAYER_RASTER || it->kind == IE_LAYER_TEXT || it->kind == IE_LAYER_SHAPE) &&
+           ie_filters_any(&it->props.filters);
+}
+
 /* paint.c: does the running stroke paint on these pixels or this mask? */
 bool doc_stroke_changes(const ie_doc *d, const layer_px *p);
 
@@ -392,6 +399,20 @@ bool doc_px_outside(const ie_doc *d, const layer_px *p); /* any pixel off the ca
 
 /* effects_doc.c: the document drops the running preview of a filter. */
 void doc_fx_drop(ie_doc *d);
+
+/* filters.c */
+/* How far around a change the filters of entry i can change what it looks like,
+ * -1 for anywhere. */
+int doc_filters_reach(const ie_doc *d, int i);
+/* What entry i looks like, at least inside the rectangle, which may reach past
+ * the canvas. The layer's own pixels if there is nothing to apply, without
+ * memory, or during a stroke that the filters cannot keep up with. */
+const ie_tile_store *doc_filtered_store(ie_doc *d, int i, int64_t x0, int64_t y0, int64_t x1, int64_t y1);
+/* The stroke is over: show the filters again that it had to leave out. */
+void doc_filters_stroke_done(ie_doc *d);
+void doc_filters_free(ie_doc *d);
+/* Milliseconds spent on filters so far. */
+double doc_filters_spent(const ie_doc *d);
 
 /* shape.c */
 layer_shape *doc_shape_new(const ie_shape *s);
