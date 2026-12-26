@@ -5,6 +5,7 @@
 #include <SDL3/SDL.h>
 
 #include "files.h"
+#include "ie/ie_composite.h"
 #include "ie/ie_export.h"
 #include "ie/ie_io.h"
 
@@ -16,8 +17,18 @@ static struct {
     bool       ours;            /* the system's clipboard holds `im` */
 } g;
 
-const clip_image *clipboard_image(void) { return g.im.rgba ? &g.im : NULL; }
+const clip_image *clipboard_image(void) { return g.im.px ? &g.im : NULL; }
 bool clipboard_shared(void) { return !g.off; }
+
+/* What was copied with 8 bits per channel, which every program can read. NULL
+ * when there is none or no memory. free() it unless it is g.im.px itself. */
+static uint8_t *plain_pixels(void) {
+    const size_t n = (size_t)g.im.w * (size_t)g.im.h;
+    if (!g.im.px || g.im.fmt == IE_FMT_RGBA8) return (uint8_t *)g.im.px;
+    uint8_t *p = (uint8_t *)malloc(n * 4);
+    if (p) ie_rgba_convert(IE_FMT_RGBA8, p, g.im.fmt, g.im.px, n);
+    return p;
+}
 
 /* ---- the system's side ---- */
 
@@ -71,17 +82,19 @@ static HANDLE render(UINT format) {
     const clip_image *im = &g.im;
     HANDLE m = NULL;
     void *p;
-    if (!im->rgba) return NULL;
+    uint8_t *rgba = plain_pixels();
+    if (!rgba) return NULL;
     if (format == CF_DIB) {
         m = GlobalAlloc(GMEM_MOVEABLE, ie_dib_size(im->w, im->h));
-        if (m && (p = GlobalLock(m)) != NULL) { ie_dib_write(im->rgba, im->w, im->h, (uint8_t *)p); GlobalUnlock(m); }
+        if (m && (p = GlobalLock(m)) != NULL) { ie_dib_write(rgba, im->w, im->h, (uint8_t *)p); GlobalUnlock(m); }
     } else if (format == png_format()) {
         ie_buf b;
         SDL_zero(b);
-        if (ie_write_png(im->rgba, im->w, im->h, &b)) m = GlobalAlloc(GMEM_MOVEABLE, b.len);
+        if (ie_write_png(rgba, im->w, im->h, &b)) m = GlobalAlloc(GMEM_MOVEABLE, b.len);
         if (m && (p = GlobalLock(m)) != NULL) { SDL_memcpy(p, b.data, b.len); GlobalUnlock(m); }
         ie_buf_free(&b);
     }
+    if (rgba != im->px) free(rgba);
     return m;
 }
 
@@ -209,8 +222,13 @@ static ie_buf g_png;            /* the encoded picture, once somebody asked */
 static const void *SDLCALL provide(void *user, const char *mime, size_t *size) {
     (void)user;
     *size = 0;
-    if (!g.im.rgba || !mime || SDL_strcmp(mime, "image/png") != 0) return NULL;
-    if (!g_png.len && !ie_write_png(g.im.rgba, g.im.w, g.im.h, &g_png)) { ie_buf_free(&g_png); return NULL; }
+    if (!g.im.px || !mime || SDL_strcmp(mime, "image/png") != 0) return NULL;
+    if (!g_png.len) {
+        uint8_t *rgba = plain_pixels();
+        const bool ok = rgba && ie_write_png(rgba, g.im.w, g.im.h, &g_png);
+        if (rgba != g.im.px) free(rgba);
+        if (!ok) { ie_buf_free(&g_png); return NULL; }
+    }
     *size = g_png.len;
     return g_png.data;
 }
@@ -294,9 +312,9 @@ static void sys_quit(void) { sys_withdraw(); }
 
 /* ---- both sides together ---- */
 
-bool clipboard_put(uint8_t *rgba, int x, int y, int w, int h, bool keep_here) {
-    uint8_t *old = g.im.rgba;
-    g.im = (clip_image){ rgba, x, y, w, h };
+bool clipboard_put(void *px, ie_format fmt, int x, int y, int w, int h, bool keep_here) {
+    void *old = g.im.px;
+    g.im = (clip_image){ px, fmt, x, y, w, h };
     free(old);
     return g.off || sys_offer(keep_here);
 }
@@ -306,7 +324,7 @@ clip_result clipboard_import(ie_doc *d, char *note, size_t cap) {
     return g.off || g.ours ? CLIP_NOTHING : sys_import(d, note, cap);
 }
 
-bool clipboard_any(void) { return g.im.rgba || (!g.off && sys_any()); }
+bool clipboard_any(void) { return g.im.px || (!g.off && sys_any()); }
 
 void clipboard_share(bool on) {
     if (on == !g.off) return;
@@ -316,6 +334,6 @@ void clipboard_share(bool on) {
 
 void clipboard_quit(void) {
     sys_quit();
-    free(g.im.rgba);
+    free(g.im.px);
     SDL_zero(g);
 }

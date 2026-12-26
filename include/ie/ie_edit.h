@@ -63,6 +63,8 @@ bool ie_doc_set_clip(ie_doc *d, int i, bool on);
  * none. Children come before their group. */
 bool ie_doc_load_entry(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p,
                        int x, int y, int w, int h, const uint8_t *rgba);
+bool ie_doc_load_entry_px(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p,
+                          int x, int y, int w, int h, ie_format fmt, const void *px);
 
 /* ---- layer masks ----
  * The store holds how much is HIDDEN (A8), so a missing tile hides nothing. */
@@ -112,6 +114,8 @@ bool ie_doc_clear_selected(ie_doc *d);                        /* on the active l
 /* The selected part of the active layer, or of the whole picture. Returns
  * malloc'd RGBA8, NULL when nothing is there. */
 uint8_t *ie_doc_copy_selected(ie_doc *d, bool whole_picture, int *x, int *y, int *w, int *h);
+/* The same as RGBA8 or RGBA16. */
+void    *ie_doc_copy_selected_px(ie_doc *d, bool whole_picture, ie_format fmt, int *x, int *y, int *w, int *h);
 bool ie_doc_layer_from_selected(ie_doc *d, bool cut);
 
 /* ---- painting ---- */

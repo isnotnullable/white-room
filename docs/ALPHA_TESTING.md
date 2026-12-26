@@ -73,7 +73,8 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    layer has pixels. Several layers, adjustments and groups can be clipped to one.
 12. Add a mask and paint: light colours show the layer, dark ones hide it. The M
    in the layer list switches between painting the layer and its mask. Put layers in a group with Ctrl+G.
-13. Save all of that as `.ora` and reopen it.
+13. Save all of that as `.ora` and reopen it. Do it once with 16 bits per
+   channel as well (File > New, or Image > Colour depth).
 14. Try a very large image. The limit is 16384 pixels on a side and 134
    megapixels in total.
 15. AI > Texture maps, Make seamless and Upscale work without any model. For
@@ -188,7 +189,8 @@ File > New offers three, and the Image menu changes an open image.
 - The 3D view shows textures at up to 4096 pixels a side. Exports are full size.
 - Turning or mirroring a normal map layer moves its pixels, but does not turn
   the directions stored in them.
-- Texture export writes 8-bit PNG or uncompressed KTX2, no EXR.
+- Texture export writes PNG with the depth of the image, or uncompressed KTX2 with
+  8 bits. No EXR.
 - A shader that takes very long can make the graphics driver stop. The editor
   then offers to start the 3D view again.
 - A0 at 300 DPI is larger than an image can be. Use 200 DPI, or a smaller paper.
@@ -197,7 +199,10 @@ File > New offers three, and the Image menu changes an open image.
 - One image prints on one page: no posters over several sheets.
 - On Linux and macOS printing uses CUPS. The preview does not know the blank
   edges of the printer.
-- 8 bits per channel. Colour profiles and photo metadata are dropped on save.
+- 8 or 16 bits per channel, not 32. In 16-bit images, layer masks, selections, brush
+  colours, the picture on the screen, AI results, shader results and textures baked
+  from a model still have 8 bits.
+- Colour profiles and photo metadata are dropped on save.
 - Saving a large image blocks the window for some seconds.
 - Layer names outside Latin scripts show as question marks, but save correctly.
 - Layers of new images are blended as sRGB values, as in most editors. Projects

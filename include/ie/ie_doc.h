@@ -53,6 +53,11 @@ int         ie_doc_height(const ie_doc *d);
  * all layers. Masks and selections always have 8 bits. Functions here that take
  * or give RGBA8 convert as needed; the ones ending in _px take a format. */
 ie_format   ie_doc_format(const ie_doc *d);
+/* Convert all layers. One undo step, or none before the first layer. From 16
+ * bits to 8, fine noise hides the bands that rounding would show. */
+bool        ie_doc_set_format(ie_doc *d, ie_format fmt);
+/* The same without history, for file loaders. After a failure only free it. */
+bool        ie_doc_load_format(ie_doc *d, ie_format fmt);
 
 /* ---- layers ---- */
 int                   ie_doc_layer_count(const ie_doc *d);
@@ -69,6 +74,8 @@ void                  ie_doc_set_active(ie_doc *d, int i);
 bool        ie_doc_add_layer(ie_doc *d, const char *name);        /* above the active layer */
 bool        ie_doc_add_image_layer(ie_doc *d, const char *name, int x, int y,
                                    int w, int h, const uint8_t *rgba);
+bool        ie_doc_add_image_layer_px(ie_doc *d, const char *name, int x, int y,
+                                      int w, int h, ie_format fmt, const void *px);
 bool        ie_doc_delete_layer(ie_doc *d, int i);                /* with its children; keeps the last layer */
 bool        ie_doc_duplicate_layer(ie_doc *d, int i);
 /* With groups in the document only single steps work, see ie_doc_move_layer_step. */
@@ -208,6 +215,8 @@ uint32_t       ie_doc_attachment_version(const ie_doc *d);   /* changes with any
 
 bool        ie_doc_pick(ie_doc *d, int x, int y, uint8_t rgba[4]);
 bool        ie_doc_flatten(ie_doc *d, uint8_t *rgba);      /* W*H*4 bytes, straight alpha */
+/* The same as RGBA8 or RGBA16. */
+bool        ie_doc_flatten_px(ie_doc *d, ie_format fmt, void *px);
 
 #ifdef __cplusplus
 }

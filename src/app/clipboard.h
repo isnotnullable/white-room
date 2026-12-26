@@ -12,14 +12,15 @@ extern "C" {
 #endif
 
 typedef struct clip_image {
-    uint8_t *rgba;              /* straight alpha */
+    void    *px;                /* straight alpha */
+    ie_format fmt;              /* IE_FMT_RGBA8 or IE_FMT_RGBA16; other programs get 8 bits */
     int      x, y, w, h;        /* where in its document it was */
 } clip_image;
 
-/* Takes over rgba, which was malloc'd. `keep_here`: ask the system not to send
+/* Takes over px, which was malloc'd. `keep_here`: ask the system not to send
  * it to other computers. Returns false when other programs should have got it
  * but cannot; pasting in this program works all the same. */
-bool              clipboard_put(uint8_t *rgba, int x, int y, int w, int h, bool keep_here);
+bool              clipboard_put(void *px, ie_format fmt, int x, int y, int w, int h, bool keep_here);
 /* What was copied in this program, or NULL. */
 const clip_image *clipboard_image(void);
 

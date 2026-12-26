@@ -62,7 +62,7 @@ static bool grid_read(tile_grid *g, ie_doc *d, const layer_px *px, int32_t node)
     const ie_format fmt = ie_tile_store_format(px->store);
     for (int y = 0; y < g->ny; y++) for (int x = 0; x < g->nx; x++) {
         ie_tile *t = g->t[y * g->nx + x] = ie_tile_new(fmt);
-        if (!t || !space_read(d, px, node, (g->tx + x) * T, (g->ty + y) * T, T, T, (uint8_t *)(uintptr_t)ie_tile_data(t))) return false;
+        if (!t || !space_read(d, px, node, (g->tx + x) * T, (g->ty + y) * T, T, T, fmt, (void *)(uintptr_t)ie_tile_data(t))) return false;
     }
     return true;
 }
@@ -382,7 +382,7 @@ static bool put_back(ie_fx *s) {
     const int32_t held = d->held;
     d->held = s->frame + 1;
     const int x0 = (int)s->box.x0, y0 = (int)s->box.y0;
-    ok = ok && space_fill_store(d, hole, x0, y0, w, h, cut) && space_fill_store(d, fill, x0, y0, w, h, px);
+    ok = ok && space_fill_store(d, hole, x0, y0, w, h, IE_FMT_A8, cut) && space_fill_store(d, fill, x0, y0, w, h, s->src.fmt, px);
     if (ok && s->mask) {
         rest = space_join(d, s->was, hole, IE_SEL_SUBTRACT);
         all = rest ? space_join(d, rest, fill, IE_SEL_ADD) : NULL;

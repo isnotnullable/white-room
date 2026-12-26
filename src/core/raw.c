@@ -118,7 +118,7 @@ static bool preview(const uint8_t *d, size_t n, fmt_image *im, fmt_err e) {
         if (!o) o = container_orientation(d, n);
         im->simplified = true;
         snprintf(im->note, sizeof im->note, "This is the %d x %d picture the camera made, not the raw sensor data.", im->w, im->h);
-        im->px = io_orient(im->px, &im->w, &im->h, o);
+        im->px = io_orient(im->px, im->fmt, &im->w, &im->h, o);
         return im->px || fmt_fail(e, "Out of memory.");
     }
     return fmt_fail(e, "This raw photo holds no picture the editor can read. Adobe DNG Converter can turn it into a DNG file, which can be opened.");
@@ -467,7 +467,7 @@ static void demosaic(const dng *g, bool bayer, long x, long y, float o[3]) {
 /* Linear 0..1 to an sRGB byte, with the photo's own tone curve or a mild S
  * shape of our own: a straight rendering looks flat on a screen. */
 enum { TONES = 4096 };
-static void tone_table(const dng *g, uint8_t *tab) {
+static void tone_table(const dng *g, float *tab) {
     const tiff_tag *c = tiff_find(&g->main, 50940);
     /* A curve that comes with a map of local gains (tag 52525) is too dark
      * without it. */
@@ -486,7 +486,7 @@ static void tone_table(const dng *g, uint8_t *tab) {
             v = ie_linear_to_srgb((float)x);
             v = v + 0.35 * v * (1 - v) * (v - 0.25);
         }
-        tab[i] = (uint8_t)((v < 0 ? 0 : v > 1 ? 1 : v) * 255 + 0.5);
+        tab[i] = (float)((v < 0 ? 0 : v > 1 ? 1 : v) * 65535);
     }
 }
 
@@ -516,11 +516,12 @@ static bool develop(dng *g, fmt_image *im, fmt_err e) {
     exposure = pow(2, exposure < -5 ? -5 : exposure > 5 ? 5 : exposure);
     float f[9];
     for (int i = 0; i < 9; i++) f[i] = (float)(m.m[i] * exposure);
-    uint8_t tab[TONES + 1];
+    float tab[TONES + 1];
     tone_table(g, tab);
-    if (!(im->px = (uint8_t *)malloc((size_t)im->w * (size_t)im->h * 4))) return fmt_fail(e, "Out of memory.");
+    if (!(im->px = (uint8_t *)malloc((size_t)im->w * (size_t)im->h * 8))) return fmt_fail(e, "Out of memory.");
+    im->fmt = IE_FMT_RGBA16;
     const bool bayer = g->planes == 1 && is_bayer(g);
-    uint8_t *o = im->px;
+    uint16_t *o = (uint16_t *)(void *)im->px;
     for (int y = 0; y < im->h; y++) {
         for (int x = 0; x < im->w; x++, o += 4) {
             float c[3];
@@ -529,15 +530,17 @@ static bool develop(dng *g, fmt_image *im, fmt_err e) {
             for (int k = 0; k < 3; k++) c[k] = c[k] < 0 ? 0 : c[k] > 1 ? 1 : c[k];
             for (int k = 0; k < 3; k++) {
                 const float v = f[k * 3] * c[0] + f[k * 3 + 1] * c[1] + f[k * 3 + 2] * c[2];
-                o[k] = tab[v <= 0 ? 0 : v >= 1 ? TONES : (int)(sqrtf(v) * TONES + 0.5f)];
+                const float at = v <= 0 ? 0 : v >= 1 ? TONES : sqrtf(v) * TONES;
+                const int i = at < TONES ? (int)at : TONES - 1;
+                o[k] = (uint16_t)(tab[i] + (tab[i + 1] - tab[i]) * (at - (float)i) + 0.5f);
             }
-            o[3] = 255;
+            o[3] = 65535;
         }
     }
     im->simplified = true;
     fmt_note(im, known ? "It was developed from the raw sensor data with standard settings."
                        : "It was developed from the raw sensor data. The file does not describe the camera's colours, so they may look off.");
-    im->px = io_orient(im->px, &im->w, &im->h, (int)tiff_int(&g->t, &g->main, 274, 0, 1));
+    im->px = io_orient(im->px, im->fmt, &im->w, &im->h, (int)tiff_int(&g->t, &g->main, 274, 0, 1));
     return im->px || fmt_fail(e, "Out of memory.");
 }
 
