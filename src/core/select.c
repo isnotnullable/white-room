@@ -494,6 +494,19 @@ bool ie_doc_select_similar(ie_doc *d, int x, int y, int tolerance, bool connecte
     return combine(d, cov, op, "Select similar");
 }
 
+bool ie_doc_select_mask(ie_doc *d, const uint8_t *cover, ie_sel_op op) {
+    if (d->space || !ready(d)) return false;
+    uint8_t *cov = new_cover(d);
+    if (cov) memcpy(cov, cover, (size_t)d->w * (size_t)d->h);
+    return combine(d, cov, op, "Select object");
+}
+
+bool ie_doc_selection_flat(const ie_doc *d, uint8_t *cover) {
+    if (d->space || !d->sel) return false;
+    doc_sel_flat(d, cover);
+    return true;
+}
+
 bool ie_doc_select_layer(ie_doc *d, int i, ie_sel_op op) {
     if (i < 0 || i >= d->list.count || !ready(d)) return false;
     if (d->space) return space_combine(d, space_alpha(d, d->list.items[i].px), op, "Select layer");

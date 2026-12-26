@@ -1960,6 +1960,8 @@ void ai_ui_show_upscale(void) {
     g.panel = g.focus_panel = true;
 }
 
+void ai_ui_show_models(void) { g.models_window = true; }
+
 void ai_ui_init(SDL_Renderer *r) {
     SDL_zero(g);
     g.ren = r;
@@ -1982,6 +1984,11 @@ static void wake_tools(void) {
     g.want_model = -1;
     look_in_folder();
     refresh();
+}
+
+ai_settings *ai_ui_settings(void) {
+    wake_tools();
+    return &g.set;
 }
 
 void ai_ui_shutdown(void) {

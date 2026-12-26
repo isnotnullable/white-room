@@ -65,7 +65,7 @@ typedef struct ai_request {
     const char *model, *prompt;
     int task, w, h, scale;
     uint64_t seed;
-    bool wrap, local_only;
+    bool wrap, local_only, keep; /* keep: the model stays loaded */
     const ie_param *params;
     int param_count;
 } ai_request;

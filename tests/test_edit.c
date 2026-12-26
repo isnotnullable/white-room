@@ -1128,7 +1128,20 @@ static void test_endless_text(void) {
     ie_doc_free(d);
 }
 
+/* Coverage made elsewhere, as click to select makes it. */
+static void test_select_mask(void) {
+    ie_doc *d = ie_doc_new(4, 1);
+    const uint8_t cover[4] = { 0, 255, 128, 0 }, more[4] = { 255, 0, 0, 0 };
+    uint8_t got[4];
+    CHECK(d && !ie_doc_selection_flat(d, got));
+    CHECK(ie_doc_select_mask(d, cover, IE_SEL_REPLACE) && ie_doc_selection_flat(d, got) && !memcmp(got, cover, 4));
+    CHECK(ie_doc_select_mask(d, more, IE_SEL_ADD) && ie_doc_selection_flat(d, got) && got[0] == 255 && got[1] == 255);
+    CHECK(ie_doc_undo(d) && ie_doc_selection_flat(d, got) && !memcmp(got, cover, 4));
+    ie_doc_free(d);
+}
+
 int main(void) {
+    test_select_mask();
     test_groups();
     test_masks();
     test_adjust();

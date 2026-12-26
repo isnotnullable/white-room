@@ -16,6 +16,7 @@ enum EditTool {
     ED_ELLIPSE,
     ED_LASSO,
     ED_WAND,
+    ED_SMART, /* click to select, see ai_select.h */
     ED_MOVE,
     ED_TRANSFORM,
     ED_CROP,

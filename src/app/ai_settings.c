@@ -278,6 +278,7 @@ char *ai_request_json(const ai_settings *s, ai_connection *c, const ai_request *
         yyjson_mut_obj_add_int(d, o, "scale", r->scale);
         yyjson_mut_obj_add_bool(d, o, "wrap", r->wrap);
         yyjson_mut_obj_add_bool(d, o, "local_only", r->local_only);
+        yyjson_mut_obj_add_bool(d, o, "keep", r->keep);
         for (int i = 0; i < r->param_count; i++) yyjson_mut_obj_add_str(d, p, r->params[i].key, r->params[i].value);
         yyjson_mut_obj_add_val(d, o, "params", p);
     }

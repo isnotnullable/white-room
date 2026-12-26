@@ -67,6 +67,7 @@ static const struct {
     { "Ellipse", "O", "Select an ellipse" },
     { "Lasso", "L", "Select an area by drawing around it" },
     { "Wand", "W", "Select an area of similar colour" },
+    { "AI select", "A", "Click an object to select it. Runs on this computer" },
     { "Move", "V", "Move the layer or the selected pixels" },
     { "Transform", "T", "Scale, turn and move the layer or the selected pixels" },
     { "Crop", "C", "Cut the image down to a rectangle" },
@@ -308,7 +309,7 @@ static EditTool edit_tool(Tool t) { return t >= TOOL_EDIT && t != TOOL_MASK ? (E
 /* Why a tool cannot be used on this document, or NULL. */
 static const char *tool_problem(const App *a, Tool t) {
     if (!endless(a)) return NULL;
-    return t == TOOL_MASK ? ED_NEEDS_SIZE : edit_tool(t) == ED_CROP ? ED_NO_EDGES : NULL;
+    return t == TOOL_MASK || edit_tool(t) == ED_SMART ? ED_NEEDS_SIZE : edit_tool(t) == ED_CROP ? ED_NO_EDGES : NULL;
 }
 
 static void pick_tool(App *a, Tool t) {
@@ -1356,6 +1357,7 @@ static void key_down(App *a, const SDL_KeyboardEvent *e) {
     case SDLK_O:
     case SDLK_L:
     case SDLK_W:
+    case SDLK_A:
     case SDLK_V:
     case SDLK_T:
     case SDLK_C:

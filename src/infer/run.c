@@ -472,6 +472,7 @@ static bool whole(runner *k, ie_run_result *res) {
             t->name = "Cutout";
             break;
         case IE_TASK_SEAMLESS: t->name = "Seamless texture"; break;
+        case IE_TASK_SELECT: t->name = "Selection"; break;
         default: t->name = "Restyled image"; break;
         }
         if (r->task == IE_TASK_FILTER) /* what was transparent stays so */
