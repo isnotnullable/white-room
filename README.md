@@ -32,6 +32,8 @@ limits.
   and CMYK or Lab files for print shops.
 - Recovery copies of unsaved work, offered after a crash, and optional autosave
   to the file itself (Edit > Settings).
+- Recorded actions (Edit > Actions), kept as INI files, and batch processing
+  (File > Batch process) that leaves the originals alone unless told otherwise.
 - Three canvas types: fixed size, seamless (wrap-around) textures, and an
   infinite canvas with unlimited zoom (`include/ie/ie_canvas.h`).
 - Material and shader workspace (F6): layers belong to texture channels such as

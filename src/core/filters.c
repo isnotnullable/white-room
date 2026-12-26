@@ -567,7 +567,7 @@ static void share_visit(ie_tile_key k, const ie_tile *t, void *user) {
     ie_tile_unref(ie_tile_store_swap((ie_tile_store *)user, k, ie_tile_ref((ie_tile *)(uintptr_t)t)));
 }
 
-bool ie_doc_apply_filters(ie_doc *d, int i) {
+bool doc_do_apply_filters(ie_doc *d, int i) {
     if (doc_busy(d) || !ie_doc_can_filter(d, i)) return false;
     ie_doc_commit_preview(d, NULL);
     layer_item *it = &d->list.items[i];

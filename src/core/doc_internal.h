@@ -5,6 +5,7 @@
 
 #include "ie/ie_canvas.h"
 #include "ie/ie_colour.h"
+#include "ie/ie_effects.h"
 #include "ie/ie_edit.h"
 #include "ie/ie_shape.h"
 
@@ -115,8 +116,9 @@ struct ie_doc {
     bool wrap;                     /* the edges join up */
     ie_space *space;               /* infinite documents only; w, h and levels are 0 then */
     ie_view cam;
-    int32_t held;      /* 1 + the frame set with ie_doc_hold, 0 = follow the view */
-    layer_px *lift_px; /* infinite: the selected pixels, while lifted */
+    struct ie_recorder *recorder; /* record.c, or NULL */
+    int32_t held;                 /* 1 + the frame set with ie_doc_hold, 0 = follow the view */
+    layer_px *lift_px;            /* infinite: the selected pixels, while lifted */
     uint8_t paper[4];
     uint32_t tick; /* last tile version handed out */
     layer_px *sel; /* A8, or NULL when nothing is selected */
@@ -422,5 +424,55 @@ layer_px *doc_shape_render(const ie_doc *d, const ie_shape *s);
 
 /* text.c */
 layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font, size_t len, int index);
+
+/* record.c: the public functions that change a document are there. Each calls
+ * one of these, which do the work, and notes it down for a running recorder. */
+bool doc_do_set_format(ie_doc *d, ie_format fmt);
+bool doc_do_add_layer(ie_doc *d, const char *name);
+bool doc_do_delete_layer(ie_doc *d, int i);
+bool doc_do_duplicate_layer(ie_doc *d, int i);
+bool doc_do_move_layer(ie_doc *d, int from, int to);
+bool doc_do_merge_down(ie_doc *d, int i);
+bool doc_do_set_props(ie_doc *d, int i, const ie_layer_props *pin, const char *label);
+bool doc_do_set_wrap(ie_doc *d, bool on);
+bool doc_do_add_group(ie_doc *d, const char *name);
+bool doc_do_group_layer(ie_doc *d, int i, const char *name);
+bool doc_do_ungroup(ie_doc *d, int i);
+bool doc_do_add_adjustment(ie_doc *d, const char *name, const ie_adjust *a);
+bool doc_do_move_layer_step(ie_doc *d, int i, bool up);
+bool doc_do_merge_group(ie_doc *d, int i);
+bool doc_do_flatten_layers(ie_doc *d);
+bool doc_do_rasterize(ie_doc *d, int i);
+bool doc_do_set_clip(ie_doc *d, int i, bool on);
+bool doc_do_add_mask(ie_doc *d, int i, ie_mask_init init);
+bool doc_do_invert_mask(ie_doc *d, int i);
+bool doc_do_remove_mask(ie_doc *d, int i, bool apply);
+bool doc_do_transform(ie_doc *d, const double m[6], ie_filter f);
+bool doc_do_set_canvas(ie_doc *d, int x, int y, int w, int h, bool cut, const char *label);
+bool doc_do_scale_image(ie_doc *d, int w, int h, ie_filter f);
+bool doc_do_turn_image(ie_doc *d, ie_turn t);
+bool doc_do_warp(ie_doc *d, const ie_warp *w, ie_filter f);
+bool doc_do_clear_selected(ie_doc *d);
+bool doc_do_layer_from_selected(ie_doc *d, bool cut);
+bool doc_do_select_polygon(ie_doc *d, const double *xy, int n, ie_sel_op op);
+bool doc_do_select_ellipse(ie_doc *d, double x0, double y0, double x1, double y1, ie_sel_op op);
+bool doc_do_select_similar(ie_doc *d, int x, int y, int tolerance, bool connected, bool whole_picture, ie_sel_op op);
+bool doc_do_select_layer(ie_doc *d, int i, ie_sel_op op);
+bool doc_do_select_all(ie_doc *d);
+bool doc_do_select_none(ie_doc *d);
+bool doc_do_select_invert(ie_doc *d);
+bool doc_do_select_grow(ie_doc *d, int px);
+bool doc_do_select_feather(ie_doc *d, float radius);
+bool doc_do_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance);
+bool doc_do_gradient(ie_doc *d, const ie_gradient *g);
+bool doc_do_apply_filters(ie_doc *d, int i);
+bool doc_do_assign_profile(ie_doc *d, const ie_profile *p);
+bool doc_do_convert_profile(ie_doc *d, const ie_profile *p, ie_intent intent, bool black_point);
+void doc_do_commit_preview(ie_doc *d, const char *label);
+bool doc_do_fx_apply(ie_fx *s);
+/* The document is going away. */
+void doc_record_forget(ie_doc *d);
+/* effects_doc.c: the session's document and filter. False if it has no document. */
+bool doc_fx_about(const ie_fx *s, ie_doc **d, ie_effect *e);
 
 #endif

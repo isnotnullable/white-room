@@ -48,6 +48,14 @@ size_t ie_undo_redo_depth(const ie_undo *u);
 /* Drop the oldest steps while the tiles they hold exceed max_bytes (0 = no
  * limit). The newest step is always kept. */
 void ie_undo_set_budget(ie_undo *u, size_t max_bytes);
+/* How many steps were ever recorded. It only grows. */
+uint64_t ie_undo_commits(const ie_undo *u);
+/* Make the newest n steps that can be undone into one. */
+void ie_undo_group(ie_undo *u, size_t n, const char *label);
+/* Told about every step that is recorded, undone or redone. */
+typedef enum ie_undo_event { IE_UNDO_RECORDED, IE_UNDO_UNDONE, IE_UNDO_REDONE } ie_undo_event;
+typedef void (*ie_undo_fn)(ie_undo_event e, const char *label, void *user);
+void ie_undo_set_listener(ie_undo *u, ie_undo_fn fn, void *user); /* NULL to stop */
 /* Identifies the current state: equal ids mean equal content. */
 uint64_t ie_undo_state_id(const ie_undo *u);
 /* Called for each tile that undo, redo or cancel replaced. */

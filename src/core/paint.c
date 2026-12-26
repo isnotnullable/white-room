@@ -1378,7 +1378,7 @@ static bool fill_view(ie_doc *d, int x, int y, uint8_t rgba[4], int tolerance) {
     return ok;
 }
 
-bool ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) {
+bool doc_do_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) {
     if (doc_busy(d)) return false;
     if (d->wrap) {
         x = (int)ie_floormod(x, d->w);
@@ -1471,7 +1471,7 @@ static void shade_gradient(void *user, int x, int y, int n, ie_format fmt, void 
     }
 }
 
-bool ie_doc_gradient(ie_doc *d, const ie_gradient *g) {
+bool doc_do_gradient(ie_doc *d, const ie_gradient *g) {
     grad q;
     q.g = *g;
     q.g.opacity = clamp01(g->opacity);
