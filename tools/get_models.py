@@ -34,8 +34,9 @@ def main(system, folder, names):
             with open(os.path.join(folder, to), "wb") as f:
                 f.write(z.read(name))
     for name in names:
-        with open(os.path.join(folder, models[name]["file"]), "wb") as f:
-            f.write(fetch(models[name]))
+        for part in [models[name], *models[name].get("more", [])]:
+            with open(os.path.join(folder, part["file"]), "wb") as f:
+                f.write(fetch(part))
 
 
 if __name__ == "__main__":

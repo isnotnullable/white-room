@@ -751,6 +751,7 @@ static void start(ie_doc *d, int model_at) {
         par[pc++] = { "invert_height", g.invert ? "1" : "0" };
         par[pc++] = { "directx", g.directx ? "1" : "0" };
     }
+    if (!has_params(m) && task == IE_TASK_PBR_MAPS) par[pc++] = { "directx", g.directx ? "1" : "0" };
     if (has_params(m) && task == IE_TASK_SEAMLESS) par[pc++] = { "blend", num_text(num[0], 24, g.blend) };
     if (is_sd(m) && (m->caps & IE_CAP_PROMPT)) {
         if (g.negative[0]) par[pc++] = { "negative_prompt", g.negative };
@@ -1179,7 +1180,7 @@ static void next_download(void) {
         g.download_at = g.want_model;
         g.want_model = -1;
         if (!SDL_strncmp(m->url, "https://", 8) && SDL_strlen(m->sha256) == 64)
-            g.download = ai_job_download(m->url, path, m->sha256, m->bytes, g.wake);
+            g.download = ai_job_download(m->url, path, m->sha256, m->part_bytes, g.wake);
     }
     if (!g.download) {
         g.want_model = -1;
@@ -1197,9 +1198,13 @@ static void download_ended(void) {
         ai_settings_prefer(&g.set, g.dl[g.download_at].task, ref);
         changed();
     }
+    const bool got = ai_job_state(g.download) == AI_DONE;
     ai_job_free(g.download);
     g.download = NULL;
     look_in_folder();
+    /* A model in several files: on to the next one. */
+    if (got && g.download_at >= 0 && g.download_at < g.downloads && !g.dl[g.download_at].installed)
+        g.want_model = g.download_at;
     refresh();
     next_download();
 }
@@ -1518,6 +1523,7 @@ static void options(ie_doc *d, const Model *m) {
         ImGui::Checkbox("Dark is high", &g.invert);
         ImGui::Checkbox("DirectX normals (green down)", &g.directx);
     }
+    if (m && !has_params(m) && task == IE_TASK_PBR_MAPS) ImGui::Checkbox("DirectX normals (green down)", &g.directx);
     if (m && has_params(m) && task == IE_TASK_SEAMLESS)
         ImGui::SliderFloat("Blend width", &g.blend, 0.02f, 0.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     if (task == IE_TASK_UPSCALE || task == IE_TASK_PBR_MAPS ||

@@ -123,6 +123,24 @@
       "license": "MIT", "license_url": "https://github.com/megvii-research/NAFNet/blob/main/LICENSE",
       "url": "https://drive.usercontent.google.com/download?id=1S0PVRbyTakYY9a82kujgZLbMihfNBLfC&export=download&confirm=t",
       "bytes": 271778961, "sha256": "329d3ab4077b8d6b7ff61de376e483714667960bf85be027bf4335cda701196f"
+    },
+    {
+      "id": "pbrify", "name": "PBRify, texture maps", "task": "pbr",
+      "note": "Normal, roughness and height maps of a surface, from a model trained on free textures.",
+      "file": "1x-PBRify_NormalV3.pth", "graph": "PBRify.graph.onnx",
+      "license": "CC0-1.0", "license_url": "https://github.com/Kim2091/PBRify_Remix/blob/main/LICENSE",
+      "url": "https://raw.githubusercontent.com/Kim2091/PBRify_Remix/190db5378909749bdbad0f951b5724ba066ea32d/Models/1x-PBRify_NormalV3.pth",
+      "bytes": 8942931, "sha256": "b0a18270da765f02eaae3c228203bee0677fc28b2854a562515e4aae9c61223b",
+      "more": [
+        {
+          "file": "1x-PBRify_RoughnessV2.pth", "url": "https://raw.githubusercontent.com/Kim2091/PBRify_Remix/190db5378909749bdbad0f951b5724ba066ea32d/Models/1x-PBRify_RoughnessV2.pth",
+          "bytes": 8938652, "sha256": "7003c39041af64cdb77d5120bd560a2878538fbb14a07657d8fd12aac5773679"
+        },
+        {
+          "file": "1x-PBRify_Height.pth", "url": "https://raw.githubusercontent.com/Kim2091/PBRify_Remix/190db5378909749bdbad0f951b5724ba066ea32d/Models/1x-PBRify_Height.pth",
+          "bytes": 8938652, "sha256": "5b973ecb8bae9d96d14d77b8a8f1d88fb6a8580bcc1bb55d2872811acdc4277d"
+        }
+      ]
     }
   ]
 }

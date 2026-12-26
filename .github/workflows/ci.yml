@@ -41,7 +41,7 @@ jobs:
         run: |
           mkdir models
           python tools/get_models.py ${{ runner.os == 'Windows' && 'windows-x64' || 'linux-x64' }} models \
-            realesr-general-x4v3 realesrgan-x4plus u2netp midas-v2.1-small
+            realesr-general-x4v3 realesrgan-x4plus u2netp midas-v2.1-small pbrify
           bin=$(find build -name 'ie_ai_tests*' -type f \( -name '*.exe' -o ! -name '*.*' \) | head -1)
           "$bin" build/plugins --local "" models data/ai_models.json
       # What the 3D view hands to Metal, through Apple's own compiler.

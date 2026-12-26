@@ -87,10 +87,19 @@ There is no model for restoring faces. The ones we looked at have terms that do
 not fit this project: CodeFormer allows only non-commercial use, and GFPGAN
 lists non-commercial components beside its Apache-2.0 licence.
 
+### Texture maps
+
+AI > Texture maps works without a model. The built-in method guesses from light
+and dark and makes five maps. PBRify (27 MB, CC0, by Kim2091, trained on free
+textures from ambientCG and Poly Haven) has learned what surfaces look like and
+makes normal, roughness and height maps at the full size of the picture. It
+makes no metallic or occlusion map. Its height map is gentle, and shadows or
+highlights baked into a photo show up in all three.
+
 ### Where the files come from
 
 Models are downloaded from their authors and checked against a known SHA-256.
-The upscalers and repair models are published as PyTorch files, which ONNX Runtime cannot read by
+The upscalers, repair models and texture map models are published as PyTorch files, which ONNX Runtime cannot read by
 itself. The folder `graphs` holds a small description of each network that
 points to the weights inside the author's file, so nothing has to be converted.
 `tools/pth_graphs.py` makes those descriptions:
@@ -110,7 +119,7 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 
 | Field | Meaning |
 | --- | --- |
-| `task` | `inpaint`, `upscale`, `background_removal`, `depth`, `edit` or `restore` |
+| `task` | `inpaint`, `upscale`, `background_removal`, `depth`, `edit`, `restore` or `pbr` |
 | `size` | the model takes only squares of this many pixels |
 | `max_size` | larger pictures are cut into overlapping parts of this size |
 | `multiple` | sides must be a multiple of this |
@@ -119,6 +128,7 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 | `graph` | an ONNX file beside `file`, when `file` holds only its weights |
 | `input_range`, `output_range` | 255 when values run from 0 to 255; otherwise 0 to 1 |
 | `mean`, `std` | three numbers each: input = (value - mean) / std |
+| `more` | up to two further files of weights the graph reads, each with `file`, `url`, `bytes` and `sha256` |
 | `stretch_output` | stretch the result to the full range from black to white |
 | `license`, `version` | shown to the user and written into the recipe |
 

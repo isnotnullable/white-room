@@ -637,6 +637,36 @@ static void test_local(char **argv) {
     }
     ie_image_free(&grain);
     r.input = im;
+    /* The texture maps, when they are there: parts must join without a trace. */
+    plug maps;
+    if (plug_open(&maps, "onnx_local", set, 3, "pbrify", err, sizeof err)) {
+        ie_image wide = picture(700, 120);
+        r.input = wide;
+        r.task = IE_TASK_PBR_MAPS;
+        r.wrap = true;
+        JOB_OK("onnx_local", set, 3, "pbrify", &r);
+        CHECK(res.count == 3 && res.out[0].image.w == 700 && res.out[0].image.h == 120);
+        ie_image moved;
+        CHECK(res.count == 3 && ie_image_roll(&moved, &wide, 350, 0));
+        ie_run_result first = res;
+        r.input = moved;
+        JOB_OK("onnx_local", set, 3, "pbrify", &r);
+        bool alike = res.count == 3;
+        for (int i = 0; alike && i < 3; i++)
+            for (int y = 0; y < 120; y++)
+                for (int x = 0; x < 700; x++) {
+                    const uint8_t *p = at(&first.out[i].image, x, y);
+                    alike = alike && near_px(at(&res.out[i].image, (x + 350) % 700, y), p[0], p[1], p[2], 1);
+                }
+        CHECK(alike);
+        ie_run_result_free(&first);
+        ie_run_result_free(&res);
+        ie_image_free(&moved);
+        ie_image_free(&wide);
+        r.input = im;
+        r.wrap = false;
+    } else
+        fprintf(stderr, "PBRify skipped: %s\n", err);
     /* The inpainting model is large, so it is tested only when it is there. */
     plug l;
     if (plug_open(&l, "onnx_local", set, 3, "lama-2025jan", err, sizeof err)) {

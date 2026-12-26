@@ -19,7 +19,7 @@ const ai_task_info AI_TASK[AI_TASKS] = {
     { IE_TASK_SEAMLESS, "seamless", "Make seamless",
       "Turns the picture into a texture that repeats without visible edges." },
     { IE_TASK_PBR_MAPS, "pbr", "Texture maps (PBR)",
-      "Makes height, normal, roughness, metallic and occlusion maps. Each goes into its own texture channel." },
+      "Makes height, normal, roughness and other maps of a surface, each into its own texture channel." },
     { IE_TASK_BG_REMOVE, "cutout", "Remove background",
       "Adds a layer with only the main subject and hides the others." },
     { IE_TASK_DEPTH, "depth", "Depth map", "Estimates how near everything is: white is near, black is far." },
@@ -299,7 +299,8 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
         ie_task task;
     } NAMES[] = {
         { "inpaint", IE_TASK_INPAINT }, { "upscale", IE_TASK_UPSCALE }, { "background_removal", IE_TASK_BG_REMOVE },
-        { "depth", IE_TASK_DEPTH },     { "edit", IE_TASK_FILTER },     { "restore", IE_TASK_RESTORE }
+        { "depth", IE_TASK_DEPTH },     { "edit", IE_TASK_FILTER },     { "restore", IE_TASK_RESTORE },
+        { "pbr", IE_TASK_PBR_MAPS }
     };
     char path[1300];
     int n = 0;
@@ -334,6 +335,27 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
         if (!m->installed && old && !SDL_strpbrk(old, "/\\:")) {
             SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, old);
             m->installed = SDL_GetPathInfo(path, NULL);
+        }
+        m->part_bytes = m->bytes;
+        yyjson_val *more = yyjson_obj_get(o, "more");
+        for (size_t k = 0; k < SDL_arraysize(m->more) && k < yyjson_arr_size(more); k++) {
+            yyjson_val *f = yyjson_arr_get(more, k);
+            get(m->more[k].file, sizeof m->more[k].file, f, "file");
+            get(m->more[k].url, sizeof m->more[k].url, f, "url");
+            get(m->more[k].sha256, sizeof m->more[k].sha256, f, "sha256");
+            m->more[k].bytes = yyjson_get_uint(yyjson_obj_get(f, "bytes"));
+            m->bytes += m->more[k].bytes;
+        }
+        /* Point at the first file that is missing. */
+        for (size_t k = 0; m->installed && k < SDL_arraysize(m->more); k++) {
+            if (!m->more[k].file[0] || SDL_strpbrk(m->more[k].file, "/\\:")) continue;
+            SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, m->more[k].file);
+            if (SDL_GetPathInfo(path, NULL)) continue;
+            m->installed = false;
+            SDL_strlcpy(m->file, m->more[k].file, sizeof m->file);
+            SDL_strlcpy(m->url, m->more[k].url, sizeof m->url);
+            SDL_strlcpy(m->sha256, m->more[k].sha256, sizeof m->sha256);
+            m->part_bytes = m->more[k].bytes;
         }
         n++;
     }

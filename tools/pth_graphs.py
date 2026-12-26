@@ -18,7 +18,9 @@ Transformer" (Chen et al., 2023; code Apache-2.0); "Towards Flexible Blind JPEG
 Artifacts Removal" (FBCNN, Jiang et al., 2021; code Apache-2.0); "Simple
 Baselines for Image Restoration" (NAFNet, Chen et al., 2022; code MIT);
 "Practical Blind Denoising via Swin-Conv-UNet and Data Synthesis" (SCUNet,
-Zhang et al., 2022; code Apache-2.0).
+Zhang et al., 2022; code Apache-2.0); "Swift Parameter-free Attention Network"
+(SPAN, Wan et al., 2023; code Apache-2.0), as trained by Kim2091 for PBRify
+(CC0).
 """
 import math
 import os
@@ -93,9 +95,15 @@ def read_places(path):
 
 class Graph:
     def __init__(self, path):
-        self.file = os.path.basename(path)
-        self.w = read_places(path)
         self.nodes, self.init, self.known = [], [], {}
+        self.folder = os.path.dirname(path)
+        self.read(os.path.basename(path), "")
+
+    def read(self, file, prefix):
+        """Takes the weights from this checkpoint from here on. `prefix` keeps
+        apart checkpoints that use the same names."""
+        self.file, self.prefix = file, prefix
+        self.w = read_places(os.path.join(self.folder, file))
 
     def op(self, kind, *inputs, n=1, **attr):
         out = [f"t{len(self.nodes)}_{i}" for i in range(n)]
@@ -104,16 +112,17 @@ class Graph:
 
     def weight(self, name):
         """A tensor inside the checkpoint."""
-        if name not in self.known:
+        key = self.prefix + name
+        if key not in self.known:
             kind, shape, offset, length, order = self.w[name]
             if order:  # the file holds it turned
                 shape = tuple(shape[order.index(i)] for i in range(len(order)))
-            t = TensorProto(name=name, data_type=kind, dims=shape, data_location=TensorProto.EXTERNAL)
+            t = TensorProto(name=key, data_type=kind, dims=shape, data_location=TensorProto.EXTERNAL)
             for k, v in (("location", self.file), ("offset", offset), ("length", length)):
                 t.external_data.add(key=k, value=str(v))
             self.init.append(t)
-            self.known[name] = self.op("Transpose", name, perm=order) if order else name
-        return self.known[name]
+            self.known[key] = self.op("Transpose", key, perm=order) if order else key
+        return self.known[key]
 
     def const(self, value, kind=np.int64):
         a = np.array(value, kind)
@@ -159,10 +168,10 @@ class Graph:
         return self.op("Resize", x, "", self.real([1, 1, 2, 2]), mode="nearest",
                        coordinate_transformation_mode="asymmetric", nearest_mode="floor")
 
-    def save(self, out, dst):
+    def save(self, out, dst, channels=3):
         self.nodes.append(helper.make_node("Identity", [out], ["upscaled"]))
         io_in = helper.make_tensor_value_info("image", TensorProto.FLOAT, [1, 3, "height", "width"])
-        io_out = helper.make_tensor_value_info("upscaled", TensorProto.FLOAT, [1, 3, "out_height", "out_width"])
+        io_out = helper.make_tensor_value_info("upscaled", TensorProto.FLOAT, [1, channels, "out_height", "out_width"])
         graph = helper.make_graph(self.nodes, "upscaler", [io_in], [io_out], self.init)
         model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)], ir_version=8,
                                   producer_name="White Room")
@@ -509,6 +518,50 @@ def scunet(g):
     return conv(g.op("Add", x, saved[0]), "m_tail.0")
 
 
+def pbrify(g):
+    """Three small SPAN networks, one each for the normal, roughness and height
+    map of a texture. Their nine channels come out together, in that order."""
+    def merged(name):
+        """Each of these layers was trained as three convolutions beside a
+        fourth. They are the same as one 3 x 3 convolution, worked out here
+        from the trained weights, once, when the model is loaded."""
+        first, b1 = g.weight(name + ".conv.0.weight"), g.weight(name + ".conv.0.bias")
+        middle, b2 = g.weight(name + ".conv.1.weight"), g.weight(name + ".conv.1.bias")
+        last, b3 = g.weight(name + ".conv.2.weight"), g.weight(name + ".conv.2.bias")
+        k = g.op("Conv", g.turn(first, 1, 0, 2, 3), middle, pads=[2] * 4)
+        k = g.op("Slice", k, g.const([-1, -1]), g.const([-END, -END]), g.const([2, 3]), g.const([-1, -1]))
+        k = g.op("Conv", k, last)
+        side = g.op("Pad", g.weight(name + ".sk.weight"), g.const([0, 0, 1, 1, 0, 0, 1, 1]))
+        kernel = g.op("Add", g.turn(k, 1, 0, 2, 3), side)
+        flat = g.op("ReduceSum", middle, g.const([2, 3]), keepdims=0)
+        b = g.op("Add", g.op("MatMul", flat, b1), b2)
+        flat = g.op("ReduceSum", last, g.const([2, 3]), keepdims=0)
+        b = g.op("Add", g.op("Add", g.op("MatMul", flat, b), b3), g.weight(name + ".sk.bias"))
+        return kernel, b
+
+    def layer(x, name):
+        kernel, b = merged(name)
+        return g.op("Conv", x, kernel, b, kernel_shape=[3, 3], pads=[1] * 4)
+
+    def silu(x):
+        return g.op("Mul", x, g.op("Sigmoid", x))
+
+    out = []
+    for i, file in enumerate(("1x-PBRify_NormalV3.pth", "1x-PBRify_RoughnessV2.pth", "1x-PBRify_Height.pth")):
+        g.read(file, f"m{i}.")
+        first = x = layer("image", "conv_1")
+        for b in range(1, 7):
+            name = f"block_{b}"
+            early = silu(layer(x, name + ".c1_r"))
+            deep = layer(silu(layer(early, name + ".c2_r")), name + ".c3_r")
+            x = g.op("Mul", g.op("Add", deep, x), g.op("Sub", g.op("Sigmoid", deep), g.real(0.5)))
+            if b == 1:
+                first_block = x
+        joined = g.op("Concat", first, layer(x, "conv_2"), first_block, early, axis=1)
+        out.append(g.conv(g.conv(joined, "conv_cat"), "upsampler.0"))
+    return g.op("Concat", *out, axis=1)
+
+
 FILES = {
     "realesr-general-x4v3.pth": compact,
     "RealESRGAN_x4plus.pth": rrdb,
@@ -517,6 +570,7 @@ FILES = {
     "fbcnn_color.pth": fbcnn,
     "NAFNet-GoPro-width64.pth": nafnet,
     "scunet_color_real_psnr.pth": scunet,
+    "1x-PBRify_NormalV3.pth": pbrify,
 }
 
 if __name__ == "__main__":
@@ -529,4 +583,5 @@ if __name__ == "__main__":
             print(f"{source}: not there, so it was left out")
             continue
         graph = Graph(source)
-        graph.save(build(graph), os.path.join(sys.argv[2], file[:-4] + ".graph.onnx"))
+        name = "PBRify" if build is pbrify else file[:-4]
+        graph.save(build(graph), os.path.join(sys.argv[2], name + ".graph.onnx"), 9 if build is pbrify else 3)

@@ -19,7 +19,8 @@ enum { MAX_MODELS = 64 };
 
 typedef struct model {
     char id[96], name[128], file[160], license[96], version[48];
-    char graph[160]; /* describes the network when `file` holds only its weights */
+    char graph[160];   /* describes the network when `file` holds only its weights */
+    char more[2][160]; /* further files of weights that the graph reads */
     uint32_t task;
     int size;     /* fixed square input; 0 = any size */
     int multiple; /* any size, but a multiple of this */
@@ -140,7 +141,8 @@ static void add_catalog(const char *path) {
         uint32_t bit;
     } TASKS[] = {
         { "inpaint", IE_TASK_INPAINT }, { "upscale", IE_TASK_UPSCALE }, { "background_removal", IE_TASK_BG_REMOVE },
-        { "depth", IE_TASK_DEPTH },     { "edit", IE_TASK_FILTER },     { "restore", IE_TASK_RESTORE }
+        { "depth", IE_TASK_DEPTH },     { "edit", IE_TASK_FILTER },     { "restore", IE_TASK_RESTORE },
+        { "pbr", IE_TASK_PBR_MAPS }
     };
     yyjson_doc *d = read_json(path);
     yyjson_val *o;
@@ -166,14 +168,20 @@ static void add_catalog(const char *path) {
         m->stretch = yyjson_get_bool(yyjson_obj_get(o, "stretch_output"));
         three(m->mean, yyjson_obj_get(o, "mean"), 0.0f);
         three(m->std, yyjson_obj_get(o, "std"), 1.0f);
+        yyjson_val *more = yyjson_obj_get(o, "more");
+        bool whole = yyjson_arr_size(more) <= 2;
+        for (size_t k = 0; whole && k < yyjson_arr_size(more); k++) {
+            copy(m->more[k], sizeof m->more[k], yyjson_arr_get(more, k), "file", "");
+            whole = in_models_dir(m->more[k]);
+        }
         if (m->multiple < 1) m->multiple = 1;
         if (m->size > 0) m->max = m->size;
         if (!in_models_dir(m->file)) { /* one from before the weights came from the author */
             copy(m->file, sizeof m->file, o, "old_file", "");
             m->graph[0] = 0;
         }
-        bool ok = m->id[0] && m->task && in_models_dir(m->file) && !strpbrk(m->graph, "/\\:") && m->size >= 0 &&
-                  m->size <= 8192 && m->scale >= 0 && m->scale <= 8;
+        bool ok = whole && m->id[0] && m->task && in_models_dir(m->file) && !strpbrk(m->graph, "/\\:") &&
+                  m->size >= 0 && m->size <= 8192 && m->scale >= 0 && m->scale <= 8;
         for (int c = 0; c < 3; c++) ok = ok && m->std[c] != 0.0f;
         for (uint32_t k = 0; ok && k < g_count; k++) ok = strcmp(g_models[k].id, m->id) != 0;
         if (ok) g_count++;
@@ -202,11 +210,12 @@ static bool model_info(uint32_t i, ie_model_info *out) {
     out->license = m->license;
     out->version = m->version;
     out->task_mask = m->task;
-    out->caps = IE_CAP_SEED | (m->task == IE_TASK_INPAINT ? (uint32_t)IE_CAP_MASK : 0u);
+    out->caps = IE_CAP_SEED | (m->task == IE_TASK_INPAINT ? (uint32_t)IE_CAP_MASK : 0u) |
+                (m->task == IE_TASK_PBR_MAPS ? (uint32_t)IE_CAP_WRAP : 0u);
     out->max_input_size = m->max;
     out->native_scale = m->scale;
     out->kind = IE_KIND_LOCAL_OPEN;
-    out->output_count = 1;
+    out->output_count = m->task == IE_TASK_PBR_MAPS ? 3 : 1;
     return true;
 }
 
@@ -412,10 +421,93 @@ static void *open_model(const char *id, char *err, size_t errlen) {
 
 static uint8_t to_byte(float v) { return (uint8_t)(!(v > 0.0f) ? 0 : v >= 255.0f ? 255 : (int)(v + 0.5f)); }
 
+/* ---- texture maps ---- */
+
+/* The network looks no further than this to each side, so parts that overlap
+ * by it give exactly what one large run would. */
+enum { PBR_MARGIN = 32, PBR_CORE = 448 };
+
+/* One part: `pix` is [1, 3, h, w], and `*out` gets [1, 9, h, w]. */
+static bool pbr_part(engine *e, float *pix, int w, int h, OrtValue **out, char *err, size_t errlen) {
+    const int64_t shape[4] = { 1, 3, h, w };
+    const char *in_name = e->in_name[0], *out_name = e->out_name;
+    OrtValue *iv = NULL;
+    if (bad(e,
+            e->ort->CreateTensorWithDataAsOrtValue(e->mem, pix, (size_t)w * (size_t)h * 3 * sizeof(float), shape, 4,
+                                                   ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &iv),
+            err, errlen))
+        return false;
+    bool ok = !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, &out_name, 1, out), err,
+                   errlen);
+    if (!ok && e->fast) /* as for the other models: the processor can */
+        ok = start_session(e, false, err, errlen) &&
+             !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, &out_name, 1, out), err,
+                  errlen);
+    e->ort->ReleaseValue(iv);
+    return ok;
+}
+
+/* Height, normal and roughness. The network gives normals with green pointing
+ * down (DirectX); the editor wants it up unless "directx" is set. */
+static bool run_pbr(engine *e, const ie_infer_request *q, ip_output *out, char *err, size_t errlen) {
+    static const uint32_t MAP[3] = { IE_PBR_HEIGHT, IE_PBR_NORMAL, IE_PBR_ROUGHNESS };
+    const ie_image in = ip_input(q);
+    const bool wrap = q->wrap_edges != 0, dx = ip_param_f(q, "directx", 0) != 0;
+    for (int i = 0; i < 3; i++) {
+        if (!ie_image_alloc(&out->image[i], in.w, in.h)) {
+            snprintf(err, errlen, "Out of memory.");
+            return false;
+        }
+        out->channel[i] = MAP[i];
+        out->count++;
+    }
+    bool ok = true;
+    for (int ty = 0; ok && ty < in.h; ty += PBR_CORE)
+        for (int tx = 0; ok && tx < in.w; tx += PBR_CORE) {
+            const int cw = in.w - tx < PBR_CORE ? in.w - tx : PBR_CORE,
+                      ch = in.h - ty < PBR_CORE ? in.h - ty : PBR_CORE;
+            const int w = cw + 2 * PBR_MARGIN, h = ch + 2 * PBR_MARGIN;
+            const size_t n = (size_t)w * (size_t)h;
+            ie_image part = { 0, 0, NULL };
+            float *pix = (float *)malloc(n * 3 * sizeof(float)), *res = NULL;
+            OrtValue *ov = NULL;
+            ok = pix && ie_image_window(&part, &in, tx - PBR_MARGIN, ty - PBR_MARGIN, w, h, wrap);
+            if (!ok) snprintf(err, errlen, "Out of memory.");
+            for (size_t i = 0; ok && i < n; i++)
+                for (size_t c = 0; c < 3; c++) pix[c * n + i] = (float)part.px[i * 4 + c] / 255.0f;
+            ok = ok && pbr_part(e, pix, w, h, &ov, err, errlen) &&
+                 !bad(e, e->ort->GetTensorMutableData(ov, (void **)&res), err, errlen);
+            for (int y = 0; ok && y < ch; y++)
+                for (int x = 0; x < cw; x++) {
+                    const size_t i = (size_t)(y + PBR_MARGIN) * (size_t)w + (size_t)(x + PBR_MARGIN);
+                    const size_t o = ((size_t)(ty + y) * (size_t)in.w + (size_t)(tx + x)) * 4;
+                    float nx = res[i] * 2.0f - 1.0f, ny = res[n + i] * 2.0f - 1.0f, nz = res[2 * n + i] * 2.0f - 1.0f;
+                    if (!dx) ny = -ny;
+                    const float len = sqrtf(nx * nx + ny * ny + nz * nz), k = len > 1e-6f ? 127.5f / len : 0.0f;
+                    uint8_t *height = out->image[0].px + o, *normal = out->image[1].px + o,
+                            *rough = out->image[2].px + o;
+                    normal[0] = to_byte(nx * k + 127.5f);
+                    normal[1] = to_byte(ny * k + 127.5f);
+                    normal[2] = to_byte(nz * k + 127.5f);
+                    /* Grey maps come out as three nearly equal channels. */
+                    rough[0] = rough[1] = rough[2] = to_byte((res[3 * n + i] + res[4 * n + i] + res[5 * n + i]) *
+                                                             85.0f);
+                    height[0] = height[1] = height[2] = to_byte((res[6 * n + i] + res[7 * n + i] + res[8 * n + i]) *
+                                                                85.0f);
+                    normal[3] = rough[3] = height[3] = 255;
+                }
+            if (ov) e->ort->ReleaseValue(ov);
+            ie_image_free(&part);
+            free(pix);
+        }
+    return ok;
+}
+
 static bool run(const char *id, void *state, const ie_infer_request *q, ip_output *out, char *err, size_t errlen) {
     (void)id;
     engine *e = (engine *)state;
     const model *m = e->m;
+    if (m->task == IE_TASK_PBR_MAPS) return run_pbr(e, q, out, err, errlen);
     const ie_image in = ip_input(q);
     ie_image sent = { 0, 0, NULL }, wide = { 0, 0, NULL }, got = { 0, 0, NULL };
     int w = in.w, h = in.h;
