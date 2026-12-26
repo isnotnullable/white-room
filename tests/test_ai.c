@@ -578,6 +578,25 @@ static void test_local(char **argv) {
         ie_run_result_free(&res);
     }
     ie_image_free(&small);
+    /* Click to select: a click, then a box, each must give the disc. */
+    plug sel;
+    if (plug_open(&sel, "onnx_local", set, 3, "sam2.1-hiera-small", err, sizeof err)) {
+        const ie_param click[] = { { "points", "0.5,0.5,1;" } }, box[] = { { "box", "0.28,0.22,0.72,0.78" } };
+        r.input = im;
+        r.task = IE_TASK_SELECT;
+        for (int i = 0; i < 2; i++) {
+            r.params = i ? box : click;
+            r.param_count = 1;
+            JOB_OK("onnx_local", set, 3, "sam2.1-hiera-small", &r);
+            CHECK(res.count == 1 && res.out[0].image.w == 400 && res.out[0].image.h == 300);
+            CHECK(at(&res.out[0].image, 200, 150)[0] == 255 && at(&res.out[0].image, 250, 150)[0] == 255 &&
+                  at(&res.out[0].image, 20, 20)[0] == 0 && at(&res.out[0].image, 300, 150)[0] == 0);
+            ie_run_result_free(&res);
+        }
+        r.params = NULL;
+        r.param_count = 0;
+    } else
+        fprintf(stderr, "Click to select skipped: %s\n", err);
     r.input = im;
     r.task = IE_TASK_BG_REMOVE;
     JOB_OK("onnx_local", set, 3, "u2netp", &r);

@@ -66,7 +66,9 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    Edit > Paste as new image (Ctrl+Shift+V) makes an image of its own instead,
    as large as what was copied. Copied files open as if you had chosen them.
 8. Resize and turn a layer or a selection with Transform (T). Enter applies,
-   Esc goes back.
+   Esc goes back. Then try AI select (A): get its model from the tool's options,
+   click an object, or drag a box around it. Shift+click adds a part to it and
+   Ctrl+click leaves a part out.
 9. Crop (C), and try Image size, Canvas size and the turns in the Image menu.
 10. Draw a gradient (D) and write text (X). Click a text again to change it. The font list shows each
    name in its own font. Point at one to see all its characters, and turn the
@@ -193,6 +195,7 @@ File > New offers three, and the Image menu changes an open image.
 - Crop, Image size, Canvas size, Crop to selection and turning the whole image
   are off on an infinite canvas, because it has no size and no edges. Turn or
   flip single layers instead, and use a selection or a mask to cut things out.
+- AI select does not work on an infinite canvas yet.
 - On an infinite canvas, a fill, the wand and a gradient without a selection
   work on what is in view. Copy and paste takes the pixels as you see them at
   the current zoom; Move and Copy to new layer keep the finer detail.

@@ -278,6 +278,7 @@ char *ai_request_json(const ai_settings *s, ai_connection *c, const ai_request *
         yyjson_mut_obj_add_int(d, o, "scale", r->scale);
         yyjson_mut_obj_add_bool(d, o, "wrap", r->wrap);
         yyjson_mut_obj_add_bool(d, o, "local_only", r->local_only);
+        yyjson_mut_obj_add_bool(d, o, "keep", r->keep);
         for (int i = 0; i < r->param_count; i++) yyjson_mut_obj_add_str(d, p, r->params[i].key, r->params[i].value);
         yyjson_mut_obj_add_val(d, o, "params", p);
     }
@@ -333,6 +334,29 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
         if (!m->installed && old && !SDL_strpbrk(old, "/\\:")) {
             SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, old);
             m->installed = SDL_GetPathInfo(path, NULL);
+        }
+        m->total = m->bytes;
+        m->have = m->installed ? m->bytes : 0;
+        yyjson_val *part;
+        size_t k, parts;
+        bool named = false;
+        yyjson_arr_foreach(yyjson_obj_get(o, "more"), k, parts, part) {
+            char file[sizeof m->file];
+            get(file, sizeof file, part, "file");
+            const uint64_t bytes = yyjson_get_uint(yyjson_obj_get(part, "bytes"));
+            if (!file[0] || SDL_strpbrk(file, "/\\:")) continue;
+            SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, file);
+            m->total += bytes;
+            if (SDL_GetPathInfo(path, NULL))
+                m->have += bytes;
+            else if (!named) {
+                named = true;
+                m->installed = false;
+                SDL_strlcpy(m->file, file, sizeof m->file);
+                get(m->url, sizeof m->url, part, "url");
+                get(m->sha256, sizeof m->sha256, part, "sha256");
+                m->bytes = bytes;
+            }
         }
         n++;
     }
