@@ -38,7 +38,8 @@ typedef struct ie_hlsl_colour {
     size_t start, len; /* from the type name or "{" to the closing bracket */
     float rgba[4];
     bool has_alpha;
-    bool srgb; /* written inside srgbToLinear(), so not linear light */
+    bool srgb;    /* written inside srgbToLinear(), so not linear light */
+    bool setting; /* what a colour setting starts with */
 } ie_hlsl_colour;
 
 /* The next colour at or after *pos: float3 or float4 (or half, min16float)
