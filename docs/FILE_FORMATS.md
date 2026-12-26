@@ -218,3 +218,39 @@ order they are applied, separated by `; `. Each is a name (`gaussian`, `box`,
 then 1 if it is switched off and 0 if not, then its 6 settings. Unknown names are
 skipped. The layer's picture in the file is the one without the filters. PSD files
 get the filtered pixels.
+
+## Actions
+
+A recorded action is an INI file, one for each action, in the `actions` folder
+of the program's settings folder ("Open the folder of actions" in the Actions
+window shows it). It can be edited by hand and passed on.
+
+```ini
+; A White Room action. One part for each step, made in this order.
+[action]
+format = 1
+
+[step 1]
+do = set
+title = Gaussian blur
+add-filter = Gaussian blur|0|4 0 0 0 0 0
+
+[step 2]
+do = turn-image
+title = Rotate image
+way = right
+```
+
+`do` says what a step does and `title` is what lists show. The other lines are
+the step's values. Lines starting with `;` or `#` are comments. A value that is
+missing or wrong stops the action with the number of the step.
+
+A step is about the layer that is active when it runs. `layer = -1` means the
+one below that, `layer = 1` the one above, and `layer-name` helps to find it in
+a picture with other layers. `mask = yes` means the step works on the layer's
+mask.
+
+Positions and sizes are pixels. Two things follow the picture: a `resize` with
+`keep-shape = yes` scales the longer side to the recorded length and keeps the
+picture's own shape, and `canvas-size` keeps the same edge or middle in place.
+Turning and scaling a layer happen about the middle of its content.

@@ -203,7 +203,7 @@ static bool profile_begin(ie_doc *d, const ie_profile *p, const char *label) {
     return true;
 }
 
-bool ie_doc_assign_profile(ie_doc *d, const ie_profile *p) {
+bool doc_do_assign_profile(ie_doc *d, const ie_profile *p) {
     if (!clean_profile(&p) || doc_busy(d)) return false;
     if (ie_profile_same(p, d->profile)) return true;
     if (!d->list.count) return ie_doc_load_profile(d, p);
@@ -242,7 +242,7 @@ static void move_visit(ie_tile_key k, const ie_tile *t, void *user) {
     }
 }
 
-bool ie_doc_convert_profile(ie_doc *d, const ie_profile *p, ie_intent intent, bool black_point) {
+bool doc_do_convert_profile(ie_doc *d, const ie_profile *p, ie_intent intent, bool black_point) {
     if (!clean_profile(&p) || doc_busy(d)) return false;
     if (ie_profile_same(p, d->profile)) return true;
     if (!d->list.count) return ie_doc_load_profile(d, p);
