@@ -68,6 +68,19 @@ The editor looks for ComfyUI at port 8188, then at 8000, where the desktop
 app listens. Another address can be set in AI > Models and keys. Cancelling in
 the editor does not stop a picture that ComfyUI has already begun.
 
+### Image from text
+
+SSD-1B, a smaller form of SDXL, makes pictures from a description on this
+computer. "Get" downloads about 4.5 GB. It is not offered on phones.
+
+- Licence: its author, Segmind, gives it out under Apache-2.0. It was distilled
+  from Stability AI's SDXL, which has a licence of its own with rules about
+  use (CreativeML Open RAIL++-M).
+- It makes pictures of about a megapixel, in the trained proportions closest to
+  the canvas, then scales and crops them to the canvas.
+- It runs 25 steps. There is no progress bar yet, and Cancel ends the job.
+- It cannot make repeating textures. Use AI > Make seamless afterwards.
+
 ### Where the files come from
 
 Models are downloaded from their authors and checked against a known SHA-256.
@@ -78,6 +91,9 @@ points to the weights inside the author's file, so nothing has to be converted.
 
     pip install numpy onnx
     python tools/pth_graphs.py <folder with the .pth files> data/graphs
+
+The image from text networks come as safetensors files, and
+`tools/diffusion_graphs.py` describes them the same way.
 
 ### Adding your own
 
@@ -91,7 +107,7 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 
 | Field | Meaning |
 | --- | --- |
-| `task` | `inpaint`, `upscale`, `background_removal`, `depth` or `edit` |
+| `task` | `inpaint`, `upscale`, `background_removal`, `depth`, `edit` or `text_to_image` |
 | `size` | the model takes only squares of this many pixels |
 | `max_size` | larger pictures are cut into overlapping parts of this size |
 | `multiple` | sides must be a multiple of this |
@@ -102,6 +118,9 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 | `mean`, `std` | three numbers each: input = (value - mean) / std |
 | `stretch_output` | stretch the result to the full range from black to white |
 | `license`, `version` | shown to the user and written into the recipe |
+| `parts` | `text_to_image` only: the other files, each with a `role` (`text`, `text2`, `vae`, `vocab`, `merges`), a `file` and, for a network, a `graph` |
+
+A `text_to_image` model has the shape of SDXL: `file` and `graph` are its UNet.
 
 The model must take one RGB image as a 1 x 3 x height x width float tensor.
 `inpaint` models take a second 1 x 1 x height x width input, 1 where the

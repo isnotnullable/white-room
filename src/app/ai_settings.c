@@ -299,7 +299,11 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
                   { "upscale", IE_TASK_UPSCALE },
                   { "background_removal", IE_TASK_BG_REMOVE },
                   { "depth", IE_TASK_DEPTH },
-                  { "edit", IE_TASK_FILTER } };
+                  { "edit", IE_TASK_FILTER },
+#if !defined(IE_MOBILE) /* too large for a phone */
+                  { "text_to_image", IE_TASK_TEXT_TO_IMAGE }
+#endif
+    };
     char path[1300];
     int n = 0;
     SDL_snprintf(path, sizeof path, "%s/ai_models.json", s->app_dir);
@@ -334,6 +338,30 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
             SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, old);
             m->installed = SDL_GetPathInfo(path, NULL);
         }
+        m->file_bytes = m->bytes;
+        yyjson_val *p;
+        size_t j, parts;
+        bool usable = true;
+        yyjson_arr_foreach(yyjson_obj_get(o, "parts"), j, parts, p) {
+            if (m->parts == AI_MAX_FILES) break;
+            ai_part *q = &m->part[m->parts];
+            get(q->file, sizeof q->file, p, "file");
+            get(q->url, sizeof q->url, p, "url");
+            get(q->sha256, sizeof q->sha256, p, "sha256");
+            q->bytes = yyjson_get_uint(yyjson_obj_get(p, "bytes"));
+            if (!q->file[0] || SDL_strpbrk(q->file, "/\\:")) {
+                usable = false;
+                break;
+            }
+            SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, q->file);
+            m->installed = m->installed && SDL_GetPathInfo(path, NULL);
+            m->bytes += q->bytes;
+            m->parts++;
+        }
+        if (!usable) continue;
+#if defined(IE_MOBILE)
+        if (m->parts) continue;
+#endif
         n++;
     }
     yyjson_doc_free(d);

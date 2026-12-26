@@ -104,9 +104,11 @@ static struct {
     ai_download dl[MAX_DOWNLOADS];
     int downloads;
     ai_job *download;
-    int download_at;   /* index into dl, or RUNTIME */
-    bool want_runtime; /* what to download next: this, then that */
-    int want_model;    /* or -1 */
+    int download_at;        /* index into dl, or RUNTIME */
+    int download_part;      /* which of its files, -1 = the first */
+    uint64_t download_done; /* bytes of the files before it */
+    bool want_runtime;      /* what to download next: this, then that */
+    int want_model;         /* or -1 */
     ai_runtime runtime;
     bool runtime_offered, runtime_there, runtime_slow;
     char download_error[400];
@@ -588,6 +590,9 @@ static const char *num_text(char *buf, size_t cap, float v) {
 static bool has_params(const Model *m) { return g.set.c[m->conn].kind == AI_BUILTIN; }
 static bool is_sd(const Model *m) { return g.set.c[m->conn].kind == AI_FIRST_ADDED; }
 
+static bool takes_negative(const Model *m, ie_task task) {
+    return is_sd(m) || (task == IE_TASK_TEXT_TO_IMAGE && g.set.c[m->conn].kind == AI_LOCAL);
+}
 static void note(const char *text) { SDL_strlcpy(g.note, text, sizeof g.note); }
 
 /* ---- whole materials ---- */
@@ -752,7 +757,7 @@ static void start(ie_doc *d, int model_at) {
         par[pc++] = { "directx", g.directx ? "1" : "0" };
     }
     if (has_params(m) && task == IE_TASK_SEAMLESS) par[pc++] = { "blend", num_text(num[0], 24, g.blend) };
-    if (is_sd(m) && (m->caps & IE_CAP_PROMPT)) {
+    if (takes_negative(m, task) && (m->caps & IE_CAP_PROMPT)) {
         if (g.negative[0]) par[pc++] = { "negative_prompt", g.negative };
         if (task == IE_TASK_FILTER) par[pc++] = { "change", num_text(num[1], 24, g.change) };
     }
@@ -1160,6 +1165,36 @@ static void look_in_folder(void) {
     g.runtime_offered = ai_runtime_offer(&g.set, &g.runtime);
 }
 
+/* The next file of the model at download_at that is not there yet: its own,
+ * numbered -1 here, then its parts. NULL when the download cannot start. */
+static ai_job *next_file(void) {
+    const ai_download *m = &g.dl[g.download_at];
+    for (; g.download_part < m->parts; g.download_part++) {
+        const int at = g.download_part;
+        const char *file = at < 0 ? m->file : m->part[at].file, *url = at < 0 ? m->url : m->part[at].url;
+        const char *sha256 = at < 0 ? m->sha256 : m->part[at].sha256;
+        const uint64_t bytes = at < 0 ? m->file_bytes : m->part[at].bytes;
+        char path[1300];
+        SDL_snprintf(path, sizeof path, "%s/%s", g.set.models_dir, file);
+        if (m->parts && SDL_GetPathInfo(path, NULL)) {
+            g.download_done += bytes;
+            continue;
+        }
+        if (SDL_strncmp(url, "https://", 8) || SDL_strlen(sha256) != 64) return NULL;
+        return ai_job_download(url, path, sha256, bytes, g.wake);
+    }
+    return NULL;
+}
+
+/* How far the whole download is, all files of the model together. */
+static float download_progress(void) {
+    const float now = ai_job_progress(g.download);
+    if (g.download_at < 0 || !g.dl[g.download_at].parts) return now;
+    const ai_download *m = &g.dl[g.download_at];
+    const uint64_t size = g.download_part < 0 ? m->file_bytes : m->part[g.download_part].bytes;
+    return (float)(((double)g.download_done + (double)now * (double)size) / (double)m->bytes);
+}
+
 static void next_download(void) {
     if (g.download || (!g.want_runtime && g.want_model < 0)) return;
     if (g.want_runtime) {
@@ -1173,13 +1208,11 @@ static void next_download(void) {
         g.download_at = RUNTIME;
         g.download = ai_job_install(r->url, g.set.models_dir, name, as, r->files, r->sha256, r->bytes, g.wake);
     } else {
-        const ai_download *m = &g.dl[g.want_model];
-        char path[1300];
-        SDL_snprintf(path, sizeof path, "%s/%s", g.set.models_dir, m->file);
         g.download_at = g.want_model;
         g.want_model = -1;
-        if (!SDL_strncmp(m->url, "https://", 8) && SDL_strlen(m->sha256) == 64)
-            g.download = ai_job_download(m->url, path, m->sha256, m->bytes, g.wake);
+        g.download_part = -1;
+        g.download_done = 0;
+        g.download = next_file();
     }
     if (!g.download) {
         g.want_model = -1;
@@ -1188,8 +1221,22 @@ static void next_download(void) {
 }
 
 static void download_ended(void) {
-    if (ai_job_state(g.download) == AI_FAILED) {
+    bool failed = ai_job_state(g.download) == AI_FAILED;
+    if (failed)
         SDL_strlcpy(g.download_error, ai_job_text(g.download), sizeof g.download_error);
+    else if (g.download_at >= 0 && g.download_part + 1 < g.dl[g.download_at].parts) { /* the next file */
+        const ai_download *m = &g.dl[g.download_at];
+        g.download_done += g.download_part < 0 ? m->file_bytes : m->part[g.download_part].bytes;
+        g.download_part++;
+        ai_job_free(g.download);
+        g.download = next_file();
+        if (g.download) return;
+        if (g.download_part < m->parts) { /* stopped short, rather than all there */
+            SDL_strlcpy(g.download_error, "The download could not be started.", sizeof g.download_error);
+            failed = true;
+        }
+    }
+    if (failed) {
         g.want_model = -1;
     } else if (g.download_at >= 0 && g.dl[g.download_at].task >= 0) { /* who gets a model wants to use it */
         char ref[160];
@@ -1221,7 +1268,7 @@ static void get_button(int at, const char *label) {
     ImGui::PushID(at);
     if (g.download && g.download_at == at) {
         char t[32];
-        SDL_snprintf(t, sizeof t, "Stop (%.0f%%)", (double)(ai_job_progress(g.download) * 100.0f));
+        SDL_snprintf(t, sizeof t, "Stop (%.0f%%)", (double)(download_progress() * 100.0f));
         if (ImGui::Button(t)) ai_job_stop(g.download);
     } else if (m && g.want_model == at) {
         if (ImGui::Button("Waiting")) g.want_model = -1;
@@ -1449,7 +1496,7 @@ static void options(ie_doc *d, const Model *m) {
         ImGui::TextUnformatted(needed ? "Describe it" : "Describe it (optional)");
         ImGui::InputTextMultiline("##prompt", g.prompt, sizeof g.prompt, ImVec2(-1, em * 4.5f),
                                   ImGuiInputTextFlags_WordWrap);
-        if (is_sd(m)) {
+        if (takes_negative(m, task)) {
             ImGui::SetNextItemWidth(-1);
             ImGui::InputTextWithHint("##negative", "What to avoid (optional)", g.negative, sizeof g.negative);
             if (task == IE_TASK_FILTER)
