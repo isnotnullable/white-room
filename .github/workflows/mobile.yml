@@ -50,13 +50,27 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      # Mac machines are scarce: do not build again what has not changed.
+      - uses: actions/cache/restore@v4
+        id: built
+        with:
+          path: sim/Debug-iphonesimulator/WhiteRoom.app
+          key: ios-sim-${{ hashFiles('CMakeLists.txt', 'cmake/**', 'src/**', 'include/**', 'plugins/**', 'third_party/**', 'data/**', 'shaders/**', 'ios/**') }}
       - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
         run: |
           cmake -S . -B sim -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 -DIE_BUILD_TESTS=OFF
           cmake --build sim --config Debug --target whiteroom -- -quiet CODE_SIGNING_ALLOWED=NO
+      - uses: actions/cache/save@v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: sim/Debug-iphonesimulator/WhiteRoom.app
+          key: ${{ steps.built.outputs.cache-primary-key }}
       - name: Try it on a simulated phone
         run: tests/phone/ios.sh sim/Debug-iphonesimulator/WhiteRoom.app pictures
+      - name: Use it there
+        run: tests/phone/ios-use.sh sim/Debug-iphonesimulator/WhiteRoom.app pictures
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: pictures-ios, path: pictures }
