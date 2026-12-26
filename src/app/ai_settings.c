@@ -282,6 +282,7 @@ char *ai_request_json(const ai_settings *s, ai_connection *c, const ai_request *
         yyjson_mut_obj_add_int(d, o, "scale", r->scale);
         yyjson_mut_obj_add_bool(d, o, "wrap", r->wrap);
         yyjson_mut_obj_add_bool(d, o, "local_only", r->local_only);
+        yyjson_mut_obj_add_bool(d, o, "keep", r->keep);
         for (int i = 0; i < r->param_count; i++) yyjson_mut_obj_add_str(d, p, r->params[i].key, r->params[i].value);
         yyjson_mut_obj_add_val(d, o, "params", p);
     }
@@ -338,26 +339,28 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
             SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, old);
             m->installed = SDL_GetPathInfo(path, NULL);
         }
-        m->part_bytes = m->bytes;
-        yyjson_val *more = yyjson_obj_get(o, "more");
-        for (size_t k = 0; k < SDL_arraysize(m->more) && k < yyjson_arr_size(more); k++) {
-            yyjson_val *f = yyjson_arr_get(more, k);
-            get(m->more[k].file, sizeof m->more[k].file, f, "file");
-            get(m->more[k].url, sizeof m->more[k].url, f, "url");
-            get(m->more[k].sha256, sizeof m->more[k].sha256, f, "sha256");
-            m->more[k].bytes = yyjson_get_uint(yyjson_obj_get(f, "bytes"));
-            m->bytes += m->more[k].bytes;
-        }
-        /* Point at the first file that is missing. */
-        for (size_t k = 0; m->installed && k < SDL_arraysize(m->more); k++) {
-            if (!m->more[k].file[0] || SDL_strpbrk(m->more[k].file, "/\\:")) continue;
-            SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, m->more[k].file);
-            if (SDL_GetPathInfo(path, NULL)) continue;
-            m->installed = false;
-            SDL_strlcpy(m->file, m->more[k].file, sizeof m->file);
-            SDL_strlcpy(m->url, m->more[k].url, sizeof m->url);
-            SDL_strlcpy(m->sha256, m->more[k].sha256, sizeof m->sha256);
-            m->part_bytes = m->more[k].bytes;
+        m->total = m->bytes;
+        m->have = m->installed ? m->bytes : 0;
+        yyjson_val *part;
+        size_t k, parts;
+        bool named = false;
+        yyjson_arr_foreach(yyjson_obj_get(o, "more"), k, parts, part) {
+            char file[sizeof m->file];
+            get(file, sizeof file, part, "file");
+            const uint64_t bytes = yyjson_get_uint(yyjson_obj_get(part, "bytes"));
+            if (!file[0] || SDL_strpbrk(file, "/\\:")) continue;
+            SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, file);
+            m->total += bytes;
+            if (SDL_GetPathInfo(path, NULL))
+                m->have += bytes;
+            else if (!named) {
+                named = true;
+                m->installed = false;
+                SDL_strlcpy(m->file, file, sizeof m->file);
+                get(m->url, sizeof m->url, part, "url");
+                get(m->sha256, sizeof m->sha256, part, "sha256");
+                m->bytes = bytes;
+            }
         }
         n++;
     }

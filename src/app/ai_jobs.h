@@ -38,6 +38,11 @@ typedef struct ai_job ai_job;
 /* Both take over rgba and mask (SDL_malloc'd; mask may be NULL). `json` is
  * the JOB message of src/infer/host.c. */
 ai_job *ai_job_run(const char *json, uint8_t *rgba, size_t rgba_len, uint8_t *mask, size_t mask_len, Uint32 wake);
+/* A job whose model stays loaded: `json` asks for "keep". After AI_DONE,
+ * ai_job_again sends the next request about the same picture. It goes ahead
+ * without asking. */
+ai_job *ai_job_keep(const char *json, uint8_t *rgba, size_t rgba_len, Uint32 wake);
+bool ai_job_again(ai_job *j, const char *json);
 ai_job *ai_job_list(const char *json, Uint32 wake); /* DONE: ai_job_text has the models */
 /* Saves to `path` only when the content has this SHA-256 (hex). */
 ai_job *ai_job_download(const char *url, const char *path, const char *sha256, uint64_t bytes, Uint32 wake);

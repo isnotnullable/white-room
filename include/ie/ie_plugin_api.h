@@ -45,9 +45,13 @@ typedef enum ie_task {
     IE_TASK_BG_REMOVE = 1u << 5,
     IE_TASK_DEPTH = 1u << 6,
     IE_TASK_TEXT_TO_IMAGE = 1u << 7,
-    IE_TASK_FILTER = 1u << 8,    /* generic image-to-image             */
-    IE_TASK_RESTORE = 1u << 9,   /* remove noise, blur, JPEG blocks    */
-    IE_TASK_COLOURISE = 1u << 10 /* colour a black and white photo  */
+    IE_TASK_FILTER = 1u << 8, /* generic image-to-image             */
+    /* The object at the points in the parameter "points" ("x,y,in;..." with x
+     * and y from 0 to 1 and in 1 or 0) and in "box" ("x0,y0,x1,y1"). The result
+     * is grey: white is the object. */
+    IE_TASK_SELECT = 1u << 9,
+    IE_TASK_RESTORE = 1u << 10,  /* remove noise, blur, JPEG blocks    */
+    IE_TASK_COLOURISE = 1u << 11 /* colour a black and white photo     */
 } ie_task;
 
 /* What a provider returns, so that the host can put the result back in place:

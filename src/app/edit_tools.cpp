@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "edit_tools.h"
+
+#include "ai_select.h"
 #include "effects_ui.h"
 #include "theme.h"
 #include "print_ui.h"
@@ -11,7 +13,18 @@
 #include "fonts.h"
 #include "imgui.h"
 
-enum Drag { DRAG_NONE, DRAG_SHAPE, DRAG_LASSO, DRAG_MOVE, DRAG_HANDLE, DRAG_ROTATE, DRAG_LINE, DRAG_CROP, DRAG_CENTRE };
+enum Drag {
+    DRAG_NONE,
+    DRAG_SHAPE,
+    DRAG_LASSO,
+    DRAG_MOVE,
+    DRAG_HANDLE,
+    DRAG_ROTATE,
+    DRAG_LINE,
+    DRAG_CROP,
+    DRAG_CENTRE,
+    DRAG_PICK
+};
 enum Ask { ASK_NONE, ASK_IMAGE_SIZE, ASK_CANVAS_SIZE, ASK_GROW, ASK_SHRINK, ASK_FEATHER };
 
 struct Vec {
@@ -214,6 +227,7 @@ static void drop_texture(Editor *e) {
 }
 
 void ed_free(Editor *e) {
+    ai_select_drop();
     if (!e) return;
     fx_ui_abort();
     drop_texture(e);
@@ -231,6 +245,7 @@ EdHost *ed_host(Editor *e) { return &e->h; }
 
 void ed_reset(Editor *e, ie_doc *doc) {
     drop_texture(e);
+    ai_select_drop();
     e->s.on = false;
     e->drag = DRAG_NONE;
     fx_ui_abort();
@@ -482,6 +497,7 @@ bool ed_abort(Editor *e) {
 void ed_set_tool(Editor *e, EditTool t) {
     if (t == e->h.tool) return;
     ed_settle(e);
+    if (e->h.tool == ED_SMART) ai_select_drop();
     e->drag = DRAG_NONE;
     e->crop_on = false;
     let_go(e);
@@ -782,6 +798,7 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
         e->path_n = 0;
         path_add(e, e->from);
         break;
+    case ED_SMART: e->drag = DRAG_PICK; break;
     case ED_WAND:
         if ((inside || endless(e)) &&
             !ie_doc_select_similar(d, px, py, e->tolerance, e->connected, e->whole, op_for(e)))
@@ -970,7 +987,19 @@ void ed_release(Editor *e) {
     e->drag = DRAG_NONE;
     ie_doc *d = e->h.doc;
     bool ok = true;
-    if (was == DRAG_SHAPE || was == DRAG_LASSO) {
+    if (was == DRAG_PICK) {
+        const bool shift = (e->mod & SDL_KMOD_SHIFT) != 0, ctrl = (e->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
+        const int W = ie_doc_width(d), H = ie_doc_height(d);
+        double b[4] = { SDL_clamp(SDL_min(e->from.x, e->to.x), 0.0, (double)W),
+                        SDL_clamp(SDL_min(e->from.y, e->to.y), 0.0, (double)H),
+                        SDL_clamp(SDL_max(e->from.x, e->to.x), 0.0, (double)W),
+                        SDL_clamp(SDL_max(e->from.y, e->to.y), 0.0, (double)H) };
+        const double z = scale_now(e); /* a shaky click is still a click */
+        if (e->far && (b[2] - b[0]) * z >= 8 && (b[3] - b[1]) * z >= 8)
+            ai_select_box(d, b, op_for(e));
+        else if (e->from.x >= 0 && e->from.y >= 0 && e->from.x < W && e->from.y < H)
+            ai_select_click(d, e->from.x, e->from.y, shift && !ctrl, ctrl && !shift, op_for(e));
+    } else if (was == DRAG_SHAPE || was == DRAG_LASSO) {
         const ie_sel_op op = op_for(e);
         double b[4];
         shape_box(e, b);
@@ -1530,8 +1559,13 @@ void ed_options(Editor *e) {
     case ED_ELLIPSE:
     case ED_LASSO:
     case ED_WAND:
+    case ED_SMART:
         ImGui::Combo("Mode", &e->sel_op, "New\0Add\0Subtract\0Intersect\0");
         ImGui::SetItemTooltip("Shift adds, " KEY_CTRL " subtracts, both together intersect");
+        if (e->h.tool == ED_SMART) {
+            ai_select_options();
+            break;
+        }
         if (e->h.tool == ED_WAND) {
             ImGui::SliderInt("Tolerance", &e->tolerance, 0, 255, "%d", ImGuiSliderFlags_AlwaysClamp);
             ImGui::Checkbox("Connected area only", &e->connected);
@@ -1814,6 +1848,8 @@ void ed_update(Editor *e, bool idle) {
     if (idle && e->s.on && e->drag == DRAG_NONE && !session_changed(&e->s) &&
         (!frame(e, &f) || f.k > 16 || f.k < 1.0 / 16))
         session_end(e, false);
+    if (e->h.tool == ED_SMART)
+        if (const char *text = ai_select_update(e->h.doc, idle && !ie_doc_in_stroke(e->h.doc))) say(e, text);
 }
 
 static void two_lines(ImDrawList *dl, const ImVec2 *p, int n, bool closed) {
@@ -1846,6 +1882,22 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
                      v[2] = { ImVec2(p.x, p.y - r), ImVec2(p.x, p.y + r) };
         two_lines(dl, h, 2, false);
         two_lines(dl, v, 2, false);
+    }
+    if (e->h.tool == ED_SMART) {
+        if (e->drag == DRAG_PICK && e->far) { /* the box being dragged */
+            const ImVec2 p = to_win(e, e->from.x, e->from.y), q = to_win(e, e->to.x, e->to.y);
+            const ImVec2 box[4] = { p, ImVec2(q.x, p.y), q, ImVec2(p.x, q.y) };
+            two_lines(dl, box, 4, true);
+        }
+        double xy[32][2];
+        bool in[32];
+        const int n = ai_select_points(e->h.doc, xy, in, 32);
+        for (int i = 0; i < n; i++) { /* green takes a place in, red leaves it out */
+            const ImVec2 p = to_win(e, xy[i][0], xy[i][1]);
+            dl->AddCircleFilled(p, handle_size() * 0.8f, IM_COL32(255, 255, 255, 230));
+            dl->AddCircleFilled(p, handle_size() * 0.55f,
+                                in[i] ? IM_COL32(40, 170, 70, 255) : IM_COL32(210, 50, 50, 255));
+        }
     }
     if (e->s.on) {
         session_frame(e, &c, &ax, &ay);

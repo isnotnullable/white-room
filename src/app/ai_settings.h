@@ -65,7 +65,7 @@ typedef struct ai_request {
     const char *model, *prompt;
     int task, w, h, scale;
     uint64_t seed;
-    bool wrap, local_only;
+    bool wrap, local_only, keep; /* keep: the model stays loaded */
     const ie_param *params;
     int param_count;
 } ai_request;
@@ -76,15 +76,10 @@ typedef struct ai_download {
     char id[64], name[96], file[96], license[64], license_url[256], url[400], source[256], sha256[65];
     char note[160]; /* what sets it apart from others for its task */
     int task;       /* AI_TASK index, or -1 */
-    uint64_t bytes; /* of all its files */
+    /* A model can be several files ("more" in the catalog). `file`, `url`,
+     * `sha256` and `bytes` are then those of the next one that is missing. */
+    uint64_t bytes, total, have; /* total of all files, and of those here */
     bool installed;
-    /* A model in several files. `file`, `url`, `sha256` and `part_bytes` are
-     * the one to get next; the others wait here. */
-    uint64_t part_bytes;
-    struct {
-        char file[96], url[400], sha256[65];
-        uint64_t bytes;
-    } more[2];
 } ai_download;
 int ai_catalog(const ai_settings *s, ai_download *out, int max);
 bool ai_runtime_present(const ai_settings *s);

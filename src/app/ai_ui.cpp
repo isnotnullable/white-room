@@ -1180,7 +1180,7 @@ static void next_download(void) {
         g.download_at = g.want_model;
         g.want_model = -1;
         if (!SDL_strncmp(m->url, "https://", 8) && SDL_strlen(m->sha256) == 64)
-            g.download = ai_job_download(m->url, path, m->sha256, m->part_bytes, g.wake);
+            g.download = ai_job_download(m->url, path, m->sha256, m->bytes, g.wake);
     }
     if (!g.download) {
         g.want_model = -1;
@@ -1198,13 +1198,12 @@ static void download_ended(void) {
         ai_settings_prefer(&g.set, g.dl[g.download_at].task, ref);
         changed();
     }
-    const bool got = ai_job_state(g.download) == AI_DONE;
+    const bool done = ai_job_state(g.download) == AI_DONE;
     ai_job_free(g.download);
     g.download = NULL;
     look_in_folder();
-    /* A model in several files: on to the next one. */
-    if (got && g.download_at >= 0 && g.download_at < g.downloads && !g.dl[g.download_at].installed)
-        g.want_model = g.download_at;
+    /* On to the model's next file. */
+    if (done && g.download_at >= 0 && !g.dl[g.download_at].installed) g.want_model = g.download_at;
     refresh();
     next_download();
 }
@@ -1226,7 +1225,9 @@ static void get_button(int at, const char *label) {
     ImGui::PushID(at);
     if (g.download && g.download_at == at) {
         char t[32];
-        SDL_snprintf(t, sizeof t, "Stop (%.0f%%)", (double)(ai_job_progress(g.download) * 100.0f));
+        double part = (double)ai_job_progress(g.download); /* of one file, which may be one of several */
+        if (m && m->total) part = ((double)m->have + part * (double)m->bytes) / (double)m->total;
+        SDL_snprintf(t, sizeof t, "Stop (%.0f%%)", part * 100.0);
         if (ImGui::Button(t)) ai_job_stop(g.download);
     } else if (m && g.want_model == at) {
         if (ImGui::Button("Waiting")) g.want_model = -1;
@@ -1247,7 +1248,7 @@ static void get_button(int at, const char *label) {
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
         if (m) {
             ImGui::PushID("model");
-            licence_line(m->name, m->license, m->license_url, m->bytes, m->url);
+            licence_line(m->name, m->license, m->license_url, m->total, m->url);
             ImGui::PopID();
             ImGui::Spacing();
         }
@@ -1388,7 +1389,7 @@ static void upscaler_list(ie_doc *d, int *model_at) {
         const ai_download *m = &g.dl[i];
         if (m->installed || m->task != g.task) continue;
         char label[48];
-        SDL_snprintf(label, sizeof label, "Get %.0f MB", (double)m->bytes / 1e6);
+        SDL_snprintf(label, sizeof label, "Get %.0f MB", (double)m->total / 1e6);
         ImGui::Indent(indent);
         ImGui::AlignTextToFramePadding();
         const float button_x = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ImGui::GetFontSize() * 7.0f;
@@ -1909,7 +1910,7 @@ static void downloads(void) {
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(m->license);
             ImGui::TableNextColumn();
-            ImGui::Text("%.0f MB", (double)m->bytes / 1e6);
+            ImGui::Text("%.0f MB", (double)m->total / 1e6);
             ImGui::TableNextColumn();
             get_button(i, "Get...");
             ImGui::PopID();
@@ -1968,6 +1969,8 @@ void ai_ui_show_upscale(void) {
     g.panel = g.focus_panel = true;
 }
 
+void ai_ui_show_models(void) { g.models_window = true; }
+
 void ai_ui_init(SDL_Renderer *r) {
     SDL_zero(g);
     g.ren = r;
@@ -1990,6 +1993,11 @@ static void wake_tools(void) {
     g.want_model = -1;
     look_in_folder();
     refresh();
+}
+
+ai_settings *ai_ui_settings(void) {
+    wake_tools();
+    return &g.set;
 }
 
 void ai_ui_shutdown(void) {

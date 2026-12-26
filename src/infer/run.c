@@ -431,6 +431,16 @@ static bool whole(runner *k, ie_run_result *res) {
     outputs o;
     int sw, sh;
     fit_size(in->w, in->h, k->m->max_input_size, &sw, &sh);
+    if (r->task == IE_TASK_SELECT) {
+        /* Asked again with every click, so no copies are made first. */
+        if (!invoke(k, r->task, in, NULL, false, 0, &o)) return false;
+        ie_run_output *t = &res->out[0];
+        const bool ok = ie_image_resize(&t->image, &o.im[0], in->w, in->h, false);
+        outputs_free(&o);
+        t->name = "Selection";
+        res->count = ok;
+        return ok || no_memory(k);
+    }
     if (r->task == IE_TASK_TEXT_TO_IMAGE) {
         sent.w = sw;
         sent.h = sh;

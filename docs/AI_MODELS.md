@@ -131,7 +131,7 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 
 | Field | Meaning |
 | --- | --- |
-| `task` | `inpaint`, `upscale`, `background_removal`, `depth`, `edit`, `restore`, `colourise` or `pbr` |
+| `task` | `inpaint`, `upscale`, `background_removal`, `depth`, `edit`, `restore`, `colourise`, `pbr` or `select` |
 | `size` | the model takes only squares of this many pixels |
 | `max_size` | larger pictures are cut into overlapping parts of this size |
 | `multiple` | sides must be a multiple of this |
@@ -140,13 +140,24 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 | `graph` | an ONNX file beside `file`, when `file` holds only its weights |
 | `input_range`, `output_range` | 255 when values run from 0 to 255; otherwise 0 to 1 |
 | `mean`, `std` | three numbers each: input = (value - mean) / std |
-| `more` | up to two further files of weights the graph reads, each with `file`, `url`, `bytes` and `sha256` |
+| `more` | further files the model needs, such as weights the graph reads, each with `file`, `url`, `bytes` and `sha256` |
 | `stretch_output` | stretch the result to the full range from black to white |
+| `decoder` | `select` only: the ONNX file that answers clicks; `file` reads the picture |
 | `license`, `version` | shown to the user and written into the recipe |
 
 The model must take one RGB image as a 1 x 3 x height x width float tensor.
 `inpaint` models take a second 1 x 1 x height x width input, 1 where the
 picture is to be replaced.
+
+### Click to select
+
+The AI select tool (A) finds the object you click or draw a box around, and
+selects it. It uses [SAM 2.1](https://github.com/facebookresearch/sam2) small
+(Apache-2.0), in the [ONNX export of onnx-community](https://huggingface.co/onnx-community/sam2.1-hiera-small-ONNX),
+a download of 184 MB. The first click on a picture takes longest, because the
+model has to read it; on a processor with 4 cores that is one to two seconds,
+and later clicks are much quicker. The model stays loaded until you pick another
+tool. Speed on graphics cards has not been measured yet.
 
 ## Adding a kind of provider
 
