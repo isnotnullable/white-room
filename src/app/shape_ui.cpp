@@ -7,7 +7,8 @@ enum { KIND_RECT, KIND_ELLIPSE, KIND_POLYGON, KIND_STAR, KIND_LINE };
 enum Grab { GRAB_NONE, GRAB_BOX, GRAB_NEW, GRAB_ANCHOR, GRAB_IN, GRAB_OUT };
 
 struct ShapeUi {
-    ie_shape_style style;
+    ie_shape_style style; /* what the options show: of the shape in hand, else `next` */
+    ie_shape_style next;  /* for new shapes, as last chosen */
     int kind, sides;
     float radius, inner;
 
@@ -17,6 +18,7 @@ struct ShapeUi {
     int picked;    /* the anchor last taken hold of, or -1 */
     bool drawing;  /* the pen is adding to a path */
     bool closing;  /* the press was on the first point */
+    bool dirty;    /* the drag moved on since the shape was last drawn */
     bool far;      /* the drag went somewhere */
     int layer;     /* of the shape being made, -1 before there is one */
     double x0, y0; /* where the drag began */
@@ -34,10 +36,11 @@ static void say(const EdHost *h, const char *text) { SDL_strlcpy(h->status, text
 ShapeUi *shape_new(void) {
     ShapeUi *s = (ShapeUi *)SDL_calloc(1, sizeof *s);
     if (!s) return NULL;
-    s->style.fill = true;
-    s->style.stroke_rgba[3] = 255;
-    s->style.fill_rgba[3] = 255;
-    s->style.width = 4;
+    s->next.fill = true;
+    s->next.stroke_rgba[3] = 255;
+    s->next.fill_rgba[3] = 255;
+    s->next.width = 4;
+    s->style = s->next;
     s->sides = 5;
     s->inner = 0.45f;
     shape_reset(s);
@@ -48,7 +51,7 @@ void shape_free(ShapeUi *s) { SDL_free(s); }
 
 void shape_reset(ShapeUi *s) {
     s->grab = GRAB_NONE;
-    s->drawing = s->changing = false;
+    s->drawing = s->changing = s->dirty = false;
     s->n = 0;
     s->picked = s->layer = s->seen_layer = -1;
     s->seen = NULL;
@@ -62,6 +65,8 @@ static void remember(ShapeUi *s, const EdHost *h) {
     s->seen_doc = h->doc;
     s->seen_layer = ie_doc_active(h->doc);
     s->seen = ie_doc_shape(h->doc, s->seen_layer);
+    /* A path on the way may look like a line only because it is short so far. */
+    s->style = s->seen && !s->drawing ? s->seen->style : s->next;
 }
 
 static void set_colour(ie_shape_style *st, const float *rgb) {
@@ -89,7 +94,7 @@ static void commit(ShapeUi *s, const EdHost *h) {
 /* The style of a new shape. A line, or a path with nothing inside, has only its
  * outline to be seen, in the colour that is chosen. */
 static ie_shape_style new_style(const ShapeUi *s, const EdHost *h, bool line) {
-    ie_shape_style st = s->style;
+    ie_shape_style st = s->next;
     set_colour(&st, h->colour);
     st.fill_rgba[3] = 255;
     if (line) {
@@ -105,7 +110,22 @@ static ie_shape_style drawing_style(const ShapeUi *s, const EdHost *h) {
     return new_style(s, h, s->n < 3 && !(s->n && (s->a[0].flags & IE_ANCHOR_CLOSED)));
 }
 
+/* A drag is drawn once for each picture, however often the pointer moved. */
+static void flush(ShapeUi *s, const EdHost *h) {
+    if (!s->dirty) return;
+    s->dirty = false;
+    ie_shape_style st;
+    if (s->grab == GRAB_BOX)
+        st = new_style(s, h, s->kind == KIND_LINE);
+    else {
+        const ie_shape *now = s->layer < 0 ? NULL : ie_doc_shape(h->doc, s->layer);
+        st = s->drawing || !now ? drawing_style(s, h) : now->style;
+    }
+    show(s, h, &st);
+}
+
 static void finish_path(ShapeUi *s, const EdHost *h) {
+    flush(s, h);
     s->drawing = false;
     s->grab = GRAB_NONE;
     s->picked = -1;
@@ -234,7 +254,7 @@ void shape_press(ShapeUi *s, const EdHost *h, bool pen, double x, double y, doub
 }
 
 /* The shape of the Shape tool dragged from (x0, y0) to (x, y). */
-static void box_shape(ShapeUi *s, const EdHost *h, double x, double y, SDL_Keymod mod) {
+static void box_shape(ShapeUi *s, double x, double y, SDL_Keymod mod) {
     double x0 = SDL_round(s->x0), y0 = SDL_round(s->y0);
     x = SDL_round(x);
     y = SDL_round(y);
@@ -263,9 +283,7 @@ static void box_shape(ShapeUi *s, const EdHost *h, double x, double y, SDL_Keymo
             s->n = ie_path_polygon(s->a, IE_SHAPE_MAX_ANCHORS, x0, y0, x, y, s->sides,
                                    s->kind == KIND_STAR ? s->inner : 0);
     }
-    if (!s->n) return;
-    const ie_shape_style st = new_style(s, h, s->kind == KIND_LINE);
-    show(s, h, &st);
+    if (s->n) s->dirty = true;
 }
 
 /* Put one handle at (x, y); the other stays in line with it on a smooth anchor. */
@@ -283,11 +301,12 @@ static void move_handle(ie_anchor *a, bool out, double x, double y) {
 }
 
 void shape_motion(ShapeUi *s, const EdHost *h, double x, double y, SDL_Keymod mod) {
+    (void)h;
     if (s->grab == GRAB_NONE) return;
     if (!s->far && SDL_fabs(x - s->x0) + SDL_fabs(y - s->y0) < 1.0) return;
     s->far = true;
     if (s->grab == GRAB_BOX) {
-        box_shape(s, h, x, y, mod);
+        box_shape(s, x, y, mod);
         return;
     }
     if (s->picked < 0 || s->picked >= s->n) return;
@@ -322,14 +341,12 @@ void shape_motion(ShapeUi *s, const EdHost *h, double x, double y, SDL_Keymod mo
         break;
     default: break;
     }
-    if (s->n < 2) return;
-    const ie_shape *now = s->layer < 0 ? NULL : ie_doc_shape(h->doc, s->layer);
-    const ie_shape_style st = s->drawing || !now ? drawing_style(s, h) : now->style;
-    show(s, h, &st);
+    if (s->n > 1) s->dirty = true;
 }
 
 void shape_release(ShapeUi *s, const EdHost *h) {
     const Grab was = s->grab;
+    flush(s, h);
     s->grab = GRAB_NONE;
     if (was == GRAB_NONE) return;
     if (was == GRAB_BOX) {
@@ -351,6 +368,7 @@ void shape_settle(ShapeUi *s, const EdHost *h) {
 bool shape_abort(ShapeUi *s, const EdHost *h) {
     if (s->grab == GRAB_BOX) {
         s->grab = GRAB_NONE;
+        s->dirty = false;
         if (s->layer >= 0) {
             commit(s, h);
             ie_doc_undo(h->doc);
@@ -406,6 +424,7 @@ bool shape_key(ShapeUi *s, const EdHost *h, SDL_Keycode key) {
 }
 
 void shape_update(ShapeUi *s, const EdHost *h, bool idle) {
+    flush(s, h);
     ie_doc *d = h->doc;
     const int a = ie_doc_active(d);
     const ie_shape *shape = ie_doc_shape(d, a);
@@ -415,7 +434,7 @@ void shape_update(ShapeUi *s, const EdHost *h, bool idle) {
             s->drawing = false;
             s->grab = GRAB_NONE;
             s->picked = -1;
-        } else if (s->grab == GRAB_NONE && shape && idle) { /* options or colour changed on the way */
+        } else if (s->layer >= 0 && s->grab == GRAB_NONE && idle) { /* options or colour changed on the way */
             const ie_shape_style st = drawing_style(s, h);
             if (SDL_memcmp(&st, &shape->style, sizeof st)) show(s, h, &st);
         }
@@ -430,7 +449,6 @@ void shape_update(ShapeUi *s, const EdHost *h, bool idle) {
         }
         s->changing = false;
         remember(s, h);
-        if (shape) s->style = shape->style;
         return;
     }
     if (!shape || !idle) return;
@@ -447,6 +465,7 @@ void shape_options(ShapeUi *s, const EdHost *h, bool pen) {
         return;
     }
     ie_shape_style *st = &s->style;
+    const ie_shape_style was = s->style;
     if (!pen) {
         ImGui::Combo("Shape", &s->kind, "Rectangle\0Ellipse\0Polygon\0Star\0Line\0");
         if (s->kind == KIND_RECT)
@@ -487,6 +506,7 @@ void shape_options(ShapeUi *s, const EdHost *h, bool pen) {
         ImGui::Combo("Ends", &st->cap, "Flat\0Round\0Square\0");
         ImGui::Combo("Corners##join", &st->join, "Sharp\0Round\0Cut off\0");
     }
+    if (SDL_memcmp(&was, st, sizeof was)) s->next = *st; /* new shapes look like the last choice */
     if (!pen)
         ImGui::TextWrapped("Drag to draw a shape. Shift keeps the sides equal. The Pen tool changes its points.");
     else if (s->drawing) {

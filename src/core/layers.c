@@ -438,9 +438,6 @@ static void changed_gone(ie_tile_key k, const ie_tile *t, void *user) {
     if (!ie_tile_store_get(c->other, k)) doc_invalidate_tile(c->d, k.tx, k.ty);
 }
 
-/* Name a new shape layer. */
-static const char *shape_name(const ie_shape *s) { return s->n == 2 ? "Line" : "Shape"; }
-
 bool ie_doc_preview_shape(ie_doc *d, int i, const ie_shape *s) {
     if (doc_busy(d) || d->space || i >= d->list.count || (i >= 0 && ie_doc_layer_kind(d, i) != IE_LAYER_SHAPE))
         return false;
@@ -450,7 +447,7 @@ bool ie_doc_preview_shape(ie_doc *d, int i, const ie_shape *s) {
     const bool adding = d->preview_open && d->preview_before.count != d->list.count;
     if (!px || !doc_preview_begin(d, i < 0 ? "Add shape" : adding ? d->preview_label : "Edit shape")) goto fail;
     if (i < 0) {
-        layer_item it = doc_item_new(px, IE_LAYER_SHAPE, shape_name(&sh->s));
+        layer_item it = doc_item_new(px, IE_LAYER_SHAPE, "Shape");
         it.shape = sh;
         const int at = doc_insert_place(d, &it.depth);
         if (!doc_list_insert(&d->list, at, &it)) goto fail;

@@ -321,6 +321,12 @@ static void timing(void) {
                                   : ie_path_polygon(a, 256, 100, 100, x, y, 40, 0.5);
                 const double t0 = now_ms();
                 ie_doc_preview_shape(d, 1, &s);
+                /* and the picture on screen, at half size */
+                for (int ty = 0; ty < 6; ty++)
+                    for (int tx = 0; tx < 8; tx++) {
+                        int budget = 1 << 20;
+                        ie_doc_view_prepare(d, -1, tx, ty, &budget);
+                    }
                 const double ms = now_ms() - t0;
                 total += ms;
                 if (ms > worst) worst = ms;
