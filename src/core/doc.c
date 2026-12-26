@@ -4,6 +4,7 @@
  * Structural edits are undone by swapping whole layer lists. A list only
  * holds references to layers, so a snapshot costs a few hundred bytes and one
  * command type covers add, delete, reorder, merge and property changes. */
+#include "ie/ie_platform.h"
 #include "infinite.h"
 #include "infinite_io.h"
 
@@ -169,6 +170,34 @@ void doc_invalidate_tile(ie_doc *d, int64_t tx, int64_t ty) {
     }
 }
 
+void doc_invalidate_part(ie_doc *d, int64_t tx, int64_t ty, tile_part p) {
+    if (d->space || tx < 0 || ty < 0 || tx >= d->nx || ty >= d->ny) {
+        doc_invalidate_tile(d, tx, ty);
+        return;
+    }
+    for (int l = 0; l < d->nlevels; l++) {
+        view_level *v = &d->levels[l];
+        const size_t i = (size_t)(ty >> l) * (size_t)v->nx + (size_t)(tx >> l);
+        tile_part *s = &v->stale[i];
+        if (v->valid[i] == VIEW_VALID) {
+            *s = p;
+            v->valid[i] = VIEW_PART;
+        } else {
+            if (p.x0 < s->x0) s->x0 = p.x0;
+            if (p.y0 < s->y0) s->y0 = p.y0;
+            if (p.x1 > s->x1) s->x1 = p.x1;
+            if (p.y1 > s->y1) s->y1 = p.y1;
+        }
+        v->version[i] = next_version(d);
+        /* Its place in the next level, where every pixel stands for four. */
+        const int ox = (int)(tx >> l & 1) * IE_TILE_SIZE, oy = (int)(ty >> l & 1) * IE_TILE_SIZE;
+        p.x0 = (int16_t)((p.x0 + ox) / 2);
+        p.y0 = (int16_t)((p.y0 + oy) / 2);
+        p.x1 = (int16_t)((p.x1 + ox + 1) / 2);
+        p.y1 = (int16_t)((p.y1 + oy + 1) / 2);
+    }
+}
+
 static void invalidate_visit(ie_tile_key k, const ie_tile *t, void *user) {
     (void)t;
     doc_invalidate_tile((ie_doc *)user, k.tx, k.ty);
@@ -209,110 +238,116 @@ static bool layer_shown(const ie_doc *d, const layer_item *it) {
     return it->props.visible && it->props.opacity > 0.0f && ie_channel_of_layer(it->props.name) == d->channel;
 }
 
-/* At most one layer has pixels here, and they show as they are. */
-static bool lone_tile(const ie_doc *d, ie_tile_key k) {
-    int n = 0;
-    for (int i = 0; i < d->list.count; i++) {
-        const layer_item *it = &d->list.items[i];
-        if (!layer_shown(d, it) || !ie_tile_store_get(it->px->store, k)) continue;
-        if (n++ || it->props.opacity < 1.0f) return false;
-    }
-    return true;
+/* Put a finished tile into the view; NULL when there is nothing to see. */
+static bool view_put(ie_doc *d, ie_tile_key k, ie_tile *t) {
+    ie_tile_unref(ie_tile_store_swap(d->view, k, t));
+    return !t || ie_tile_store_get(d->view, k) != NULL;
 }
 
-static bool composite_tile(ie_doc *d, int tx, int ty) {
+typedef struct show_job {
+    ie_doc *d;
+    const uint8_t *px; /* of a tile in the document's format */
+    uint8_t *out;
+    tile_part part;
+} show_job;
+
+static void show_row(const show_job *j, int y, bool plain) {
+    const size_t at = (size_t)y * IE_TILE_SIZE + (size_t)j->part.x0, n = (size_t)(j->part.x1 - j->part.x0);
+    const uint8_t *px = j->px + at * ie_format_bpp(j->d->fmt);
+    if (plain)
+        ie_rgba_dither(j->out + at * 4, j->d->fmt, px, n, j->part.x0, y);
+    else
+        doc_show(j->d, j->d->channel, j->out + at * 4, j->d->fmt, px, n, j->part.x0, y);
+}
+
+enum { SHOW_BAND = 16 }; /* rows per piece of work */
+
+static void dither_band(void *user, int i) {
+    const show_job *j = (const show_job *)user;
+    for (int y = j->part.y0 + i * SHOW_BAND; y < j->part.y1 && y < j->part.y0 + (i + 1) * SHOW_BAND; y++)
+        show_row(j, y, true);
+}
+
+static void show_later_row(void *user, int i) {
+    const show_job *j = (const show_job *)user;
+    show_row(j, j->part.y0 + 1 + i, false);
+}
+
+/* The tile has to be made again as a whole, so the coarser ones over it too. */
+static void forget_parents(ie_doc *d, int tx, int ty) {
+    for (int l = 1; l < d->nlevels; l++) {
+        view_level *v = &d->levels[l];
+        v->valid[(size_t)(ty >> l) * (size_t)v->nx + (size_t)(tx >> l)] = VIEW_STALE;
+    }
+}
+
+/* Compose a tile of the view. With a part, only that has changed since. */
+static bool composite_tile(ie_doc *d, int tx, int ty, const tile_part *part) {
+    static const tile_part ALL = { 0, 0, IE_TILE_SIZE, IE_TILE_SIZE };
     const ie_tile_key k = ie_key(0, tx, ty);
-    if (!doc_plain_view(d, d->channel)) {
-        ie_tile *own = ie_tile_new(d->fmt), *t = NULL;
-        if (!own) return false;
-        const uint8_t *px = (const uint8_t *)ie_tile_data(own);
-        const bool any = d->list.count &&
-                         doc_compose(d, 0, d->list.count, k, true, d->channel, false, d->fmt, (void *)(uintptr_t)px);
-        if (any && (t = ie_tile_new(IE_FMT_RGBA8)) != NULL)
-            for (int y = 0; y < IE_TILE_SIZE; y++)
-                doc_show(d, d->channel, (uint8_t *)(uintptr_t)ie_tile_data(t) + (size_t)y * IE_TILE_SIZE * 4, d->fmt,
-                         px + (size_t)y * IE_TILE_SIZE * ie_format_bpp(d->fmt), IE_TILE_SIZE, 0, y);
-        ie_tile_unref(own);
-        ie_tile_unref(ie_tile_store_swap(d->view, k, t));
-        return !any || ie_tile_store_get(d->view, k) != NULL;
-    }
-    if (doc_needs_tree(d) || (d->fmt != IE_FMT_RGBA8 && !lone_tile(d, k))) {
-        ie_tile *t = ie_tile_new(IE_FMT_RGBA8);
-        if (!t) return false;
-        const bool any = doc_compose(d, 0, d->list.count, k, true, d->channel, false, IE_FMT_RGBA8,
-                                     (void *)(uintptr_t)ie_tile_data(t));
-        if (!any) {
-            ie_tile_unref(t);
-            t = NULL;
-        }
-        ie_tile_unref(ie_tile_store_swap(d->view, k, t));
-        return !any || ie_tile_store_get(d->view, k) != NULL;
-    }
     const ie_tile *only = NULL;
     int n = 0;
-    bool plain = true;
-    for (int i = 0; i < d->list.count; i++) {
+    bool simple = doc_plain_view(d, d->channel) && !doc_needs_tree(d);
+    for (int i = 0; simple && i < d->list.count; i++) {
         const layer_item *it = &d->list.items[i];
         const ie_tile *t = ie_tile_store_get(it->px->store, k);
         if (!t || !layer_shown(d, it)) continue;
-        n++;
         only = t;
-        plain = it->props.opacity >= 1.0f;
+        if (n++ || it->props.opacity < 1.0f) simple = false;
     }
-    if (n == 0) {
-        ie_tile_unref(ie_tile_store_swap(d->view, k, NULL));
-        return true;
+    const bool had = ie_tile_store_get(d->view, k) != NULL;
+    uint8_t *made = &d->levels[0].made[(size_t)ty * (size_t)d->nx + (size_t)tx];
+    const view_made how = simple ? MADE_FROM_ONE : MADE_COMPOSED;
+    if (part && (!had || *made != how)) {
+        forget_parents(d, tx, ty);
+        part = NULL;
     }
-    if (n == 1 && plain) {
-        /* Any blend mode over nothing is the layer itself: share its tile. */
-        if (d->fmt != IE_FMT_RGBA8) {
-            ie_tile *t = ie_tile_new(IE_FMT_RGBA8);
-            if (!t) return false;
-            for (int y = 0; y < IE_TILE_SIZE; y++)
-                ie_rgba_dither((uint8_t *)(uintptr_t)ie_tile_data(t) + (size_t)y * IE_TILE_SIZE * 4, d->fmt,
-                               (const uint8_t *)ie_tile_data(only) + (size_t)y * IE_TILE_SIZE * ie_format_bpp(d->fmt),
-                               IE_TILE_SIZE, 0, y);
-            ie_tile_unref(ie_tile_store_swap(d->view, k, t));
-            return ie_tile_store_get(d->view, k) != NULL;
-        }
-        ie_tile_unref(ie_tile_store_swap(d->view, k, ie_tile_ref((ie_tile *)only)));
-        return ie_tile_store_get(d->view, k) != NULL;
-    }
-    ie_tile_unref(ie_tile_store_swap(d->view, k, NULL));
+    *made = (uint8_t)how;
+    if (simple && !n) return view_put(d, k, NULL);
+    /* Any blend mode over nothing is the layer itself: share its tile. */
+    if (simple && d->fmt == IE_FMT_RGBA8) return view_put(d, k, ie_tile_ref((ie_tile *)(uintptr_t)only));
+
     uint8_t *out = (uint8_t *)ie_tile_store_write(d->view, k);
     if (!out) return false;
-    float acc[IE_TILE_SIZE * 4], src[IE_TILE_SIZE * 4];
-    for (int y = 0; y < IE_TILE_SIZE; y++) {
-        const size_t row = (size_t)y * IE_TILE_SIZE * 4;
-        memset(acc, 0, sizeof acc);
-        for (int i = 0; i < d->list.count; i++) {
-            const layer_item *it = &d->list.items[i];
-            const ie_tile *t = ie_tile_store_get(it->px->store, k);
-            if (!t || !layer_shown(d, it)) continue;
-            doc_to_f32(d, d->channel, IE_FMT_RGBA8, src, (const uint8_t *)ie_tile_data(t) + row, IE_TILE_SIZE);
-            ie_composite_row(acc, src, IE_TILE_SIZE, it->props.blend, it->props.opacity, doc_mix_encoded(d, d->channel),
-                             y);
-        }
-        doc_from_f32(d, d->channel, IE_FMT_RGBA8, out + row, acc, IE_TILE_SIZE);
+    show_job j = { d, NULL, out, part ? *part : ALL };
+    if (simple) {
+        j.px = (const uint8_t *)ie_tile_data(only);
+        ie_parallel((j.part.y1 - j.part.y0 + SHOW_BAND - 1) / SHOW_BAND, dither_band, &j);
+        return true;
     }
-    return true;
+    bool any = d->list.count > 0;
+    if (doc_plain_view(d, d->channel))
+        any = any && doc_compose_part(d, 0, d->list.count, k, true, d->channel, false, IE_FMT_RGBA8, out, part);
+    else {
+        ie_tile *own = ie_tile_new(d->fmt);
+        if (!own) return false;
+        j.px = (const uint8_t *)ie_tile_data(own);
+        any = any &&
+              doc_compose_part(d, 0, d->list.count, k, true, d->channel, false, d->fmt, (void *)(uintptr_t)j.px, part);
+        if (any) {
+            show_row(&j, j.part.y0, false); /* the first call may prepare something */
+            ie_parallel(j.part.y1 - j.part.y0 - 1, show_later_row, &j);
+        }
+        ie_tile_unref(own);
+    }
+    return any || view_put(d, k, NULL);
 }
 
 /* When the finer level has an odd size, half of the last pixel here lies
  * outside the canvas. Do not let that half count as transparent. */
-static bool fix_edge(ie_doc *d, int l, int tx, int ty) {
+static bool fix_edge(ie_doc *d, int l, int tx, int ty, tile_part r) {
     const int fw = (d->w + (1 << (l - 1)) - 1) >> (l - 1), fh = (d->h + (1 << (l - 1)) - 1) >> (l - 1);
     const int ex = (fw & 1) ? fw / 2 - tx * IE_TILE_SIZE : -1, ey = (fh & 1) ? fh / 2 - ty * IE_TILE_SIZE : -1;
-    const bool cx = ex >= 0 && ex < IE_TILE_SIZE, cy = ey >= 0 && ey < IE_TILE_SIZE;
+    const bool cx = ex >= r.x0 && ex < r.x1, cy = ey >= r.y0 && ey < r.y1;
     if ((!cx && !cy) || !ie_tile_store_get(d->view, ie_key(-l, tx, ty))) return true;
     uint8_t *p = (uint8_t *)ie_tile_store_write(d->view, ie_key(-l, tx, ty));
     if (!p) return false;
     for (int i = 0; i < IE_TILE_SIZE; i++) {
-        if (cx) {
+        if (cx && i >= r.y0 && i < r.y1) {
             uint8_t *a = p + (i * IE_TILE_SIZE + ex) * 4 + 3;
             *a = (uint8_t)(*a > 127 ? 255 : *a * 2);
         }
-        if (cy) {
+        if (cy && i >= r.x0 && i < r.x1) {
             uint8_t *a = p + (ey * IE_TILE_SIZE + i) * 4 + 3;
             *a = (uint8_t)(*a > 127 ? 255 : *a * 2);
         }
@@ -326,18 +361,25 @@ bool ie_doc_view_prepare(ie_doc *d, int level, int tx, int ty, int *budget) {
     view_level *v = &d->levels[l];
     if (tx < 0 || ty < 0 || tx >= v->nx || ty >= v->ny) return true;
     const size_t i = (size_t)ty * (size_t)v->nx + (size_t)tx;
-    if (v->valid[i]) return true;
+    if (v->valid[i] == VIEW_VALID) return true;
+    const tile_part whole = { 0, 0, IE_TILE_SIZE, IE_TILE_SIZE };
     if (l == 0) {
+        const tile_part *part = v->valid[i] == VIEW_PART ? &v->stale[i] : NULL;
         if (*budget <= 0) return false;
         --*budget;
-        if (!composite_tile(d, tx, ty)) return false;
+        if (!composite_tile(d, tx, ty, part)) return false;
     } else {
         for (int q = 0; q < 4; q++)
             if (!ie_doc_view_prepare(d, level + 1, tx * 2 + (q & 1), ty * 2 + (q >> 1), budget)) return false;
-        if (!ie_tile_store_build_parent(d->view, ie_key(level, tx, ty))) return false;
-        if (!fix_edge(d, l, tx, ty)) return false;
+        const ie_tile_key k = ie_key(level, tx, ty);
+        const tile_part *part = v->valid[i] == VIEW_PART ? &v->stale[i] : NULL;
+        if (!ie_tile_store_get(d->view, k)) part = NULL;
+        if (!(part ? ie_tile_store_build_part(d->view, k, part->x0, part->y0, part->x1, part->y1)
+                   : ie_tile_store_build_parent(d->view, k)))
+            return false;
+        if (!fix_edge(d, l, tx, ty, part ? *part : whole)) return false;
     }
-    v->valid[i] = 1;
+    v->valid[i] = VIEW_VALID;
     return true;
 }
 
@@ -479,6 +521,8 @@ bool ie_doc_size_ok(int64_t w, int64_t h) {
 void doc_size_free(view_size *v) {
     for (int l = 0; l < v->nlevels; l++) {
         free(v->levels[l].valid);
+        free(v->levels[l].stale);
+        free(v->levels[l].made);
         free(v->levels[l].version);
     }
     memset(v, 0, sizeof *v);
@@ -498,7 +542,9 @@ bool doc_size_make(view_size *v, int w, int h) {
         l->ny = ny;
         l->valid = (uint8_t *)calloc((size_t)nx * (size_t)ny, 1);
         l->version = (uint32_t *)calloc((size_t)nx * (size_t)ny, sizeof(uint32_t));
-        if (!l->valid || !l->version) {
+        l->stale = (tile_part *)calloc((size_t)nx * (size_t)ny, sizeof(tile_part));
+        l->made = (uint8_t *)calloc((size_t)nx * (size_t)ny, 1);
+        if (!l->valid || !l->version || !l->stale || !l->made) {
             doc_size_free(v);
             return false;
         }
@@ -528,8 +574,7 @@ static void size_swap(ie_doc *d, view_size *v) {
 
 ie_doc *ie_doc_new(int w, int h) {
     if (!ie_doc_size_ok(w, h)) return NULL;
-    (void)ie_srgb8_to_linear_table();
-    (void)ie_linear_to_srgb8_table();
+    ie_composite_prepare();
     ie_doc *d = (ie_doc *)calloc(1, sizeof *d);
     if (!d) return NULL;
     d->list.active = -1;
@@ -568,6 +613,8 @@ void ie_doc_free(ie_doc *d) {
     doc_colours_free(d);
     for (int l = 0; l < d->nlevels; l++) {
         free(d->levels[l].valid);
+        free(d->levels[l].stale);
+        free(d->levels[l].made);
         free(d->levels[l].version);
     }
     free(d);

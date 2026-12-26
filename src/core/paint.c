@@ -8,6 +8,7 @@
  * pixels before the stroke plus the coverage, never painted twice.
  * Paths are smoothed with quadratic Beziers through segment midpoints.
  * Written from first principles. */
+#include "ie/ie_platform.h"
 #include "retouch.h"
 
 #include <math.h>
@@ -81,8 +82,15 @@ static void grow(touched *t, int x0, int y0, int x1, int y1) {
     if (y1 > t->y1) t->y1 = y1;
 }
 
-/* Raise the coverage of [ax,bx) x [ay,by) in the tile whose corner is (ox, oy). */
-static void dab_tile(uint16_t *cov, const dab *b, double ox, double oy, int ax, int ay, int bx, int by) {
+/* Raise the coverage of [ax,bx) x [ay,by) in the tile whose corner is (ox, oy).
+ * `raised` gets the rectangle of what changed, which is much less when the dab
+ * before was nearly in the same place; its x0 >= x1 when nothing did. */
+static void dab_tile(uint16_t *cov, const dab *b, double ox, double oy, int ax, int ay, int bx, int by, int raised[4]) {
+    raised[0] = bx;
+    raised[1] = by;
+    raised[2] = ax;
+    raised[3] = ay;
+
     for (int y = ay; y < by; y++) {
         const float dy = (float)(oy + y + 0.5 - b->y);
         uint16_t *row = cov + (size_t)y * IE_TILE_SIZE;
@@ -96,7 +104,12 @@ static void dab_tile(uint16_t *cov, const dab *b, double ox, double oy, int ax, 
                 k = k * k * (3.0f - 2.0f * k);
                 v = (uint16_t)(k * b->peak * 65535.0f + 0.5f);
             }
-            if (v > row[x]) row[x] = v;
+            if (v <= row[x]) continue;
+            row[x] = v;
+            if (x < raised[0]) raised[0] = x;
+            if (x >= raised[2]) raised[2] = x + 1;
+            if (y < raised[1]) raised[1] = y;
+            raised[3] = y + 1;
         }
     }
 }
@@ -119,8 +132,12 @@ static void dab_bounded(ie_doc *d, stroke *s, const dab *b) {
             const int ax = x0 > ox ? x0 - ox : 0, ay = y0 > oy ? y0 - oy : 0;
             const int bx = x1 - ox < IE_TILE_SIZE ? x1 - ox : IE_TILE_SIZE;
             const int by = y1 - oy < IE_TILE_SIZE ? y1 - oy : IE_TILE_SIZE;
-            dab_tile(cov, b, ox, oy, ax, ay, bx, by);
-            grow(t, ax, ay, bx, by);
+            int raised[4];
+            dab_tile(cov, b, ox, oy, ax, ay, bx, by, raised);
+            if (s->mode != IE_BRUSH_PAINT) /* the others change pixels that are covered already, too */
+                grow(t, ax, ay, bx, by);
+            else if (raised[0] < raised[2])
+                grow(t, raised[0], raised[1], raised[2], raised[3]);
         }
     }
 }
@@ -149,7 +166,8 @@ static void dab_infinite(stroke *s, const dab *b) {
             const int bx = x1 - ox < IE_TILE_SIZE ? x1 - ox : IE_TILE_SIZE;
             const int by = y1 - oy < IE_TILE_SIZE ? y1 - oy : IE_TILE_SIZE;
             uint16_t *cov = space_paint_cover(s->space, tx, ty, ax, ay, bx, by);
-            if (cov) dab_tile(cov, b, ox, oy, ax, ay, bx, by);
+            int raised[4];
+            if (cov) dab_tile(cov, b, ox, oy, ax, ay, bx, by, raised);
         }
     }
 }
@@ -373,61 +391,50 @@ static retouch_host host_for(paint_ref *r) {
 
 static bool only_tones(ie_brush_mode m) { return m == IE_BRUSH_DODGE || m == IE_BRUSH_BURN; }
 
-/* Recompute one layer inside a dirty rectangle of one tile. */
-static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched *t, const uint8_t *sel, int tx,
-                         int ty) {
+/* One layer inside a dirty rectangle of one tile: what its pieces of work share. */
+typedef struct tile_job {
+    const ie_doc *d;
+    const stroke *s;
+    const painted *on;
+    const uint8_t *sel;
+    const uint16_t *cov;
+    uint8_t *out;
+    const uint8_t *base; /* before the stroke, NULL = empty */
+    paint_in in;         /* for retouch_blend */
+    bool retouch;
+    int tx, ty;
+    int x0, y0, x1, y1;
+} tile_job;
+
+enum { BAND = 16 }; /* rows per piece of work */
+
+static void paint_band(const tile_job *j, int band) {
+    const int y0 = j->y0 + band * BAND, y1 = y0 + BAND < j->y1 ? y0 + BAND : j->y1;
+    if (j->retouch) {
+        retouch_blend(&j->in, j->out, j->base, j->x0, y0, j->x1, y1);
+        return;
+    }
+    const ie_doc *d = j->d;
+    const stroke *s = j->s;
+    const painted *on = j->on;
+    const uint8_t *sel = j->sel, *base = j->base;
+    const uint16_t *cov = j->cov;
+    uint8_t *out = j->out;
+    const int tx = j->tx, ty = j->ty;
     const float *lin = ie_channel_decode_table(on->channel);
     const uint8_t *enc = ie_channel_encode_table(on->channel);
     const float cr = lin[on->rgb[0]], cg = lin[on->rgb[1]], cb = lin[on->rgb[2]];
     const float scale = s->brush.opacity / 65535.0f;
     const float to_hide = s->brush.erase ? 255.0f : hides(on->rgb);
     const bool clone = s->brush.clone && on == &s->on[0]; /* the others get their own colour */
-    const ie_tile_key k = ie_key(0, tx, ty);
-    const uint16_t *cov = (const uint16_t *)ie_tile_data(t->cover);
-    before *was = &on->tiles[(size_t)ty * (size_t)d->nx + (size_t)tx];
-    if (!was->used) {
-        const ie_tile *cur = ie_tile_store_get(on->store, k);
-        bool any = false;
-        for (int y = t->y0; y < t->y1 && !any; y++)
-            for (int x = t->x0; x < t->x1 && !any; x++) any = cov[y * IE_TILE_SIZE + x] != 0;
-        const bool needs = s->brush.erase || only_tones(s->brush.mode); /* something to work on */
-        if (!any || (!cur && needs && !s->mask)) return;                /* nothing changes here */
-        ie_tile *base = ie_tile_ref((ie_tile *)(uintptr_t)cur);
-        if (!ie_undo_write_tile(d->undo, on->store, k)) {
-            ie_tile_unref(base);
-            return;
-        }
-        was->base = base;
-        was->used = true;
-    }
-    uint8_t *out = (uint8_t *)ie_tile_store_write(on->store, k);
-    if (!out) return;
-    const uint8_t *base = was->base ? (const uint8_t *)ie_tile_data(was->base) : NULL;
-    if (s->brush.mode) {
-        static const float EMPTY[IE_TILE_PIXELS * 4];
-        const paint_in in = { &s->brush,
-                              s->mask,
-                              cov,
-                              0,
-                              0,
-                              0,
-                              t->work ? (const uint8_t *)ie_tile_data(t->work) : NULL,
-                              false,
-                              sel,
-                              s->mask ? IE_FMT_RGBA8 : ie_tile_store_format(on->store),
-                              on->channel };
-        if (only_tones(s->brush.mode) || in.colour)
-            retouch_blend(&in, out, base ? base : (const uint8_t *)EMPTY, t->x0, t->y0, t->x1, t->y1);
-        return;
-    }
-    int64_t from_tx = INT64_MIN, from_ty = 0; /* clone: the tile `from` belongs to */
+    int64_t from_tx = INT64_MIN, from_ty = 0;             /* clone: the tile `from` belongs to */
     const uint8_t *from = NULL;
     const ie_format fmt = ie_tile_store_format(on->store);
     const bool deep = !s->mask && fmt != IE_FMT_RGBA8;
     const size_t bpp = ie_format_bpp(fmt);
     static const uint8_t clear[PX_MOST] = { 0 };
-    for (int y = t->y0; y < t->y1; y++) {
-        for (int x = t->x0; x < t->x1; x++) {
+    for (int y = y0; y < y1; y++) {
+        for (int x = j->x0; x < j->x1; x++) {
             const size_t i = (size_t)y * IE_TILE_SIZE + (size_t)x;
             if (cov[i] == 0) continue;
             const float a = (float)cov[i] * scale * (sel ? (float)sel[i] / 255.0f : 1.0f);
@@ -502,24 +509,130 @@ static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched 
     }
 }
 
+/* The work of one dab or of many, gathered first and then done in one go. */
+typedef struct tile_queue {
+    tile_job *v;
+    int *first; /* [n + 1]: the first band of each job */
+    int n, cap;
+} tile_queue;
+
+static void queue_band(void *user, int i) {
+    const tile_queue *q = (const tile_queue *)user;
+    int lo = 0, hi = q->n - 1;
+    while (lo < hi) {
+        const int mid = (lo + hi + 1) / 2;
+        if (q->first[mid] <= i)
+            lo = mid;
+        else
+            hi = mid - 1;
+    }
+    paint_band(&q->v[lo], i - q->first[lo]);
+}
+
+static void queue_add(tile_queue *q, const tile_job *j) {
+    const int bands = (j->y1 - j->y0 + BAND - 1) / BAND;
+    if (q->n == q->cap) {
+        const int cap = q->cap ? q->cap * 2 : 32;
+        tile_job *v = (tile_job *)realloc(q->v, (size_t)cap * sizeof *v);
+        if (v) q->v = v;
+        int *first = (int *)realloc(q->first, (size_t)(cap + 1) * sizeof *first);
+        if (first) q->first = first;
+        if (!v || !first) { /* no memory for the list: do it now */
+            for (int i = 0; i < bands; i++) paint_band(j, i);
+            return;
+        }
+        q->cap = cap;
+    }
+    if (!q->n) q->first[0] = 0;
+    q->v[q->n] = *j;
+    q->first[q->n + 1] = q->first[q->n] + bands;
+    q->n++;
+}
+
+/* Get one layer ready inside a dirty rectangle of one tile: everything that
+ * changes what the document holds, so that only the pixels are left to make. */
+static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched *t, const uint8_t *sel, int tx, int ty,
+                         tile_queue *q) {
+    const ie_tile_key k = ie_key(0, tx, ty);
+    const uint16_t *cov = (const uint16_t *)ie_tile_data(t->cover);
+    before *was = &on->tiles[(size_t)ty * (size_t)d->nx + (size_t)tx];
+    if (!was->used) {
+        const ie_tile *cur = ie_tile_store_get(on->store, k);
+        bool any = false;
+        for (int y = t->y0; y < t->y1 && !any; y++)
+            for (int x = t->x0; x < t->x1 && !any; x++) any = cov[y * IE_TILE_SIZE + x] != 0;
+        const bool needs = s->brush.erase || only_tones(s->brush.mode); /* something to work on */
+        if (!any || (!cur && needs && !s->mask)) return;                /* nothing changes here */
+        ie_tile *base = ie_tile_ref((ie_tile *)(uintptr_t)cur);
+        if (!ie_undo_write_tile(d->undo, on->store, k)) {
+            ie_tile_unref(base);
+            return;
+        }
+        was->base = base;
+        was->used = true;
+    }
+    uint8_t *out = (uint8_t *)ie_tile_store_write(on->store, k);
+    if (!out) return;
+    const uint8_t *base = was->base ? (const uint8_t *)ie_tile_data(was->base) : NULL;
+    tile_job j = { .d = d,
+                   .s = s,
+                   .on = on,
+                   .sel = sel,
+                   .cov = cov,
+                   .out = out,
+                   .base = base,
+                   .tx = tx,
+                   .ty = ty,
+                   .x0 = t->x0,
+                   .y0 = t->y0,
+                   .x1 = t->x1,
+                   .y1 = t->y1 };
+    (void)ie_channel_decode_table(on->channel); /* made on first use, which must not be in several threads */
+    (void)ie_channel_encode_table(on->channel);
+    if (s->brush.mode) {
+        static const float EMPTY[IE_TILE_PIXELS * 4];
+        const paint_in in = { &s->brush,
+                              s->mask,
+                              cov,
+                              0,
+                              0,
+                              0,
+                              t->work ? (const uint8_t *)ie_tile_data(t->work) : NULL,
+                              false,
+                              sel,
+                              s->mask ? IE_FMT_RGBA8 : ie_tile_store_format(on->store),
+                              on->channel };
+        if (!only_tones(s->brush.mode) && !in.colour) return;
+        j.in = in;
+        j.retouch = true;
+        if (!base) j.base = (const uint8_t *)EMPTY;
+    }
+    queue_add(q, &j);
+}
+
 /* Recompute every painted layer inside each dirty rectangle. */
 static void resolve(ie_doc *d, stroke *s) {
     if (s->space) {
         space_paint_resolve(s->space, &s->brush);
         return;
     }
+    tile_queue q = { 0 };
     for (int ty = 0; ty < d->ny; ty++) {
         for (int tx = 0; tx < d->nx; tx++) {
             touched *t = &s->tiles[(size_t)ty * (size_t)d->nx + (size_t)tx];
             if (t->x0 >= t->x1) continue;
             const uint8_t *sel = d->sel ? doc_sel_tile(d, tx, ty) : NULL;
             if (!d->sel || sel) { /* else nothing is selected here */
-                for (int i = 0; i < s->count; i++) resolve_tile(d, s, &s->on[i], t, sel, tx, ty);
-                doc_invalidate_tile(d, tx, ty);
+                for (int i = 0; i < s->count; i++) resolve_tile(d, s, &s->on[i], t, sel, tx, ty, &q);
+                const tile_part p = { (int16_t)t->x0, (int16_t)t->y0, (int16_t)t->x1, (int16_t)t->y1 };
+                doc_invalidate_part(d, tx, ty, p);
             }
             t->x0 = t->x1 = 0;
         }
     }
+    if (q.n) ie_parallel(q.first[q.n], queue_band, &q);
+    free(q.v);
+    free(q.first);
 }
 
 static double dab_spacing(const stroke *s, float p) {
@@ -743,6 +856,15 @@ void ie_doc_cover_flush(ie_doc *d) {
 }
 
 void ie_doc_stroke_to(ie_doc *d, double x, double y, float pressure) {
+    ie_doc_stroke_add(d, x, y, pressure);
+    ie_doc_stroke_flush(d);
+}
+
+void ie_doc_stroke_flush(ie_doc *d) {
+    if (d->stroke && !d->stroke->covered) resolve(d, d->stroke);
+}
+
+void ie_doc_stroke_add(ie_doc *d, double x, double y, float pressure) {
     stroke *s = d->stroke;
     if (!s || s->covered) return;
     const pt c = limit(s, x, y, pressure);
@@ -752,7 +874,6 @@ void ie_doc_stroke_to(ie_doc *d, double x, double y, float pressure) {
     s->mid = m;
     s->prev = c;
     s->points++;
-    resolve(d, s);
 }
 
 void doc_stroke_free(ie_doc *d) {

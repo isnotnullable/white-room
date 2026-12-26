@@ -169,6 +169,10 @@ void ie_doc_set_srgb_blending(ie_doc *d, bool on);
 /* ---- painting on the active layer ---- */
 bool ie_doc_stroke_begin(ie_doc *d, const ie_brush *b, double x, double y, float pressure);
 void ie_doc_stroke_to(ie_doc *d, double x, double y, float pressure);
+/* The two halves of that. A mouse reports its place many times between two
+ * pictures, and the pixels only have to be right once for each picture. */
+void ie_doc_stroke_add(ie_doc *d, double x, double y, float pressure);
+void ie_doc_stroke_flush(ie_doc *d);
 /* False when memory ran out while healing; the layer is then as it was before. */
 bool ie_doc_stroke_end(ie_doc *d);
 void ie_doc_stroke_cancel(ie_doc *d);

@@ -2,7 +2,8 @@
 #include "canvas.h"
 
 #define CACHE_SLOTS     1024        /* 256 MB of textures at most */
-#define FRAME_BUDGET_NS 10000000ull /* compositing time per frame */
+#define FRAME_BUDGET_NS 8000000ull /* compositing time per frame */
+#define STROKE_BUDGET_NS 5000000ull /* less while painting, when the stroke takes a share of the frame */
 #define MIN_ZOOM        0.01
 #define MAX_ZOOM        64.0
 #define NODE_LEVEL      1 /* slots with this level hold nodes of an infinite document */
@@ -282,6 +283,9 @@ static bool refresh(canvas *c, ie_doc *d, slot *s, uint64_t deadline) {
     }
     const uint32_t v = ie_doc_view_version(d, s->level, s->tx, s->ty);
     if (s->version == v) return true;
+    /* While painting, a frame on time matters more than every tile being new:
+     * one that has something to show can wait. */
+    if (s->version && ie_doc_in_stroke(d) && SDL_GetTicksNS() > deadline) return false;
     for (;;) {
         int budget = 2;
         if (ie_doc_view_prepare(d, s->level, s->tx, s->ty, &budget)) break;
@@ -330,7 +334,7 @@ static bool draw_endless(canvas *c, ie_doc *d) {
     const int tx0 = (int)SDL_floor(v.x / IE_TILE_SIZE), ty0 = (int)SDL_floor(v.y / IE_TILE_SIZE);
     const int tx1 = (int)SDL_ceil((v.x + c->area.w / v.zoom) / IE_TILE_SIZE);
     const int ty1 = (int)SDL_ceil((v.y + c->area.h / v.zoom) / IE_TILE_SIZE);
-    const uint64_t deadline = SDL_GetTicksNS() + FRAME_BUDGET_NS;
+    const uint64_t deadline = SDL_GetTicksNS() + (ie_doc_in_stroke(d) ? STROKE_BUDGET_NS : FRAME_BUDGET_NS);
     bool pending = false;
     for (int ty = ty0; ty < ty1; ty++) {
         for (int tx = tx0; tx < tx1; tx++) {
@@ -426,7 +430,7 @@ bool canvas_draw(canvas *c, ie_doc *d) {
     if (clip.w <= 0 || clip.h <= 0) return false;
     c->frame++;
     SDL_SetRenderClipRect(c->r, &clip);
-    const uint64_t deadline = SDL_GetTicksNS() + FRAME_BUDGET_NS;
+    const uint64_t deadline = SDL_GetTicksNS() + (ie_doc_in_stroke(d) ? STROKE_BUDGET_NS : FRAME_BUDGET_NS);
     bool pending;
     switch (ie_doc_mode(d)) {
     case IE_CANVAS_INFINITE: pending = draw_endless(c, d); break;

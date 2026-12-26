@@ -79,6 +79,10 @@ elseif(IE_BUILD_TESTS)
   target_compile_options(ie_ai_tests PRIVATE ${IE_WARNINGS})
   add_dependencies(ie_ai_tests ${IE_PROVIDER_TARGETS})
   add_test(NAME ai_jobs COMMAND ie_ai_tests ${CMAKE_BINARY_DIR}/plugins)
+  # Timings, to run by hand: tools/benchmark.ps1 does it all on Windows.
+  add_executable(ie_benchmark tools/benchmark.c)
+  target_link_libraries(ie_benchmark PRIVATE ie_infer)
+  target_compile_options(ie_benchmark PRIVATE ${IE_WARNINGS})
   # The hosted adapters against a stand-in server that checks every request.
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

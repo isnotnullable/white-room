@@ -88,9 +88,15 @@ add_library(ie_core STATIC
   src/core/examples.c
   src/core/export.c
   src/platform/dynlib.c
-  src/platform/lock.c)
+  src/platform/lock.c
+  src/platform/parallel.c)
 target_sources(ie_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/icc_data.c) # by cmake/formats.cmake
 target_include_directories(ie_core PUBLIC include PRIVATE src/core)
+if(NOT WIN32)
+  set(THREADS_PREFER_PTHREAD_FLAG ON)
+  find_package(Threads REQUIRED)
+  target_link_libraries(ie_core PUBLIC Threads::Threads)
+endif()
 target_compile_options(ie_core PRIVATE ${IE_WARNINGS})
 
 if(IE_BUILD_TESTS)

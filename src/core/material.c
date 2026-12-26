@@ -118,14 +118,22 @@ void ie_channel_from_f32(ie_channel ch, uint8_t *dst, const float *src, size_t n
 }
 
 static void load_f32(bool colour, float *dst, const float *s, size_t n) {
+    if (colour) {
+        ie_rgba32f_to_linear(dst, s, n);
+        return;
+    }
     for (size_t i = 0; i < n; i++, dst += 4, s += 4) {
         const float a = s[3];
-        for (int c = 0; c < 3; c++) dst[c] = a > 0.0f ? (colour ? ie_srgb_to_linear(s[c]) : s[c]) * a : 0.0f;
+        for (int c = 0; c < 3; c++) dst[c] = a > 0.0f ? s[c] * a : 0.0f;
         dst[3] = a;
     }
 }
 
 static void store_f32(bool colour, float *o, const float *src, size_t n) {
+    if (colour) {
+        ie_linear_to_rgba32f(o, src, n);
+        return;
+    }
     for (size_t i = 0; i < n; i++, o += 4, src += 4) {
         const float a = src[3];
         if (!(a > 0.0f)) {
@@ -133,7 +141,7 @@ static void store_f32(bool colour, float *o, const float *src, size_t n) {
             continue;
         }
         for (int c = 0; c < 3; c++) {
-            const float v = colour ? ie_linear_to_srgb(src[c] / a) : src[c] / a;
+            const float v = src[c] / a;
             /* A NaN fails both comparisons and becomes 0. */
             o[c] = v > -IE_F32_MOST ? (v < IE_F32_MOST ? v : IE_F32_MOST) : v < 0.0f ? -IE_F32_MOST : 0.0f;
         }

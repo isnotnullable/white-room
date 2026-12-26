@@ -26,6 +26,11 @@ typedef struct ie_lock ie_lock;
 ie_lock *ie_lock_take(const char *path);    /* NULL: someone else holds it */
 void ie_lock_drop(ie_lock *l, bool remove); /* NULL-safe */
 
+/* Calls work(user, i) for every i below count, on several threads at once, and
+ * returns when all are done. The calls must not depend on each other. */
+typedef void (*ie_parallel_fn)(void *user, int i);
+void ie_parallel(int count, ie_parallel_fn work, void *user);
+
 void ie_sleep_ms(unsigned ms);
 /* UTF-8 path of the running program. */
 bool ie_exe_path(char *out, size_t cap);

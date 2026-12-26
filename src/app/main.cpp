@@ -1595,7 +1595,8 @@ static void handle_event(App *a, const SDL_Event *e) {
         else if (ie_doc_in_stroke(a->doc)) {
             double x, y;
             doc_pos(a, e->motion.x, e->motion.y, &x, &y);
-            ie_doc_stroke_to(a->doc, x, y, e->motion.which == SDL_PEN_MOUSEID ? a->pen_pressure : 1.0f);
+            /* The pixels are made once for each frame, however many reports there are. */
+            ie_doc_stroke_add(a->doc, x, y, e->motion.which == SDL_PEN_MOUSEID ? a->pen_pressure : 1.0f);
         }
         break;
     }
@@ -2661,6 +2662,7 @@ static void phone_layout(App *a) {
 /* Build and draw one frame. Returns true when another one is needed soon.
  * `show`: false only works out where everything goes. */
 static bool frame(App *a, bool show = true) {
+    if (a->doc) ie_doc_stroke_flush(a->doc);
     a->drawing = true;
     SDL_GetWindowSize(a->win, &a->drawn_w, &a->drawn_h);
     ImGuiIO &io = ImGui::GetIO();
@@ -2881,11 +2883,123 @@ static int fatal(const char *what) {
     return 1;
 }
 
+/* ---- --paint-time: whole frames while painting, in the real window ---- */
+
+enum { TIMED_FRAMES = 240 };
+
+static ie_doc *paint_time_picture(ie_format fmt) {
+    const int w = 6000, h = 4000;
+    ie_doc *d = ie_doc_new(w, h);
+    uint8_t *px = (uint8_t *)SDL_malloc((size_t)w * (size_t)h * 4);
+    bool ok = d && px && ie_doc_load_format(d, fmt);
+    for (size_t i = 0; ok && i < (size_t)w * (size_t)h; i++) {
+        const int x = (int)(i % (size_t)w), y = (int)(i / (size_t)w);
+        px[i * 4] = (uint8_t)(x / 24);
+        px[i * 4 + 1] = (uint8_t)(y / 16 + (x & 15));
+        px[i * 4 + 2] = (uint8_t)(200 - y / 32);
+        px[i * 4 + 3] = 255;
+    }
+    if (ok) ie_doc_set_srgb_blending(d, fmt != IE_FMT_RGBA32F);
+    for (int l = 0; ok && l < 5; l++) {
+        ok = ie_doc_add_image_layer(d, "Layer", 0, 0, w, h, px);
+        if (!ok || !l) continue;
+        ie_layer_props p = *ie_doc_layer(d, l);
+        p.opacity = 0.5f;
+        p.blend = l & 1 ? IE_BLEND_NORMAL : IE_BLEND_MULTIPLY;
+        ok = ie_doc_set_props(d, l, &p, "Opacity");
+    }
+    SDL_free(px);
+    if (ok) return d;
+    ie_doc_free(d);
+    return NULL;
+}
+
+static int by_time(const void *a, const void *b) {
+    const double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+/* Frames until nothing is left to compute. */
+static void settle(App *a) {
+    for (int i = 0; i < 2000; i++) {
+        SDL_PumpEvents();
+        SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+        if (!frame(a) && i > 4) break;
+    }
+}
+
+static void paint_time(App *a, const char *to) {
+    static const struct {
+        ie_format fmt;
+        const char *name;
+    } DEPTH[] = { { IE_FMT_RGBA8, "8-bit" }, { IE_FMT_RGBA16, "16-bit" }, { IE_FMT_RGBA32F, "32-bit" } };
+    static const float SIZE[] = { 30, 200, 1000 };
+    char report[4096];
+    size_t n = 0;
+    SDL_MaximizeWindow(a->win);
+    SDL_SyncWindow(a->win);
+    SDL_SetRenderVSync(a->ren, 0); /* what a frame takes, not how long the screen makes it wait */
+    int pw = 0, ph = 0;
+    SDL_GetWindowSizeInPixels(a->win, &pw, &ph);
+    n += (size_t)SDL_snprintf(report + n, sizeof report - n, "window %d x %d, renderer %s, 6000 x 4000, 5 layers\n", pw,
+                              ph, SDL_GetRendererName(a->ren));
+    for (int k = 0; k < 3 && n < sizeof report; k++) {
+        ie_doc *d = paint_time_picture(DEPTH[k].fmt);
+        if (!d) {
+            n += (size_t)SDL_snprintf(report + n, sizeof report - n, "%s\tFAILED: out of memory\n", DEPTH[k].name);
+            continue;
+        }
+        replace_doc(a, d, NULL);
+        for (int whole = 0; whole < 2; whole++) {
+            settle(a);
+            if (!whole)
+                canvas_actual_size(a->view, a->doc);
+            else
+                canvas_fit(a->view, a->doc);
+            settle(a);
+            for (int s = 0; s < 3 && n < sizeof report; s++) {
+                ie_brush b = a->brush;
+                b.size = SIZE[s];
+                b.hardness = 0.5f;
+                b.opacity = 0.8f;
+                b.pressure_size = false;
+                b.rgb[0] = 200;
+                double ms[TIMED_FRAMES], sum = 0;
+                int over = 0, unfinished = 0;
+                if (!ie_doc_stroke_begin(a->doc, &b, 2100, 2000, 1.0f)) continue;
+                for (int i = 0; i < TIMED_FRAMES; i++) {
+                    SDL_PumpEvents();
+                    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+                    const Uint64 t = SDL_GetTicksNS();
+                    for (int j = 1; j <= 8; j++) { /* a mouse that reports 8 times a frame, 12 pixels in all */
+                        const double at = i + j / 8.0;
+                        ie_doc_stroke_add(a->doc, 2100 + at * 7.5, 2000 + 250 * SDL_sin(at * 0.05), 1.0f);
+                    }
+                    if (frame(a)) unfinished++;
+                    ms[i] = (double)(SDL_GetTicksNS() - t) / 1e6;
+                    sum += ms[i];
+                    if (ms[i] > 1000.0 / 60) over++;
+                }
+                ie_doc_stroke_end(a->doc);
+                ie_doc_undo(a->doc);
+                SDL_qsort(ms, TIMED_FRAMES, sizeof ms[0], by_time);
+                n += (size_t)SDL_snprintf(
+                    report + n, sizeof report - n,
+                    "%s\t%s\t%4.0f px\taverage %.1f ms\t95%% %.1f ms\tworst %.1f ms\tover 16.7 ms: %d\tunfinished: %d\n",
+                    DEPTH[k].name, whole ? "whole picture" : "at 100%", (double)SIZE[s], sum / TIMED_FRAMES,
+                    ms[TIMED_FRAMES * 95 / 100], ms[TIMED_FRAMES - 1], over, unfinished);
+            }
+        }
+        ie_doc_mark_saved(a->doc);
+    }
+    if (!SDL_SaveFile(to, report, SDL_strlen(report))) SDL_Log("%s", SDL_GetError());
+}
+
 int main(int argc, char **argv) {
     /* Models run in a second process of this program, see src/infer/host.c. */
     if (argc > 1 && !SDL_strcmp(argv[1], "--ai-host")) return ie_host_main();
     startup_step("program loaded");
-    const char *time_to = NULL;
+    const char *time_to = NULL, *paint_to = NULL;
     const char *driver = NULL;
     static App app;
     int phone_w = 0, phone_h = 0; /* a window that looks like a phone, for trying that layout */
@@ -2894,6 +3008,8 @@ int main(int argc, char **argv) {
             driver = argv[++i];
         else if (!SDL_strcmp(argv[i], "--startup-time") && i + 1 < argc)
             time_to = argv[++i];
+        else if (!SDL_strcmp(argv[i], "--paint-time") && i + 1 < argc)
+            paint_to = argv[++i];
         else if (!SDL_strcmp(argv[i], "--phone") && i + 2 < argc) {
             phone_w = SDL_atoi(argv[i + 1]);
             phone_h = SDL_atoi(argv[i + 2]);
@@ -3044,12 +3160,12 @@ int main(int argc, char **argv) {
     if (gfx_note())
         set_status(a, "%s Now using %s. See View > Graphics.", gfx_note(), gfx_name(SDL_GetRendererName(a->ren)));
 
-    if (!time_to) autosave_start(folder);
+    if (!time_to && !paint_to) autosave_start(folder);
     a->tabs[0].kept = autosave_new();
     if (!a->tabs[0].kept) return fatal("Out of memory.");
     autosave_use(a->tabs[0].kept);
     autosave_file_is(a->path);
-    bool offer = autosave_found_count() > 0;
+    bool offer = !paint_to && autosave_found_count() > 0;
 #if defined(IE_MOBILE)
     if (offer && !file) {
         open_copies(a);
@@ -3094,6 +3210,10 @@ int main(int argc, char **argv) {
             frame(a);
             frames = 3;
             startup_step("switch to the graphics card");
+        }
+        if (paint_to && !waiting) {
+            paint_time(a, paint_to);
+            break;
         }
         if (time_to && !waiting) { /* write how long it took, then end */
             const char *text = startup_report();
