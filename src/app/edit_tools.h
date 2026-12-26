@@ -47,6 +47,7 @@ struct EdHost {
     size_t status_cap;
     bool *fit_wanted;
     EditTool tool;
+    bool touch; /* fingers and an on-screen keyboard */
 };
 
 #define ED_NEEDS_SIZE "This does not work on an infinite canvas yet."

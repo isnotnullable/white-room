@@ -71,7 +71,7 @@ static double advance(const faces *fc, const glyph *g, const glyph *next) {
     const bool pair = next && next->st.font == g->st.font && next->st.size == g->st.size;
     double a = tt_advance(f, g->st.size, g->id, pair ? next->id : 0);
     a += (double)g->st.spacing * g->st.size / 1000.0;
-    if (g->st.flags & IE_TEXT_BOLD) a += g->st.size / 50.0;
+    if (g->st.flags & IE_TEXT_BOLD) a += g->st.size / 25.0;
     return a;
 }
 
@@ -277,7 +277,13 @@ static void layout(const ie_text *t, const faces *fc, const path_pts *path, glyp
                 done++;
             }
         }
+        /* Where a caret at the end of the line goes; a wrapped line passes it on. */
+        g[end].x = shift + x + more;
+        g[end].y = y;
+        g[end].adv = 0;
+        g[end].shown = !over;
         if (end > from) last = g[end - 1].st;
+        if (end == n) g[end].st = last;
         first = false;
         broke = hard;
         if (end >= n) break;
@@ -319,21 +325,42 @@ static void place(const ie_text *t, const path_pts *path, glyph *g, int n) {
 
 /* ---- drawing ---- */
 
+/* Letters repeat, so what was drawn once is kept for the rest of the text. */
+#define KEPT_SLOTS 4096        /* a power of two */
+#define KEPT_GLYPH (128 * 128) /* larger marks are drawn each time */
+#define KEPT_BYTES (8 * 1024 * 1024)
+
+typedef struct kept_key {
+    const tt_font *f;
+    int32_t glyph;
+    float size, fx, fy; /* fx, fy: the pen, past a whole pixel */
+    float m[4];
+} kept_key;
+
+typedef struct kept_glyph {
+    kept_key key;
+    int box[4]; /* from that whole pixel */
+    uint8_t *cover;
+} kept_glyph;
+
 typedef struct canvas {
     uint8_t *rgba; /* NULL while measuring */
     int x0, y0, x1, y1;
     uint8_t *one;
     size_t one_cap;
     bool failed;
+    kept_glyph *kept; /* NULL: keep nothing */
+    int nkept;
+    size_t kept_bytes;
 } canvas;
 
 /* Put coverage at (x, y) down in one colour; where marks meet, the stronger
  * one stays. */
-static void stamp(canvas *c, int x, int y, int w, int h, const uint8_t ink[3]) {
+static void stamp(canvas *c, const uint8_t *cover, int x, int y, int w, int h, const uint8_t ink[3]) {
     const size_t line = (size_t)(c->x1 - c->x0);
     for (int j = 0; j < h; j++) {
         uint8_t *o = c->rgba + ((size_t)(y + j - c->y0) * line + (size_t)(x - c->x0)) * 4;
-        const uint8_t *s = c->one + (size_t)j * (size_t)w;
+        const uint8_t *s = cover + (size_t)j * (size_t)w;
         for (int i = 0; i < w; i++, o += 4)
             if (s[i] && s[i] >= o[3]) {
                 memcpy(o, ink, 3);
@@ -363,18 +390,73 @@ static void grow(canvas *c, int x0, int y0, int x1, int y1) {
     if (y1 > c->y1) c->y1 = y1;
 }
 
+/* A glyph from among the kept ones, drawn and kept first when it is new. NULL:
+ * it is not one to keep, or there is no room. */
+static const kept_glyph *kept(canvas *c, const tt_font *f, const glyph *g, const double m[6], bool moved, float fx,
+                              float fy) {
+    if (!c->kept) return NULL;
+    kept_key key;
+    memset(&key, 0, sizeof key); /* it is compared as bytes */
+    key.f = f;
+    key.glyph = g->id;
+    key.size = g->st.size;
+    key.fx = fx;
+    key.fy = fy;
+    key.m[0] = moved ? (float)m[0] : 1;
+    key.m[1] = moved ? (float)m[1] : 0;
+    key.m[2] = moved ? (float)m[3] : 0;
+    key.m[3] = moved ? (float)m[4] : 1;
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < sizeof key; i++) h = (h ^ ((const uint8_t *)&key)[i]) * 16777619u;
+    size_t at = h & (KEPT_SLOTS - 1);
+    while (c->kept[at].cover && memcmp(&c->kept[at].key, &key, sizeof key)) at = (at + 1) & (KEPT_SLOTS - 1);
+    kept_glyph *k = &c->kept[at];
+    if (k->cover) return k;
+    if (c->nkept >= KEPT_SLOTS * 3 / 4 || g->st.size > 128) return NULL;
+    const double own[6] = { m[0], m[1], fx, m[3], m[4], fy };
+    int box[4];
+    if (moved) {
+        if (!tt_draw_mapped(f, g->st.size, g->id, own, box, NULL)) return NULL;
+    } else
+        tt_box(f, g->st.size, g->id, fx, fy, &box[0], &box[1], &box[2], &box[3]);
+    const int w = box[2] - box[0], hh = box[3] - box[1];
+    if (w <= 0 || hh <= 0 || (int64_t)w * hh > KEPT_GLYPH || c->kept_bytes + (size_t)w * (size_t)hh > KEPT_BYTES)
+        return NULL;
+    uint8_t *cover = (uint8_t *)calloc((size_t)w, (size_t)hh);
+    if (!cover) return NULL;
+    if (moved && !tt_draw_mapped(f, g->st.size, g->id, own, box, cover)) {
+        free(cover);
+        return NULL;
+    }
+    if (!moved) tt_draw(f, g->st.size, g->id, fx, fy, cover, w, hh, w);
+    k->key = key;
+    memcpy(k->box, box, sizeof box);
+    k->cover = cover;
+    c->nkept++;
+    c->kept_bytes += (size_t)w * (size_t)hh;
+    return k;
+}
+
 /* A mark, either measured or drawn: the glyph, or a line under or through it. */
 static void mark(canvas *c, const tt_font *f, const glyph *g, const double m[6], bool moved, const double *bar,
                  const uint8_t ink[3]) {
+    /* The pen to an eighth of a pixel, so that the same letter is met again. */
+    const double px = floor(m[2] * 8 + 0.5) / 8, py = floor(m[5] * 8 + 0.5) / 8;
+    const int bx = (int)floor(px), by = (int)floor(py);
+    const float fx = (float)(px - bx), fy = (float)(py - by);
+    const kept_glyph *k = bar ? NULL : kept(c, f, g, m, moved, fx, fy);
     int box[4];
-    if (bar) {
-        if (!tt_rect_mapped(bar[0], bar[1], bar[2], bar[3], m, box, NULL)) return;
+    const double own[6] = { m[0], m[1], bar ? m[2] : px, m[3], m[4], bar ? m[5] : py };
+    if (k) {
+        box[0] = bx + k->box[0];
+        box[1] = by + k->box[1];
+        box[2] = bx + k->box[2];
+        box[3] = by + k->box[3];
+    } else if (bar) {
+        if (!tt_rect_mapped(bar[0], bar[1], bar[2], bar[3], own, box, NULL)) return;
     } else if (moved) {
-        if (!tt_draw_mapped(f, g->st.size, g->id, m, box, NULL)) return;
-    }
-    const int bx = (int)floor(m[2]), by = (int)floor(m[5]);
-    const float fx = (float)(m[2] - bx), fy = (float)(m[5] - by);
-    if (!bar && !moved) {
+        if (!tt_draw_mapped(f, g->st.size, g->id, own, box, NULL)) return;
+    } else {
         tt_box(f, g->st.size, g->id, fx, fy, &box[0], &box[1], &box[2], &box[3]);
         box[0] += bx;
         box[1] += by;
@@ -387,15 +469,19 @@ static void mark(canvas *c, const tt_font *f, const glyph *g, const double m[6],
         return;
     }
     const int w = box[2] - box[0], h = box[3] - box[1];
+    if (k) {
+        stamp(c, k->cover, box[0], box[1], w, h, ink);
+        return;
+    }
     uint8_t *one = room(c, (size_t)w * (size_t)h);
     if (!one) return;
     if (bar)
-        c->failed |= !tt_rect_mapped(bar[0], bar[1], bar[2], bar[3], m, box, one);
+        c->failed |= !tt_rect_mapped(bar[0], bar[1], bar[2], bar[3], own, box, one);
     else if (moved)
-        c->failed |= !tt_draw_mapped(f, g->st.size, g->id, m, box, one);
+        c->failed |= !tt_draw_mapped(f, g->st.size, g->id, own, box, one);
     else
         tt_draw(f, g->st.size, g->id, fx, fy, one, w, h, w);
-    stamp(c, box[0], box[1], w, h, ink);
+    stamp(c, one, box[0], box[1], w, h, ink);
 }
 
 static void draw_all(const ie_doc *d, canvas *c, const faces *fc, const glyph *g, int n) {
@@ -418,7 +504,7 @@ static void draw_all(const ie_doc *d, canvas *c, const faces *fc, const glyph *g
             double m[6];
             memcpy(m, q->m, sizeof m);
             if (k) {
-                const double a = (k - 1) * 6.283185307179586 / (times - 1), r = size / 100;
+                const double a = (k - 1) * 6.283185307179586 / (times - 1), r = size / 50;
                 m[2] += r * cos(a);
                 m[5] += r * sin(a);
             }
@@ -448,9 +534,10 @@ layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const ie_font_data 
     for (int i = 0; i < nfonts && i < IE_TEXT_MAX_FONTS; i++)
         if (fonts[i].data) fc.f[i] = tt_open(fonts[i].data, fonts[i].len, fonts[i].index);
     layer_px *px = fc.f[0] ? doc_px_new(d->fmt) : NULL;
-    glyph *g = px ? (glyph *)malloc(IE_TEXT_MAX * sizeof *g) : NULL;
+    glyph *g = px ? (glyph *)calloc(IE_TEXT_MAX + 1, sizeof *g) : NULL;
     path_pts path = { 0 };
-    canvas c = { NULL, 1 << 30, 1 << 30, -(1 << 30), -(1 << 30), NULL, 0, false };
+    canvas c = { NULL, 1 << 30, 1 << 30, -(1 << 30), -(1 << 30), NULL, 0, false, NULL, 0, 0 };
+    c.kept = (kept_glyph *)calloc(KEPT_SLOTS, sizeof *c.kept); /* without memory, nothing is kept */
     bool ok = g != NULL;
     if (ok) {
         /* A path too short to follow leaves the text where its anchor is. */
@@ -469,6 +556,8 @@ layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const ie_font_data 
     }
     free(c.rgba);
     free(c.one);
+    for (int i = 0; c.kept && i < KEPT_SLOTS; i++) free(c.kept[i].cover);
+    free(c.kept);
     free(path.p);
     free(path.s);
     free(g);
@@ -477,4 +566,69 @@ layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const ie_font_data 
     if (ok) return px;
     doc_px_unref(px);
     return NULL;
+}
+
+/* A point of a glyph's own frame (x from its pen, y from its baseline, down)
+ * in the document. */
+static bool caret_point(const ie_text *t, const path_pts *path, const glyph *q, double x, double y, double out[2]) {
+    if (path) {
+        double at[2], u[2];
+        /* The frame of the whole character, so that both its sides agree. */
+        const double half = q->adv / 2;
+        if (!path_at(path, q->x + half, at, u)) return false;
+        const double ly = y - q->st.baseline;
+        out[0] = at[0] + u[0] * (x - half) - u[1] * ly;
+        out[1] = at[1] + u[1] * (x - half) + u[0] * ly;
+        return true;
+    }
+    const bool plain = !t->m[0] && !t->m[1] && !t->m[2] && !t->m[3];
+    const double a = plain ? 1 : t->m[0], b = plain ? 0 : t->m[1], c = plain ? 0 : t->m[2], d = plain ? 1 : t->m[3];
+    const double lx = q->x + x, ly = q->y - q->st.baseline + y;
+    out[0] = t->x + a * lx + b * ly;
+    out[1] = t->y + c * lx + d * ly;
+    return true;
+}
+
+int ie_text_carets(const ie_text *t, const ie_font_data *fonts, int nfonts, ie_text_caret *out, int cap) {
+    if (!text_ok(t) || nfonts < 1) return 0;
+    faces fc = { { NULL } };
+    for (int i = 0; i < nfonts && i < IE_TEXT_MAX_FONTS; i++)
+        if (fonts[i].data) fc.f[i] = tt_open(fonts[i].data, fonts[i].len, fonts[i].index);
+    glyph *g = fc.f[0] ? (glyph *)calloc(IE_TEXT_MAX + 1, sizeof *g) : NULL;
+    path_pts path = { 0 };
+    int count = 0;
+    if (g) {
+        const bool along = t->path_n > 1 && path_make(t, &path);
+        const int n = read_glyphs(t, &fc, g);
+        g[n].at = (int)strlen(t->text);
+        layout(t, &fc, along ? &path : NULL, g, n);
+        int line = 0;
+        double line_y = 0;
+        for (int i = 0; i <= n && count < cap; i++) {
+            const glyph *q = &g[i];
+            if (i && fabs(q->y - line_y) > 1e-6) line++;
+            line_y = q->y;
+            if (!q->shown) continue;
+            /* As tall as the character before it, which is the style typing takes. */
+            const glyph *s = i && g[i - 1].c != '\n' ? &g[i - 1] : q;
+            const ie_text_style *st = &s->st;
+            float asc, desc, height;
+            tt_metrics(face(&fc, st->font), st->size > 0 ? st->size : t->size, &asc, &desc, &height);
+            ie_text_caret *c = &out[count];
+            c->at = q->at;
+            c->line = line;
+            const double wide = q->c == '\n' ? 0 : q->adv;
+            if (caret_point(t, along ? &path : NULL, q, 0, -asc, c->top) &&
+                caret_point(t, along ? &path : NULL, q, 0, -desc, c->bottom) &&
+                caret_point(t, along ? &path : NULL, q, wide, -asc, c->far_top) &&
+                caret_point(t, along ? &path : NULL, q, wide, -desc, c->far_bottom))
+                count++;
+        }
+    }
+    free(path.p);
+    free(path.s);
+    free(g);
+    for (int i = 0; i < IE_TEXT_MAX_FONTS; i++)
+        if (fc.f[i]) tt_close(fc.f[i]);
+    return count;
 }

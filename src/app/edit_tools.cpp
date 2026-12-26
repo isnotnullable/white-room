@@ -26,11 +26,12 @@ enum Drag {
     DRAG_CROP,
     DRAG_CENTRE,
     DRAG_PICK,
-    DRAG_CORNER, /* a corner or side of a skewed or distorted box */
-    DRAG_POINT,  /* a control point of a warp */
-    DRAG_BEND,   /* the warped picture itself */
-    DRAG_VECTOR, /* the Shape and Pen tools */
-    DRAG_TEXT    /* out a box for a new text, or the corner of one */
+    DRAG_CORNER,     /* a corner or side of a skewed or distorted box */
+    DRAG_POINT,      /* a control point of a warp */
+    DRAG_BEND,       /* the warped picture itself */
+    DRAG_VECTOR,     /* the Shape and Pen tools */
+    DRAG_TEXT,       /* out a box for a new text, or the corner of one */
+    DRAG_TEXT_SELECT /* over the characters of the text */
 };
 /* What dragging does with the transform tool. */
 enum TMode { T_FREE, T_SKEW, T_DISTORT, T_PERSPECTIVE, T_WARP };
@@ -107,8 +108,14 @@ struct Editor {
     bool text_on, text_focus;
     int text_layer; /* -1 until there is something to show */
     ie_text text;
-    int font;                /* index in the font list, -1 = built in, for new text */
-    int sel_from, sel_to;    /* bytes of the text that is selected */
+    int font;              /* index in the font list, -1 = built in, for new text */
+    int sel_from, sel_to;  /* bytes of the text that is selected */
+    int sel_anchor, caret; /* the selection's two ends; the caret is where typing goes */
+    bool set_caret;        /* put them into the field when it next runs */
+    ie_text_caret *carets; /* IE_TEXT_MAX of them, made when first needed */
+    int text_wake;         /* frames still to run so that the field gets the keys */
+    double clicked_at;     /* for double clicks on the text */
+    int clicked_on;
     int seen_from, seen_to;  /* and what the settings were last shown for */
     uint8_t text_colour[3];  /* the colour they showed */
     char typed[IE_TEXT_MAX]; /* what the text field edits */
@@ -296,6 +303,7 @@ void ed_free(Editor *e) {
     drop_texture(e);
     shape_free(e->shapes);
     drop_faces(e);
+    SDL_free(e->carets);
     SDL_free(e->path);
     clipboard_quit();
     SDL_free(e->ants);
@@ -544,6 +552,127 @@ static void drop_faces(Editor *e) {
     e->nfaces = 0;
 }
 
+/* The turn and skew of a text, the identity when it has none. */
+static void text_matrix(const ie_text *t, double m[4]) {
+    const bool plain = !t->m[0] && !t->m[1] && !t->m[2] && !t->m[3];
+    m[0] = plain ? 1 : t->m[0];
+    m[1] = plain ? 0 : t->m[1];
+    m[2] = plain ? 0 : t->m[2];
+    m[3] = plain ? 1 : t->m[3];
+}
+
+/* A position of the box, from its top left corner, in the document. */
+static Vec box_point(const ie_text *t, double x, double y) {
+    double m[4];
+    text_matrix(t, m);
+    return Vec{ t->x + m[0] * x + m[1] * y, t->y + m[2] * x + m[3] * y };
+}
+
+static double box_tall(const ie_text *t) { return t->box_h > 0 ? t->box_h : t->size * 1.5; }
+
+/* The carets of the text being written; how many there are. */
+static int text_carets(Editor *e) {
+    if (!e->carets) e->carets = (ie_text_caret *)SDL_malloc(IE_TEXT_MAX * sizeof *e->carets);
+    if (!e->carets) return 0;
+    if (e->nfaces > IE_TEXT_MAX_FONTS) drop_faces(e);
+    ie_font_data f[IE_TEXT_MAX_FONTS];
+    const int n = 1 + e->text.nfonts;
+    for (int i = 0; i < n; i++) f[i] = face_of(e, ie_text_font_name(&e->text, i));
+    return ie_text_carets(&e->text, f, n, e->carets, IE_TEXT_MAX);
+}
+
+static void text_select(Editor *e, int anchor, int caret) {
+    e->sel_anchor = anchor;
+    e->caret = caret;
+    e->sel_from = SDL_min(anchor, caret);
+    e->sel_to = SDL_max(anchor, caret);
+    e->set_caret = true;
+    e->text_wake = 6;
+}
+
+/* How far a point is from a caret, seen as a stroke. */
+static double caret_distance(const ie_text_caret *c, Vec at) {
+    const double x = c->bottom[0] - c->top[0], y = c->bottom[1] - c->top[1], len = x * x + y * y;
+    const double u = len > 0 ? SDL_clamp(((at.x - c->top[0]) * x + (at.y - c->top[1]) * y) / len, 0.0, 1.0) : 0;
+    const double dx = at.x - c->top[0] - u * x, dy = at.y - c->top[1] - u * y;
+    /* A line that is level with the point beats a caret that is only near. */
+    const double along = len > 0 ? ((at.x - c->top[0]) * x + (at.y - c->top[1]) * y) / len : 0;
+    const double off = along < 0 ? -along : along > 1 ? along - 1 : 0;
+    return SDL_sqrt(dx * dx + dy * dy) + 4 * off * SDL_sqrt(len);
+}
+
+/* The byte of the text a click at `at` means; -1 when it is away from the text
+ * being written. */
+static int text_hit(Editor *e, Vec at, bool anywhere) {
+    const int n = text_carets(e);
+    int best = -1;
+    double least = 1e30;
+    for (int i = 0; i < n; i++) {
+        const double d = caret_distance(&e->carets[i], at);
+        if (d < least) least = d, best = i;
+    }
+    if (best < 0) return -1;
+    if (!anywhere) {
+        const ie_text_caret *c = &e->carets[best];
+        const double reach = SDL_max(SDL_sqrt((c->bottom[0] - c->top[0]) * (c->bottom[0] - c->top[0]) +
+                                              (c->bottom[1] - c->top[1]) * (c->bottom[1] - c->top[1])) *
+                                         0.6,
+                                     8.0 * e->h.density / scale_now(e));
+        bool inside = least <= reach;
+        if (e->text.box_w > 0 && !e->text.path_n) { /* all of a box belongs to its text */
+            double m[4];
+            text_matrix(&e->text, m);
+            const double det = m[0] * m[3] - m[1] * m[2], x = at.x - e->text.x, y = at.y - e->text.y;
+            if (det) {
+                const double u = (m[3] * x - m[1] * y) / det, v = (m[0] * y - m[2] * x) / det;
+                inside |= u >= 0 && v >= 0 && u <= e->text.box_w && v <= box_tall(&e->text);
+            }
+        }
+        if (!inside) return -1;
+    }
+    return e->carets[best].at;
+}
+
+/* A press on the text being written: put the caret there. */
+static void text_click(Editor *e, int at, bool extend) {
+    const double now = ImGui::GetTime();
+    const bool twice = !extend && at == e->clicked_on && now - e->clicked_at < ImGui::GetIO().MouseDoubleClickTime;
+    e->clicked_at = twice ? -10 : now;
+    e->clicked_on = at;
+    if (twice) { /* the word */
+        int a = at, b = at;
+        while (a > 0 && !SDL_isspace((unsigned char)e->text.text[a - 1])) a--;
+        while (e->text.text[b] && !SDL_isspace((unsigned char)e->text.text[b])) b++;
+        text_select(e, a, b);
+    } else
+        text_select(e, extend ? e->sel_anchor : at, at);
+    e->text_focus = true;
+}
+
+/* Up, down, Home and End go by the lines of the picture, not of the field. */
+static int caret_move(Editor *e, int from, ImGuiKey key) {
+    const int n = text_carets(e);
+    int here = -1;
+    for (int i = 0; i < n && here < 0; i++)
+        if (e->carets[i].at >= from) here = i;
+    if (here < 0) return from;
+    const ie_text_caret *c = &e->carets[here];
+    const int line = c->line + (key == ImGuiKey_UpArrow ? -1 : key == ImGuiKey_DownArrow ? 1 : 0);
+    const Vec mid = { (c->top[0] + c->bottom[0]) / 2, (c->top[1] + c->bottom[1]) / 2 };
+    int to = -1;
+    double least = 1e30;
+    for (int i = 0; i < n; i++) {
+        const ie_text_caret *q = &e->carets[i];
+        if (q->line != line) continue;
+        if (key == ImGuiKey_Home) return q->at;
+        const double dx = (q->top[0] + q->bottom[0]) / 2 - mid.x, dy = (q->top[1] + q->bottom[1]) / 2 - mid.y;
+        const double d = key == ImGuiKey_End ? -q->at : dx * dx + dy * dy;
+        if (to < 0 || d < least) least = d, to = q->at;
+    }
+    if (to >= 0) return to;
+    return key == ImGuiKey_UpArrow ? 0 : key == ImGuiKey_DownArrow ? (int)SDL_strlen(e->text.text) : from;
+}
+
 static void text_show(Editor *e) {
     if (!e->text_on || (e->text_layer < 0 && !e->text.text[0])) return;
     if (e->nfaces > IE_TEXT_MAX_FONTS) drop_faces(e);
@@ -586,7 +715,8 @@ static void text_open(Editor *e, int i) {
         if (SDL_strcmp(name, BUILT_IN) && fonts_find(name) < 0)
             say(e, "A font of this text is not installed here. It is shown in another one.");
     }
-    e->sel_from = e->sel_to = 0;
+    const int end = (int)SDL_strlen(e->text.text);
+    text_select(e, end, end);
     text_colour_from(e);
     e->text_on = e->text_focus = true;
 }
@@ -610,7 +740,8 @@ static void text_new_at(Editor *e, Vec at) {
     t->x = SDL_round(at.x);
     t->y = SDL_round(at.y);
     e->text_layer = -1;
-    e->sel_from = e->sel_to = e->seen_from = e->seen_to = 0;
+    text_select(e, 0, 0);
+    e->seen_from = e->seen_to = 0;
     e->text_on = e->text_focus = true;
 }
 
@@ -642,6 +773,9 @@ static void text_begin(Editor *e, Vec at) {
             ie_doc_set_active(e->h.doc, i);
             ie_doc_hold(e->h.doc, ie_doc_text_node(e->h.doc, i)); /* its position counts from there */
             text_open(e, i);
+            const int hit = text_hit(e, at, true);
+            if (hit >= 0) text_click(e, hit, false);
+            e->drag = DRAG_TEXT_SELECT;
             return;
         }
     } else
@@ -678,6 +812,9 @@ static void text_begin(Editor *e, Vec at) {
             if (x0 > x1) continue;
             ie_doc_set_active(e->h.doc, i);
             text_open(e, i);
+            const int hit = text_hit(e, at, true);
+            if (hit >= 0) text_click(e, hit, false);
+            e->drag = DRAG_TEXT_SELECT;
             return;
         }
     if (!endless(e) && text_on_path(e, at)) return;
@@ -686,24 +823,6 @@ static void text_begin(Editor *e, Vec at) {
     e->box_new = true;
     e->drag = DRAG_TEXT;
 }
-
-/* The turn and skew of a text, the identity when it has none. */
-static void text_matrix(const ie_text *t, double m[4]) {
-    const bool plain = !t->m[0] && !t->m[1] && !t->m[2] && !t->m[3];
-    m[0] = plain ? 1 : t->m[0];
-    m[1] = plain ? 0 : t->m[1];
-    m[2] = plain ? 0 : t->m[2];
-    m[3] = plain ? 1 : t->m[3];
-}
-
-/* A position of the box, from its top left corner, in the document. */
-static Vec box_point(const ie_text *t, double x, double y) {
-    double m[4];
-    text_matrix(t, m);
-    return Vec{ t->x + m[0] * x + m[1] * y, t->y + m[2] * x + m[3] * y };
-}
-
-static double box_tall(const ie_text *t) { return t->box_h > 0 ? t->box_h : t->size * 1.5; }
 
 static bool on_box_corner(const Editor *e, Vec at) {
     if (!e->text_on || !(e->text.box_w > 0)) return false;
@@ -753,7 +872,7 @@ void ed_settle(Editor *e) {
         session_end(e, true);
     }
     text_end(e);
-    if (e->drag == DRAG_TEXT) e->drag = DRAG_NONE;
+    if (e->drag == DRAG_TEXT || e->drag == DRAG_TEXT_SELECT) e->drag = DRAG_NONE;
     if (e->drag == DRAG_VECTOR) e->drag = DRAG_NONE;
     shape_settle(e->shapes, &e->h);
     let_go(e);
@@ -1345,9 +1464,14 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
         if (on_box_corner(e, e->from)) {
             e->box_new = false;
             e->drag = DRAG_TEXT;
-        } else if (e->text_on)
-            text_end(e); /* the click only finishes that text */
-        else
+        } else if (e->text_on) {
+            const int hit = text_hit(e, e->from, false);
+            if (hit >= 0) {
+                text_click(e, hit, (mod & SDL_KMOD_SHIFT) != 0);
+                e->drag = DRAG_TEXT_SELECT;
+            } else
+                text_end(e); /* the click only finishes that text */
+        } else
             text_begin(e, e->from);
         break;
     default: break;
@@ -1401,6 +1525,12 @@ void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
     switch (e->drag) {
     case DRAG_VECTOR: shape_motion(e->shapes, &e->h, e->to.x, e->to.y, mod); break;
     case DRAG_TEXT: drag_text(e); break;
+    case DRAG_TEXT_SELECT:
+        if (e->far) {
+            const int hit = text_hit(e, e->to, true);
+            if (hit >= 0) text_select(e, e->sel_anchor, hit);
+        }
+        break;
     case DRAG_CENTRE: move_centre(e); break;
     case DRAG_LASSO: path_add(e, e->to); break;
     case DRAG_MOVE:
@@ -2053,8 +2183,27 @@ static void transform_options(Editor *e) {
 
 static int text_selection(ImGuiInputTextCallbackData *data) {
     Editor *e = (Editor *)data->UserData;
-    e->sel_from = SDL_min(data->SelectionStart, data->SelectionEnd);
-    e->sel_to = SDL_max(data->SelectionStart, data->SelectionEnd);
+    static const ImGuiKey KEYS[4] = { ImGuiKey_UpArrow, ImGuiKey_DownArrow, ImGuiKey_Home, ImGuiKey_End };
+    ImGuiKey moved = ImGuiKey_None;
+    for (ImGuiKey k : KEYS)
+        if (ImGui::IsKeyPressed(k) && !ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeySuper) moved = k;
+    if (moved != ImGuiKey_None && !e->set_caret) {
+        const int to = caret_move(e, SDL_min(e->caret, data->BufTextLen), moved);
+        text_select(e, ImGui::GetIO().KeyShift ? e->sel_anchor : to, to);
+    }
+    if (e->set_caret) { /* chosen on the picture */
+        data->CursorPos = SDL_clamp(e->caret, 0, data->BufTextLen);
+        data->SelectionStart = SDL_clamp(e->sel_anchor, 0, data->BufTextLen);
+        data->SelectionEnd = data->CursorPos;
+        e->set_caret = false;
+    } else {
+        e->caret = data->CursorPos;
+        e->sel_anchor = data->SelectionStart == data->SelectionEnd ? data->CursorPos
+                        : data->SelectionStart == data->CursorPos  ? data->SelectionEnd
+                                                                   : data->SelectionStart;
+        e->sel_from = SDL_min(e->caret, e->sel_anchor);
+        e->sel_to = SDL_max(e->caret, e->sel_anchor);
+    }
     return 0;
 }
 
@@ -2191,10 +2340,19 @@ static void text_options(Editor *e) {
         return;
     }
     bool changed = false;
-    /* The press of a click on the canvas takes the focus away, so wait for its end. */
-    if (e->text_focus && !ImGui::IsAnyMouseDown() && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+    /* What is typed goes to the field, so it takes the keys back once another
+     * control has been used. Not on a touch screen, where that would bring up
+     * the keyboard again. */
+    if (!e->h.touch && !ImGui::IsAnyItemActive() &&
+        !ImGui::IsPopupOpen(NULL, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+        e->text_focus = true;
+    /* The press of a click on the canvas takes the focus away, so wait for that
+     * frame to pass. A held button does no harm after it. */
+    if (e->text_focus && !ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
         ImGui::SetKeyboardFocusHere();
         e->text_focus = false;
+        e->set_caret = true; /* where it was, not all of the text */
     }
     /* Escape means "done" here; the field would take it as "put the old text back". */
     const bool done = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
@@ -2642,6 +2800,10 @@ void ed_view_items(Editor *e) { ImGui::MenuItem("Histogram", NULL, &e->histogram
 bool ed_counting(Editor *e) {
     const bool more = e->counting; /* said again by every frame that shows it */
     e->counting = false;
+    if (e->text_on && e->text_wake > 0) {
+        e->text_wake--;
+        return true;
+    }
     return more;
 }
 
@@ -2874,8 +3036,23 @@ static void shape_overlay(const Editor *e, ImDrawList *dl, const ie_warp *w) {
 }
 
 /* The box, the path, or where the text starts. */
-static void text_overlay(const Editor *e, ImDrawList *dl) {
+static void text_overlay(Editor *e, ImDrawList *dl) {
     const ie_text *t = &e->text;
+    const int n = text_carets(e);
+    int caret = -1;
+    for (int i = 0; i < n; i++) {
+        const ie_text_caret *c = &e->carets[i];
+        if (caret < 0 && c->at >= e->caret) caret = i;
+        if (c->at >= e->sel_from && c->at < e->sel_to)
+            dl->AddQuadFilled(to_win(e, c->top[0], c->top[1]), to_win(e, c->far_top[0], c->far_top[1]),
+                              to_win(e, c->far_bottom[0], c->far_bottom[1]), to_win(e, c->bottom[0], c->bottom[1]),
+                              IM_COL32(70, 140, 255, 90));
+    }
+    if (caret >= 0) {
+        const ie_text_caret *c = &e->carets[caret];
+        const ImVec2 p[2] = { to_win(e, c->top[0], c->top[1]), to_win(e, c->bottom[0], c->bottom[1]) };
+        two_lines(dl, p, 2, false);
+    }
     if (t->path_n > 1) {
         const bool closed = (t->path[0].flags & IE_ANCHOR_CLOSED) != 0;
         for (int i = 0; i + 1 < t->path_n + (closed ? 1 : 0); i++) {
@@ -2899,10 +3076,6 @@ static void text_overlay(const Editor *e, ImDrawList *dl) {
         }
         two_lines(dl, p, 5, false);
         knob(dl, p[2], handle_size(), false);
-    } else {
-        const Vec up = box_point(t, 0, -t->size * 0.8);
-        const ImVec2 p[2] = { to_win(e, t->x, t->y), to_win(e, up.x, up.y) };
-        two_lines(dl, p, 2, false);
     }
 }
 

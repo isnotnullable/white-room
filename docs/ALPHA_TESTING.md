@@ -85,7 +85,9 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
       the path under Path. Start moves the text along it.
     - Text stays text when turned, skewed or mirrored. Text on a path also
       follows moves, even scaling and turning.
-    - Not yet: typing and selecting directly on the image, vertical text, and
+    - Type straight onto the image: click in the text to place the caret, drag
+      or double-click to select, and use the arrow, Home and End keys.
+    - Not yet: vertical text, and
       scripts that join or reorder letters. A path is copied into the text, so
       changing the shape later does not move the text.
 11. Add an adjustment layer with Adjust: curves, levels, exposure, colour
