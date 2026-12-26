@@ -57,6 +57,10 @@ struct Editor {
     bool     clone_set, clone_fixed, clone_have;
     Vec      clone_src, clone_by;       /* source, and the way from the brush to it */
     int32_t  clone_node, clone_by_node; /* infinite: what they count from */
+    bool     heal_chosen;               /* heal from clone_src instead of looking for a place */
+    float    smudge, exposure;          /* strength, 0..1 */
+    int      tones;                     /* ie_tones */
+    bool     keep_colour;
 
     bool     text_on, text_focus;
     int      text_layer;                /* -1 until there is something to show */
@@ -178,6 +182,9 @@ Editor *ed_new(const EdHost *host) {
     e->feather = 5;
     e->keep_ratio = true;
     e->crop_cut = true;
+    e->smudge = 0.7f;
+    e->exposure = 0.5f;
+    e->keep_colour = true;
     e->grad_to[0] = e->grad_to[1] = e->grad_to[2] = e->grad_to[3] = 1.0f;
     e->text_layer = -1;
     e->font = -2;                                    /* not chosen yet */
@@ -600,10 +607,65 @@ static bool clone_way(const Editor *e, Vec *out) {
     return finite_vec(*out);
 }
 
+/* The source of a clone or heal stroke that starts at e->from, or why there is none. */
+static const char *clone_begin(Editor *e, ie_brush *b) {
+    static const char *const FAR = "The place to copy from is too far away. Alt+click another one.";
+    if (!e->clone_set) return "Alt+click the place to copy from first.";
+    if (!(e->clone_have && e->clone_fixed)) {
+        Vec src;
+        if (!from_node(e, e->clone_node, e->clone_src, &src)) return FAR;
+        e->clone_by = Vec{ src.x - e->from.x, src.y - e->from.y };
+        e->clone_by_node = ie_doc_frame(e->h.doc);
+        e->clone_have = true;
+    }
+    Vec by;
+    if (!clone_way(e, &by)) return FAR;
+    b->clone = true;
+    b->clone_dx = (int)SDL_round(by.x); b->clone_dy = (int)SDL_round(by.y);
+    return NULL;
+}
+
+static bool uses_source(const Editor *e) { return e->h.tool == ED_CLONE || (e->h.tool == ED_HEAL && e->heal_chosen); }
+
+/* Clone and the retouching brushes. */
+static void stroke_press(Editor *e, SDL_Keymod mod, float pressure) {
+    ie_doc *d = e->h.doc;
+    const EditTool t = e->h.tool;
+    if ((t == ED_CLONE || t == ED_HEAL) && (mod & SDL_KMOD_ALT)) {
+        e->clone_src = e->from; e->clone_node = ie_doc_frame(d);
+        e->clone_set = true; e->clone_have = false;
+        if (t == ED_HEAL) e->heal_chosen = true;
+        return;
+    }
+    const char *why = ed_paint_problem(d);
+    if (!why && ie_doc_target(d) != IE_TARGET_PIXELS && t == ED_CLONE) why = "Clone works on pixels, not on a mask.";
+    if (!why && ie_doc_target(d) != IE_TARGET_PIXELS && t == ED_HEAL) why = "Heal works on pixels, not on a mask.";
+    ie_brush b = *e->h.brush;
+    b.erase = b.clone = false;
+    if (!why && uses_source(e)) why = clone_begin(e, &b);
+    if (why) { say(e, why); return; }
+    switch (t) {
+    case ED_HEAL:                                    /* the colour only marks what will be healed */
+        b.mode = IE_BRUSH_HEAL;
+        b.rgb[0] = 230; b.rgb[1] = 70; b.rgb[2] = 70;
+        break;
+    case ED_SMUDGE: b.mode = IE_BRUSH_SMUDGE; b.opacity = e->smudge; break;
+    case ED_DODGE: case ED_BURN:
+        b.mode = t == ED_DODGE ? IE_BRUSH_DODGE : IE_BRUSH_BURN;
+        b.opacity = e->exposure;
+        b.tones = (ie_tones)e->tones;
+        b.keep_colour = e->keep_colour;
+        break;
+    default: break;
+    }
+    if (endless(e)) b.size = (float)(b.size / canvas_zoom(e->h.view, d));      /* a size on screen */
+    if (!ie_doc_stroke_begin(d, &b, e->from.x, e->from.y, pressure)) say(e, "Out of memory.");
+}
+
 void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
-    /* Not while something is on screen that was placed before. A clone stroke
+    /* Not while something is on screen that was placed before. A brush stroke
      * goes on in main.cpp, with positions as they are. */
-    if (e->h.tool != ED_CLONE && e->h.tool != ED_TRANSFORM && !e->s.on && !e->crop_on && !e->text_on) set_repeat(e, x, y);
+    if (!ed_strokes(e->h.tool) && e->h.tool != ED_TRANSFORM && !e->s.on && !e->crop_on && !e->text_on) set_repeat(e, x, y);
     e->from = e->to = to_doc(e, x, y);
     if (!finite_vec(e->from)) return;
     e->from_x = x; e->from_y = y;
@@ -613,7 +675,6 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
     ie_doc *d = e->h.doc;
     const int px = (int)SDL_floor(e->from.x), py = (int)SDL_floor(e->from.y);
     const bool inside = px >= 0 && py >= 0 && px < ie_doc_width(d) && py < ie_doc_height(d);
-    Vec by;
     ImVec2 c, ax, ay;
     switch (e->h.tool) {
     case ED_RECT: case ED_ELLIPSE: e->drag = DRAG_SHAPE; break;
@@ -648,28 +709,7 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
         if (why) say(e, why); else e->drag = DRAG_LINE;
         break;
     }
-    case ED_CLONE: {
-        if (mod & SDL_KMOD_ALT) { e->clone_src = e->from; e->clone_node = ie_doc_frame(d); e->clone_set = true; e->clone_have = false; break; }
-        const char *why = ed_paint_problem(d);
-        if (!why && ie_doc_target(d) != IE_TARGET_PIXELS) why = "Clone works on pixels, not on a mask.";
-        if (!why && !e->clone_set) why = "Alt+click the place to copy from first.";
-        if (!why && !(e->clone_have && e->clone_fixed)) {
-            Vec src;
-            if (from_node(e, e->clone_node, e->clone_src, &src)) {
-                e->clone_by = Vec{ src.x - e->from.x, src.y - e->from.y };
-                e->clone_by_node = ie_doc_frame(d);
-                e->clone_have = true;
-            } else why = "The place to copy from is too far away. Alt+click another one.";
-        }
-        if (!why && !clone_way(e, &by)) why = "The place to copy from is too far away. Alt+click another one.";
-        if (why) { say(e, why); break; }
-        ie_brush b = *e->h.brush;
-        b.clone = true; b.erase = false;
-        if (endless(e)) b.size = (float)(b.size / canvas_zoom(e->h.view, d));      /* a size on screen */
-        b.clone_dx = (int)SDL_round(by.x); b.clone_dy = (int)SDL_round(by.y);
-        ie_doc_stroke_begin(d, &b, e->from.x, e->from.y, pressure);
-        break;
-    }
+    case ED_CLONE: case ED_HEAL: case ED_SMUDGE: case ED_DODGE: case ED_BURN: stroke_press(e, mod, pressure); break;
     case ED_TEXT:
         if (e->text_on) text_end(e);                 /* the click only finishes that text */
         else text_begin(e, e->from);
@@ -1116,8 +1156,38 @@ static void text_options(Editor *e) {
     if (theme_primary("Done", ImVec2(0, 0))) text_end(e);
 }
 
-void ed_options(Editor *e) {
+static void stroke_options(Editor *e) {
     ie_brush *b = e->h.brush;
+    const EditTool t = e->h.tool;
+    ImGui::SliderFloat("Size", &b->size, 1.0f, 1000.0f, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+    percent("Hardness", &b->hardness);
+    if (t == ED_SMUDGE) {
+        percent("Strength", &e->smudge);
+        ImGui::SetItemTooltip("How far the picture is dragged along");
+    }
+    if (t == ED_DODGE || t == ED_BURN) {
+        percent("Exposure", &e->exposure);
+        ImGui::SetItemTooltip("The most that one stroke changes. More strokes add up");
+        ImGui::Combo("Tones", &e->tones, "Midtones\0Shadows\0Highlights\0");
+        ImGui::SetItemTooltip("What changes most");
+        ImGui::Checkbox("Keep the colour", &e->keep_colour);
+        ImGui::SetItemTooltip("Change the brightness, not the hue");
+    }
+    if (t == ED_HEAL) {
+        int from = e->heal_chosen;
+        if (ImGui::Combo("Source", &from, "Automatic\0Chosen place\0")) e->heal_chosen = from != 0;
+        ImGui::SetItemTooltip("Automatic looks for fitting texture nearby. Alt+click chooses a place");
+    }
+    if (uses_source(e)) {
+        ImGui::Checkbox("Keep the distance", &e->clone_fixed);
+        ImGui::SetItemTooltip("Otherwise each stroke starts again at the source");
+        if (!e->clone_set) ImGui::TextWrapped("Alt+click the place to copy from.");
+    } else if (t == ED_HEAL) ImGui::TextWrapped("Paint over a spot or scratch, a little wider than it is.");
+    ImGui::Checkbox("Pen pressure: size", &b->pressure_size);
+    ImGui::Checkbox(t == ED_SMUDGE || t == ED_DODGE || t == ED_BURN ? "Pen pressure: strength###pressure" : "Pen pressure: opacity###pressure", &b->pressure_opacity);
+}
+
+void ed_options(Editor *e) {
     switch (e->h.tool) {
     case ED_RECT: case ED_ELLIPSE: case ED_LASSO: case ED_WAND:
         ImGui::Combo("Mode", &e->sel_op, "New\0Add\0Subtract\0Intersect\0");
@@ -1159,13 +1229,7 @@ void ed_options(Editor *e) {
         ImGui::ColorEdit4("End colour", e->grad_to, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf);
         ImGui::SetItemTooltip("It starts with the colour above. Alpha 0 fades out.");
         break;
-    case ED_CLONE:
-        ImGui::SliderFloat("Size", &b->size, 1.0f, 1000.0f, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-        percent("Hardness", &b->hardness);
-        ImGui::Checkbox("Keep the distance", &e->clone_fixed);
-        ImGui::SetItemTooltip("Otherwise each stroke starts again at the source");
-        if (!e->clone_set) ImGui::TextWrapped("Alt+click the place to copy from.");
-        break;
+    case ED_CLONE: case ED_HEAL: case ED_SMUDGE: case ED_DODGE: case ED_BURN: stroke_options(e); break;
     case ED_TEXT: text_options(e); break;
     default: break;
     }
@@ -1424,7 +1488,7 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
         crop_frame(e, &c, &ax, &ay);
         handles(dl, c, ax, ay);
     }
-    if (e->h.tool == ED_CLONE && e->clone_set) {
+    if (uses_source(e) && e->clone_set) {
         Vec src, by;
         ImVec2 s(-1e6f, -1e6f);
         if (from_node(e, e->clone_node, e->clone_src, &src)) s = to_win(e, src.x, src.y);
