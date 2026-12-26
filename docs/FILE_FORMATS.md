@@ -158,3 +158,13 @@ the sensor data is not there. These formats have no public description, and the
 known readers are under licences this project cannot use (see
 [CLEANROOM.md](../CLEANROOM.md)). Adobe's free DNG Converter turns such files
 into DNG.
+
+## Layer effects in projects
+
+A layer's effects are in the attribute `iem:effects` of its `<layer>`: entries
+separated by `; `, each a name (`drop-shadow`, `outer-glow`, `inner-shadow`,
+`inner-glow`, `overlay`, `bevel`, `stroke`) and 17 numbers: on, blend mode,
+position or kind, opacity, size, distance (bevel: height of the light), angle,
+spread (bevel: depth), soften, shadow opacity, shadow blend mode, then the
+colour and the bevel's shadow colour as red, green and blue from 0 to 255.
+Unknown names are skipped.
