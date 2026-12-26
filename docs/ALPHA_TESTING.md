@@ -73,8 +73,11 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
 10. Draw a gradient (D) and write text (X). Click a text again to change it. The font list shows each
    name in its own font. Point at one to see all its characters, and turn the
    mouse wheel with Shift held for the next page.
-11. Add an adjustment layer (curves, levels, hue and others) with Adjust. With a
-   selection it starts out limited to that area.
+11. Add an adjustment layer with Adjust: curves, levels, exposure, colour
+   balance, vibrance, white balance, photo filter, black and white, channel
+   mixer, selective colour, gradient map and others. With a selection it starts
+   out limited to that area. Its settings and a histogram appear at the top of
+   the side panel (View > Histogram shows the histogram at any time).
    Try the blend modes; point at one in the list to read what it does. Clip a
    layer to the one below with Clip (Ctrl+Alt+G): it then shows only where that
    layer has pixels. Several layers, adjustments and groups can be clipped to one.

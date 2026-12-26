@@ -81,6 +81,11 @@ visibility, clipping, all blend modes that Photoshop has, and levels, curves, in
 threshold and posterize adjustments. Hue/saturation is kept too; brightness and
 contrast is written as a curve with the same effect.
 
+Colour balance, vibrance, exposure, white balance, black and white, photo filter,
+channel mixer, selective colour and gradient map are kept in a block that only
+White Room reads. Other programs see an empty layer there, so keep an `.ora`
+project file as well.
+
 When opening:
 
 - Text, smart objects and shapes become pixels. Layer effects and other

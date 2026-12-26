@@ -77,6 +77,7 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k);
 
 void ed_edit_menu(Editor *e, bool *new_image); /* items for the Edit menu; set when one asks to paste as a new image */
 void ed_layer_menu(Editor *e);                 /* items for the Layer menu */
+void ed_view_items(Editor *e);                 /* items for the View menu */
 void ed_image_menu(Editor *e);                 /* items for the Image menu */
 void ed_select_menu(Editor *e);                /* the Select menu */
 void ed_filter_menu(Editor *e);                /* the Filters menu */
@@ -93,6 +94,9 @@ void ed_update(Editor *e, bool idle);                      /* once per frame, af
 void ed_overlay(Editor *e, float mx, float my, bool over); /* previews, in the background draw list */
 void ed_draw_selection(Editor *e);                         /* the moving outline, between canvas and UI */
 bool ed_animated(const Editor *e);
+bool ed_counting(Editor *e);        /* the histogram wants more frames */
+bool ed_adjusting(const Editor *e); /* an adjustment layer is active */
+void ed_properties(Editor *e);      /* the histogram and the active adjustment's settings */
 
 /* Why the active layer cannot be painted on, or NULL when it can. */
 const char *ed_paint_problem(const ie_doc *d);

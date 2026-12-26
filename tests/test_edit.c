@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Groups, masks, adjustments, selections, geometry, gradients and text. */
+#include "ie/ie_histogram.h"
 #include "ie/ie_canvas.h"
 #include "ie/ie_edit.h"
 #include "ie/ie_font.h"
@@ -249,6 +250,170 @@ static void test_adjust(void) {
     round_trip(d, start, 300, 100);
     free(look);
     free(start);
+    ie_doc_free(d);
+}
+
+/* One colour (sRGB bytes) through one adjustment. */
+static void through(const ie_adjust *a, int r, int g, int b, int out[3]) {
+    ie_adjust_prog *p = ie_adjust_prepare(a);
+    float px[4] = { ie_srgb_to_linear((float)r / 255), ie_srgb_to_linear((float)g / 255),
+                    ie_srgb_to_linear((float)b / 255), 1 };
+    CHECK(p != NULL);
+    if (!p) return;
+    ie_adjust_span(p, px, 1, NULL, 1, IE_BLEND_NORMAL);
+    for (int c = 0; c < 3; c++) out[c] = (int)(ie_linear_to_srgb(px[c]) * 255 + 0.5f);
+    ie_adjust_free(p);
+}
+static bool gives(const ie_adjust *a, int r, int g, int b, int er, int eg, int eb) {
+    int o[3] = { -9, -9, -9 };
+    through(a, r, g, b, o);
+    const bool ok = abs(o[0] - er) <= 1 && abs(o[1] - eg) <= 1 && abs(o[2] - eb) <= 1;
+    if (!ok) fprintf(stderr, "type %d: %d %d %d gave %d %d %d\n", a->type, r, g, b, o[0], o[1], o[2]);
+    return ok;
+}
+
+static void test_colour_adjustments(void) {
+    int o[3];
+    /* These leave every colour alone until a setting is changed. */
+    static const ie_adjust_type STILL[] = { IE_ADJUST_BALANCE, IE_ADJUST_VIBRANCE, IE_ADJUST_EXPOSURE,
+                                            IE_ADJUST_WHITE,   IE_ADJUST_MIXER,    IE_ADJUST_SELECTIVE };
+    for (size_t i = 0; i < sizeof STILL / sizeof STILL[0]; i++) {
+        const ie_adjust a = ie_adjust_default(STILL[i]);
+        CHECK(gives(&a, 200, 100, 50, 200, 100, 50) && gives(&a, 3, 2, 1, 3, 2, 1));
+    }
+    ie_adjust a = ie_adjust_default(IE_ADJUST_BALANCE);
+    a.v[3] = 0.5f; /* midtones towards red, as bright as before */
+    through(&a, 128, 128, 128, o);
+    CHECK(o[0] > 150 && o[1] < 128 && o[2] < 128 && abs((o[0] * 54 + o[1] * 183 + o[2] * 19) / 256 - 128) <= 1);
+    CHECK(gives(&a, 0, 0, 0, 0, 0, 0) && gives(&a, 255, 255, 255, 255, 255, 255));
+
+    a = ie_adjust_default(IE_ADJUST_VIBRANCE);
+    a.v[1] = -1;
+    CHECK(gives(&a, 200, 100, 50, 118, 118, 118));
+    a.v[1] = 0;
+    a.v[0] = 1; /* dull colours gain more than strong ones */
+    int dull[3];
+    through(&a, 140, 120, 120, dull);
+    through(&a, 230, 30, 30, o);
+    CHECK(dull[0] - dull[1] > 30 && (o[0] - o[1]) * 20 < 200 * (dull[0] - dull[1]));
+
+    a = ie_adjust_default(IE_ADJUST_EXPOSURE);
+    a.v[0] = 1; /* twice the light: 0.5 linear is sRGB 188 */
+    CHECK(gives(&a, 137, 137, 137, 188, 188, 188) && gives(&a, 255, 255, 255, 255, 255, 255));
+
+    a = ie_adjust_default(IE_ADJUST_WHITE);
+    a.v[0] = 0.5f;
+    through(&a, 128, 128, 128, o);
+    CHECK(o[0] > 128 && o[2] < 128);
+
+    a = ie_adjust_default(IE_ADJUST_MONO);
+    CHECK(gives(&a, 255, 0, 0, 54, 54, 54) && gives(&a, 0, 0, 255, 18, 18, 18) && gives(&a, 90, 90, 90, 90, 90, 90));
+    a.v[0] = 1;
+    CHECK(gives(&a, 200, 0, 0, 200, 200, 200));
+    a.v[7] = 1;
+    through(&a, 90, 90, 90, o);
+    CHECK(o[0] > o[1] && o[1] > o[2]); /* tinted like sepia */
+
+    a = ie_adjust_default(IE_ADJUST_FILTER);
+    through(&a, 128, 128, 128, o);
+    CHECK(o[0] > o[1] && o[1] > o[2]);
+    a.v[3] = 0;
+    CHECK(gives(&a, 128, 100, 90, 128, 100, 90));
+
+    a = ie_adjust_default(IE_ADJUST_MIXER);
+    a.v[0] = 0;
+    a.v[2] = 1; /* red out from blue */
+    CHECK(gives(&a, 200, 100, 50, 50, 100, 50));
+    a.v[12] = 1;
+    CHECK(gives(&a, 200, 100, 50, 50, 50, 50));
+
+    a = ie_adjust_default(IE_ADJUST_SELECTIVE);
+    a.v[0] = 1; /* cyan in the reds */
+    a.v[36] = 1;
+    CHECK(gives(&a, 255, 0, 0, 0, 0, 0) && gives(&a, 0, 255, 0, 0, 255, 0) && gives(&a, 128, 128, 128, 128, 128, 128));
+    a = ie_adjust_default(IE_ADJUST_SELECTIVE);
+    a.v[7 * 4 + 3] = 0.5f; /* black in the neutrals */
+    a.v[36] = 1;
+    CHECK(gives(&a, 128, 128, 128, 1, 1, 1) && gives(&a, 255, 255, 255, 255, 255, 255));
+
+    a = ie_adjust_default(IE_ADJUST_GRADIENT);
+    CHECK(gives(&a, 255, 0, 0, 54, 54, 54));
+    a.v[24] = 1;
+    CHECK(gives(&a, 0, 0, 0, 255, 255, 255));
+    a.v[24] = 0;
+    a.npts = 3;
+    a.px[1] = 1; /* out of order: black to blue at 1, red at 0.5 */
+    a.px[2] = 0.5f;
+    for (int i = 3; i < 9; i++) a.v[i] = 0;
+    a.v[5] = 1;
+    a.v[6] = 1;
+    const ie_adjust sorted = ie_adjust_clean(&a);
+    CHECK(sorted.px[1] == 0.5f && sorted.v[3] == 1 && sorted.v[8] == 1 && gives(&a, 255, 255, 255, 0, 0, 255));
+}
+
+/* Every type with its settings changed, so that files have something to lose. */
+static ie_adjust busy(ie_adjust_type t) {
+    ie_adjust a = ie_adjust_default(t);
+    for (int i = 0; i < IE_ADJUST_VALUES; i++) a.v[i] += (float)(i % 5) * 0.11f;
+    if (t == IE_ADJUST_GRADIENT) {
+        a.npts = 3;
+        a.px[1] = 0.25f;
+        a.px[2] = 1;
+    }
+    return ie_adjust_clean(&a);
+}
+
+static void test_adjustment_files(void) {
+    static const ie_file_kind TYPES[] = { IE_FILE_IEM, IE_FILE_ORA, IE_FILE_PSD };
+    const uint8_t c[4] = { 200, 100, 50, 255 };
+    for (size_t f = 0; f < sizeof TYPES / sizeof TYPES[0]; f++) {
+        ie_doc *d = solid(64, 64, c);
+        for (int t = IE_ADJUST_BALANCE; t < IE_ADJUST_COUNT; t++) {
+            const ie_adjust a = busy((ie_adjust_type)t);
+            CHECK(ie_doc_add_adjustment(d, "A", &a));
+        }
+        if (TYPES[f] == IE_FILE_IEM) { /* the project file of infinite canvases */
+            ie_doc *wide = ie_doc_to_infinite(d);
+            CHECK(wide != NULL);
+            if (wide) {
+                ie_doc_free(d);
+                d = wide;
+            }
+        }
+        ie_buf b;
+        memset(&b, 0, sizeof b);
+        bool whole = true, simplified = true;
+        char err[200] = "";
+        CHECK(ie_io_encode(d, TYPES[f], &b, &whole, NULL, 0) && whole == (TYPES[f] != IE_FILE_PSD));
+        ie_doc *e = ie_io_decode(b.data, b.len, NULL, &simplified, err, sizeof err);
+        CHECK(e && ie_doc_layer_count(e) == ie_doc_layer_count(d));
+        for (int i = 1; e && i < ie_doc_layer_count(e) && i < ie_doc_layer_count(d); i++) {
+            const ie_adjust *x = &ie_doc_layer(d, i)->adjust, *y = &ie_doc_layer(e, i)->adjust;
+            bool same = x->type == y->type && x->npts == y->npts;
+            for (int k = 0; k < IE_ADJUST_VALUES; k++) same = same && fabsf(x->v[k] - y->v[k]) < 1e-4f;
+            for (int k = 0; k < IE_CURVE_MAX; k++) same = same && fabsf(x->px[k] - y->px[k]) < 1e-4f;
+            CHECK(same);
+        }
+        ie_doc_free(e);
+        ie_buf_free(&b);
+        ie_doc_free(d);
+    }
+}
+
+static void test_histogram(void) {
+    const uint8_t c[4] = { 200, 100, 50, 255 };
+    ie_doc *d = solid(2000, 1500, c);
+    ie_histogram *h = (ie_histogram *)calloc(1, sizeof *h);
+    int steps = 0;
+    while (!ie_histogram_step(h, d, 4) && steps < 1000) steps++;
+    CHECK(steps > 0 && steps < 1000 && h->serial == 1);
+    CHECK(h->r[200] > 100000 && h->g[100] == h->r[200] && h->b[50] == h->r[200] && h->r[199] == 0);
+    CHECK(ie_histogram_step(h, d, 4) && h->serial == 1); /* nothing to do */
+    const ie_adjust inv = ie_adjust_default(IE_ADJUST_INVERT);
+    CHECK(ie_doc_add_adjustment(d, "Invert", &inv));
+    for (steps = 0; !ie_histogram_step(h, d, 64) && steps < 1000; steps++) {}
+    CHECK(h->serial == 2 && h->r[55] > 100000 && h->r[200] == 0);
+    free(h);
     ie_doc_free(d);
 }
 
@@ -1145,6 +1310,9 @@ int main(void) {
     test_groups();
     test_masks();
     test_adjust();
+    test_colour_adjustments();
+    test_adjustment_files();
+    test_histogram();
     test_selection();
     test_gradient_clone();
     test_transform();
