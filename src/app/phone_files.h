@@ -25,8 +25,4 @@ void phone_files_home(const char *path, char *out, size_t cap);
  * phone_files_export once it is written. */
 bool phone_files_is_export(const char *path);
 bool phone_files_export(const char *path);
-
-/* Unsaved work is kept here when the app goes to the background, in case the
- * system ends it. */
-const char *phone_files_recovery(bool endless);
 #endif

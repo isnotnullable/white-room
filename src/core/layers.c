@@ -30,6 +30,58 @@ ie_channel ie_doc_layer_channel(const ie_doc *d, int i) {
     return IE_CH_COLOUR;
 }
 
+/* ---- clipping ---- */
+
+/* The entry that i is or would be clipped to. */
+static int find_base(const ie_doc *d, int i) {
+    if (!item(d, i)) return -1;
+    const int depth = item(d, i)->depth;
+    int k = ie_doc_layer_first(d, i) - 1;
+    while (k >= 0 && item(d, k)->depth == depth && item(d, k)->props.clip) k = ie_doc_layer_first(d, k) - 1;
+    if (k < 0 || item(d, k)->depth != depth || item(d, k)->kind == IE_LAYER_ADJUST) return -1;
+    /* A group may hold several channels. */
+    const bool groups = item(d, k)->kind == IE_LAYER_GROUP || item(d, i)->kind == IE_LAYER_GROUP;
+    return groups || ie_doc_layer_channel(d, k) == ie_doc_layer_channel(d, i) ? k : -1;
+}
+
+int  ie_doc_clip_base(const ie_doc *d, int i) { return item(d, i) && item(d, i)->props.clip ? find_base(d, i) : -1; }
+bool ie_doc_can_clip(const ie_doc *d, int i) { return find_base(d, i) >= 0; }
+
+bool doc_has_clips(const ie_doc *d) {
+    for (int i = 0; i < d->list.count; i++) if (d->list.items[i].props.clip) return true;
+    return false;
+}
+
+/* The top of the entry that starts at i, which is a group for entries inside it. */
+static int block_top(const ie_doc *d, int i, int depth) {
+    while (item(d, i + 1) && item(d, i)->depth > depth) i++;
+    return i;
+}
+
+/* The highest clipped entry that follows i. */
+static int clipped_above(const ie_doc *d, int i) {
+    const int depth = item(d, i)->depth;
+    for (int k = i + 1; item(d, k) && item(d, k)->depth >= depth; k++) {
+        k = block_top(d, k, depth);
+        if (!item(d, k)->props.clip) break;
+        i = k;
+    }
+    return i;
+}
+int doc_clip_top(const ie_doc *d, int i) {
+    const layer_item *it = item(d, i);
+    return it && !it->props.clip && it->kind != IE_LAYER_ADJUST ? clipped_above(d, i) : i;
+}
+
+bool ie_doc_set_clip(ie_doc *d, int i, bool on) {
+    if (!item(d, i) || item(d, i)->props.clip == on) return item(d, i) != NULL;
+    if ((on && find_base(d, i) < 0) || !doc_edit_begin(d, on ? "Clip to layer below" : "Release clipped layer")) return false;
+    const int top = on ? i : clipped_above(d, i), depth = item(d, i)->depth;
+    for (int k = i; k <= top; k++) if (item(d, k)->depth == depth) item(d, k)->props.clip = on;
+    doc_invalidate_all(d);
+    return doc_edit_commit(d);
+}
+
 static bool too_deep(const ie_doc *d, int lo, int hi) {
     for (int i = lo; i <= hi; i++) if (d->list.items[i].depth >= IE_DOC_MAX_DEPTH) return true;
     return false;
@@ -39,7 +91,7 @@ static bool too_deep(const ie_doc *d, int lo, int hi) {
 
 bool ie_doc_add_group(ie_doc *d, const char *name) {
     if (doc_busy(d)) return false;
-    layer_px *px = doc_px_new(IE_FMT_RGBA8);
+    layer_px *px = doc_px_new(d->fmt);
     if (!px) return false;
     layer_item it = doc_item_new(px, IE_LAYER_GROUP, name);
     it.props.pass_through = true;
@@ -49,14 +101,17 @@ bool ie_doc_add_group(ie_doc *d, const char *name) {
 }
 
 bool ie_doc_group_layer(ie_doc *d, int i, const char *name) {
-    const int lo = ie_doc_layer_first(d, i);
-    if (!item(d, i) || doc_busy(d) || too_deep(d, lo, i)) return false;
-    layer_px *px = doc_px_new(IE_FMT_RGBA8);
+    const int lo = ie_doc_layer_first(d, i), active = i;
+    i = doc_clip_top(d, i);                          /* what is clipped to it comes along */
+    if (!item(d, active) || doc_busy(d) || too_deep(d, lo, i)) return false;
+    layer_px *px = doc_px_new(d->fmt);
     if (!px) return false;
     layer_item it = doc_item_new(px, IE_LAYER_GROUP, name);
     it.props.pass_through = true;
-    it.depth = d->list.items[i].depth;
+    it.depth = d->list.items[active].depth;
+    it.props.clip = d->list.items[active].props.clip;
     if (!doc_edit_begin(d, "Group")) { doc_px_unref(px); return false; }
+    d->list.items[active].props.clip = false;
     if (!doc_list_insert(&d->list, i + 1, &it)) { doc_px_unref(px); return doc_edit_abort(d); }
     for (int k = lo; k <= i; k++) d->list.items[k].depth++;
     d->list.active = i + 1;
@@ -68,7 +123,8 @@ bool ie_doc_group_layer(ie_doc *d, int i, const char *name) {
 bool ie_doc_ungroup(ie_doc *d, int i) {
     const int lo = ie_doc_layer_first(d, i);
     if (!item(d, i) || item(d, i)->kind != IE_LAYER_GROUP || lo == i || !doc_edit_begin(d, "Ungroup")) return false;
-    for (int k = lo; k < i; k++) d->list.items[k].depth--;
+    const bool clip = ie_doc_clip_base(d, i) >= 0;
+    for (int k = lo; k < i; k++) if (--d->list.items[k].depth == d->list.items[i].depth && clip) d->list.items[k].props.clip = true;
     doc_list_remove(&d->list, i);
     if (d->list.active >= i) d->list.active--;
     d->edit_mask = false;
@@ -86,33 +142,56 @@ static void swap_runs(layer_list *l, int a, int mid, int b) {     /* [a, mid) an
     reverse(l, a, b - 1);
 }
 
+/* An entry moves with everything clipped to it, and past another one with
+ * everything clipped to that. A clipped entry moves among its neighbours; the
+ * step that leaves them also releases it. */
 bool ie_doc_move_layer_step(ie_doc *d, int i, bool up) {
     if (!item(d, i)) return false;
-    const int lo = ie_doc_layer_first(d, i), depth = d->list.items[i].depth, n = i - lo + 1;
-    int step = 0, at = lo;                       /* change of depth, new first index */
-    const layer_item *above = item(d, i + 1), *below = item(d, lo - 1);
-    if (up) {
+    const int lo = ie_doc_layer_first(d, i), depth = d->list.items[i].depth, base = ie_doc_clip_base(d, i);
+    const int top = doc_clip_top(d, i);          /* entries lo..top move */
+    int step = 0, past = up ? top : lo;          /* change of depth, last entry to move past */
+    bool clip = d->list.items[i].props.clip;
+    const layer_item *above = item(d, top + 1), *below = item(d, lo - 1);
+    if (up && base >= 0) {
+        const int h = above && above->depth >= depth ? block_top(d, top + 1, depth) : -1;
+        if (h >= 0 && ie_doc_clip_base(d, h) == base) past = h;
+        else clip = false;
+    } else if (up) {
         if (!above) return false;
-        int h = i + 1;
-        while (h < d->list.count - 1 && d->list.items[h].depth > depth) h++;
-        if (above->depth < depth) { step = -1; at = lo + 1; }               /* out, over its own group */
-        else if (d->list.items[h].kind == IE_LAYER_GROUP) step = 1;         /* in, at the bottom */
-        else at = lo + 1;
+        if (above->depth < depth) {                                         /* out, over its own group */
+            step = -1;
+            if (ie_doc_clip_base(d, top + 1) >= 0) { clip = true; past = top + 1; }
+            else past = doc_clip_top(d, top + 1);
+        } else {
+            const int h = block_top(d, top + 1, depth);
+            if (d->list.items[h].kind == IE_LAYER_GROUP) step = 1;          /* in, at the bottom */
+            else past = doc_clip_top(d, h);
+        }
+    } else if (base >= 0) {
+        past = ie_doc_layer_first(d, lo - 1);
+        if (lo - 1 == base) clip = false;
+    } else if (!below || below->depth < depth) {
+        if (depth == 0) return false;
+        step = -1;                                                          /* out, below its group */
+        int g = top;
+        while (d->list.items[g].depth >= depth) g++;
+        clip = ie_doc_clip_base(d, g) >= 0;
     } else {
-        if (!below || below->depth < depth) {
-            if (depth == 0) return false;
-            step = -1;                                                      /* out, below its group */
-        } else { at = lo - 1; if (below->kind == IE_LAYER_GROUP) step = 1; }   /* in, at the top */
+        const int under = ie_doc_clip_base(d, lo - 1);
+        if (under >= 0) past = ie_doc_layer_first(d, under);
+        else if (below->kind == IE_LAYER_GROUP) { step = 1; past = lo - 1; }        /* in, at the top */
+        else past = lo - 1;
     }
-    if (step > 0 && too_deep(d, lo, i)) return false;
-    if (!doc_edit_begin(d, "Move layer")) return false;
-    for (int k = lo; k <= i; k++) d->list.items[k].depth += step;
-    if (at > lo) swap_runs(&d->list, lo, i + 1, i + 2);
-    if (at < lo) swap_runs(&d->list, lo - 1, lo, i + 1);
-    const int a = d->list.active;
-    if (a >= lo && a <= i) d->list.active = a + at - lo;
-    else if (at > lo && a == i + 1) d->list.active = lo;
-    else if (at < lo && a == lo - 1) d->list.active = lo - 1 + n;
+    if (step > 0 && too_deep(d, lo, top)) return false;
+    if (!doc_edit_begin(d, clip != d->list.items[i].props.clip && step == 0 && past == top ? "Release clipped layer" : "Move layer")) return false;
+    d->list.items[i].props.clip = clip;
+    for (int k = lo; k <= top; k++) d->list.items[k].depth += step;
+    const int n = top - lo + 1, over = up ? past - top : lo - past, a = d->list.active;
+    if (up && over) swap_runs(&d->list, lo, top + 1, past + 1);
+    if (!up && over) swap_runs(&d->list, past, lo, top + 1);
+    if (a >= lo && a <= top) d->list.active = up ? a + over : a - over;
+    else if (up && a > top && a <= past) d->list.active = a - n;
+    else if (!up && a >= past && a < lo) d->list.active = a + n;
     doc_invalidate_all(d);
     return doc_edit_commit(d);
 }
@@ -194,7 +273,7 @@ bool ie_doc_rasterize(ie_doc *d, int i) {
 
 bool ie_doc_add_adjustment(ie_doc *d, const char *name, const ie_adjust *a) {
     if (doc_busy(d)) return false;
-    layer_px *px = doc_px_new(IE_FMT_RGBA8);
+    layer_px *px = doc_px_new(d->fmt);
     if (!px) return false;
     layer_item it = doc_item_new(px, IE_LAYER_ADJUST, name);
     it.props.adjust = ie_adjust_clean(a);
@@ -275,13 +354,18 @@ fail:
 
 bool ie_doc_load_entry(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p,
                        int x, int y, int w, int h, const uint8_t *rgba) {
+    return ie_doc_load_entry_px(d, kind, depth, p, x, y, w, h, IE_FMT_RGBA8, rgba);
+}
+
+bool ie_doc_load_entry_px(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p,
+                          int x, int y, int w, int h, ie_format fmt, const void *data) {
     if (depth < 0 || depth > IE_DOC_MAX_DEPTH) return false;
-    layer_px *px = doc_px_new(IE_FMT_RGBA8);
+    layer_px *px = doc_px_new(d->fmt);
     if (!px) return false;
     layer_item it = doc_item_new(px, kind == IE_LAYER_TEXT ? IE_LAYER_RASTER : kind, "");
     it.props = doc_clean_props(p);
     it.depth = depth;
-    if ((!rgba || doc_px_fill(d, px, x, y, w, h, rgba)) && doc_list_insert(&d->list, d->list.count, &it)) {
+    if ((!data || doc_px_fill(d, px, x, y, w, h, fmt, data)) && doc_list_insert(&d->list, d->list.count, &it)) {
         d->list.active = d->list.count - 1;
         doc_invalidate_all(d);
         return true;
@@ -302,7 +386,7 @@ bool ie_doc_load_text(ie_doc *d, const ie_text *t) {
 bool ie_doc_load_mask(ie_doc *d, int x, int y, int w, int h, const uint8_t *hide) {
     layer_item *it = item(d, d->list.count - 1);
     layer_px *m = it && !it->mask ? doc_px_new(IE_FMT_A8) : NULL;
-    if (!m || !doc_px_fill(d, m, x, y, w, h, hide)) { doc_px_unref(m); return false; }
+    if (!m || !doc_px_fill(d, m, x, y, w, h, IE_FMT_A8, hide)) { doc_px_unref(m); return false; }
     it->mask = m;
     doc_invalidate_all(d);
     return true;
@@ -372,12 +456,8 @@ static void bake_visit(ie_tile_key k, const ie_tile *t, void *user) {
     if (!ie_tile_store_get(b->out, k)) { b->ok = false; return; }
     if (!m) return;
     const uint8_t *s = (const uint8_t *)ie_tile_data(t), *h = (const uint8_t *)ie_tile_data(m);
-    for (int p = 0; p < IE_TILE_PIXELS; p++) {
-        const unsigned a = (s[p * 4 + 3] * (255u - h[p]) + 127) / 255;
-        if (a == 0) continue;                         /* the new tile starts out clear */
-        memcpy(o + p * 4, s + p * 4, 3);
-        o[p * 4 + 3] = (uint8_t)a;
-    }
+    const size_t bpp = ie_format_bpp(ie_tile_format(t));
+    for (size_t p = 0; p < IE_TILE_PIXELS; p++) (void)px_scaled(bpp, o + p * bpp, s + p * bpp, 255u - h[p]);
 }
 
 bool ie_doc_remove_mask(ie_doc *d, int i, bool apply) {
@@ -386,7 +466,7 @@ bool ie_doc_remove_mask(ie_doc *d, int i, bool apply) {
     if (i == d->list.active) d->edit_mask = false;
     if (!apply) return set_mask(d, i, NULL, "Delete layer mask");
     if (it->kind == IE_LAYER_GROUP || it->kind == IE_LAYER_ADJUST) return false;
-    layer_px *px = d->space ? space_selected(d, it->px, it->mask, true) : doc_px_new(IE_FMT_RGBA8);
+    layer_px *px = d->space ? space_selected(d, it->px, it->mask, true) : doc_px_new(d->fmt);
     if (!px) return false;
     px->wide = it->px->wide;
     bake b = { it->mask, px->store, true };

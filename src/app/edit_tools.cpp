@@ -1,15 +1,17 @@
 /* SPDX-License-Identifier: MIT */
 #include "edit_tools.h"
+#include "effects_ui.h"
 #include "theme.h"
 #include "print_ui.h"
 
 #include <stdlib.h>
 
+#include "clipboard.h"
 #include "font_list.h"
 #include "fonts.h"
 #include "imgui.h"
 
-enum Drag { DRAG_NONE, DRAG_SHAPE, DRAG_LASSO, DRAG_MOVE, DRAG_HANDLE, DRAG_ROTATE, DRAG_LINE, DRAG_CROP };
+enum Drag { DRAG_NONE, DRAG_SHAPE, DRAG_LASSO, DRAG_MOVE, DRAG_HANDLE, DRAG_ROTATE, DRAG_LINE, DRAG_CROP, DRAG_CENTRE };
 enum Ask { ASK_NONE, ASK_IMAGE_SIZE, ASK_CANVAS_SIZE, ASK_GROW, ASK_SHRINK, ASK_FEATHER };
 
 struct Vec { double x, y; };
@@ -55,14 +57,15 @@ struct Editor {
     bool     clone_set, clone_fixed, clone_have;
     Vec      clone_src, clone_by;       /* source, and the way from the brush to it */
     int32_t  clone_node, clone_by_node; /* infinite: what they count from */
+    bool     heal_chosen;               /* heal from clone_src instead of looking for a place */
+    float    smudge, exposure;          /* strength, 0..1 */
+    int      tones;                     /* ie_tones */
+    bool     keep_colour;
 
     bool     text_on, text_focus;
     int      text_layer;                /* -1 until there is something to show */
     ie_text  text;
     int      font;                      /* index in the font list, -1 = built in */
-
-    uint8_t *clip;                      /* copied pixels */
-    int      clip_x, clip_y, clip_w, clip_h;
 
     Ask      ask;
     int      ask_dpi;
@@ -179,6 +182,9 @@ Editor *ed_new(const EdHost *host) {
     e->feather = 5;
     e->keep_ratio = true;
     e->crop_cut = true;
+    e->smudge = 0.7f;
+    e->exposure = 0.5f;
+    e->keep_colour = true;
     e->grad_to[0] = e->grad_to[1] = e->grad_to[2] = e->grad_to[3] = 1.0f;
     e->text_layer = -1;
     e->font = -2;                                    /* not chosen yet */
@@ -197,9 +203,10 @@ static void drop_texture(Editor *e) {
 
 void ed_free(Editor *e) {
     if (!e) return;
+    fx_ui_abort();
     drop_texture(e);
     SDL_free(e->path);
-    SDL_free(e->clip);
+    clipboard_quit();
     SDL_free(e->ants); SDL_free(e->ants_a); SDL_free(e->ants_b);
     SDL_free(e);
     font_list_forget();
@@ -212,6 +219,7 @@ void ed_reset(Editor *e, ie_doc *doc) {
     drop_texture(e);
     e->s.on = false;
     e->drag = DRAG_NONE;
+    fx_ui_abort();
     e->crop_on = e->text_on = false;
     e->text_layer = -1;
     e->clone_have = e->clone_set = false;
@@ -376,8 +384,10 @@ static void text_begin(Editor *e, Vec at) {
             const ie_tile *tile = ie_tile_store_get(s, ie_key(0, qx, qy));
             if (!tile) continue;
             const uint8_t *p = (const uint8_t *)ie_tile_data(tile);
+            const uint16_t *deep = ie_tile_format(tile) == IE_FMT_RGBA16 ? (const uint16_t *)ie_tile_data(tile) : NULL;
             for (int y = 0; y < IE_TILE_SIZE; y++) for (int x = 0; x < IE_TILE_SIZE; x++) {
-                if (!p[(y * IE_TILE_SIZE + x) * 4 + 3]) continue;
+                const int i3 = (y * IE_TILE_SIZE + x) * 4 + 3;
+                if (!(deep ? deep[i3] : p[i3])) continue;
                 const double px = qx * IE_TILE_SIZE + x + 0.5, py = qy * IE_TILE_SIZE + y + 0.5;
                 if (SDL_fabs(px - at.x) > pad || SDL_fabs(py - at.y) > pad) continue;
                 x0 = SDL_min(x0, px); x1 = SDL_max(x1, px); y0 = SDL_min(y0, py); y1 = SDL_max(y1, py);
@@ -399,15 +409,18 @@ static void text_begin(Editor *e, Vec at) {
 
 void ed_settle(Editor *e) {
     if (e->drag == DRAG_MOVE && e->h.tool == ED_MOVE) e->drag = DRAG_NONE;
+    if (e->drag == DRAG_CENTRE) e->drag = DRAG_NONE;
+    fx_ui_settle(&e->h);
     if (e->s.on) { e->drag = DRAG_NONE; session_end(e, true); }
     text_end(e);
     let_go(e);
 }
 
 bool ed_has_texture(const Editor *e) { return e->s.tex != NULL; }
-bool ed_pending(const Editor *e) { return e->drag != DRAG_NONE || e->text_on || (e->s.on && session_changed(&e->s)); }
+bool ed_pending(const Editor *e) { return e->drag != DRAG_NONE || e->text_on || fx_ui_is_open() || (e->s.on && session_changed(&e->s)); }
 
 bool ed_abort(Editor *e) {
+    if (fx_ui_abort()) { e->drag = DRAG_NONE; let_go(e); return true; }
     const bool busy = e->drag != DRAG_NONE || e->crop_on || e->text_on || (e->s.on && session_changed(&e->s));
     e->drag = DRAG_NONE;
     session_end(e, false);
@@ -427,36 +440,75 @@ void ed_set_tool(Editor *e, EditTool t) {
     e->h.tool = t;
 }
 
+/* ---- filters ---- */
+
+/* The middle of what is in view. */
+static Vec view_middle(const Editor *e) {
+    const Vec v = to_doc(e, e->h.area.x + e->h.area.w / 2, e->h.area.y + e->h.area.h / 2);
+    return finite_vec(v) ? v : Vec{ 0, 0 };
+}
+
+static void open_filter(Editor *e, int type, bool again) {
+    ed_settle(e);
+    e->repeat = Vec{ 0, 0 };
+    const Vec at = view_middle(e);
+    fx_ui_open(&e->h, type, again, at.x, at.y);
+}
+
+static void move_centre(Editor *e) {
+    Vec v = e->to;
+    if (ie_doc_mode(e->h.doc) == IE_CANVAS_WRAP) {   /* any repeat will do */
+        const double w = ie_doc_width(e->h.doc), h = ie_doc_height(e->h.doc);
+        v.x -= SDL_floor(v.x / w) * w; v.y -= SDL_floor(v.y / h) * h;
+    }
+    fx_ui_set_centre(v.x, v.y);
+}
+
+void ed_filter_menu(Editor *e) {
+    int type;
+    bool again;
+    if (fx_ui_menu(&type, &again)) open_filter(e, type, again);
+}
+
+bool ed_covers(float x, float y) { return fx_ui_covers(x, y); }
+bool ed_wants_clicks(void) { return fx_ui_is_open(); }
+
 /* ---- clipboard and commands ---- */
 
 static void copy(Editor *e, bool whole, bool cut) {
     ed_settle(e);
     if (cut && ie_doc_target(e->h.doc) != IE_TARGET_PIXELS) { say(e, "Cut works on pixel layers. Copy works on text layers too."); return; }
     int x, y, w, h;
-    uint8_t *p = ie_doc_copy_selected(e->h.doc, whole, &x, &y, &w, &h);
-    uint8_t *own = p ? (uint8_t *)SDL_malloc((size_t)w * (size_t)h * 4) : NULL;
-    if (!own) { free(p); say(e, endless(e) ? "There is nothing to copy here, or it is too large at this zoom." : "There is nothing to copy here."); return; }
-    SDL_memcpy(own, p, (size_t)w * (size_t)h * 4);
-    free(p);
-    SDL_free(e->clip);
-    e->clip = own; e->clip_x = x; e->clip_y = y; e->clip_w = w; e->clip_h = h;
+    const ie_format fmt = ie_doc_format(e->h.doc);
+    void *p = ie_doc_copy_selected_px(e->h.doc, whole, fmt, &x, &y, &w, &h);
+    if (!p) { say(e, endless(e) ? "There is nothing to copy here, or it is too large at this zoom." : "There is nothing to copy here."); return; }
+    const bool shared = clipboard_put(p, fmt, x, y, w, h, ie_doc_local_only(e->h.doc));
     if (cut) ie_doc_clear_selected(e->h.doc);
-    say(e, cut ? "Cut" : "Copied");
+    say(e, !shared ? "Copied, but only for White Room: the system's clipboard did not take it." : cut ? "Cut" : "Copied");
 }
 
 static void paste(Editor *e) {
-    if (!e->clip) { say(e, "Nothing was copied in this window yet."); return; }
     ed_settle(e);
-    if (endless(e)) {                                /* in the middle of the view */
-        const ie_view *v = ie_doc_view(e->h.doc);
-        const int x = (int)SDL_floor(v->x + v->w / v->zoom / 2) - e->clip_w / 2, y = (int)SDL_floor(v->y + v->h / v->zoom / 2) - e->clip_h / 2;
-        if (!ie_doc_add_image_layer(e->h.doc, "Pasted", x, y, e->clip_w, e->clip_h, e->clip)) say(e, "The layer could not be added");
+    char note[400];
+    switch (clipboard_import(e->h.doc, note, sizeof note)) {
+    case CLIP_PASTED: say(e, note[0] ? note : "Pasted from another program"); return;
+    case CLIP_FAILED: say(e, note[0] ? note : "The clipboard could not be read."); return;
+    case CLIP_NOTHING: break;
+    }
+    const clip_image *c = clipboard_image();
+    if (!c) {
+        say(e, clipboard_shared() ? "There is no picture on the clipboard." : "Nothing was copied in White Room yet. Pasting from other programs is off in Edit > Settings.");
         return;
     }
-    const int W = ie_doc_width(e->h.doc), H = ie_doc_height(e->h.doc);
-    int x = e->clip_x, y = e->clip_y;
-    if (x >= W || y >= H) { x = (W - e->clip_w) / 2; y = (H - e->clip_h) / 2; }       /* from a larger image */
-    if (!ie_doc_add_image_layer(e->h.doc, "Pasted", x, y, e->clip_w, e->clip_h, e->clip)) say(e, "The layer could not be added");
+    int x = c->x, y = c->y;
+    if (endless(e)) {                                /* in the middle of the view */
+        const ie_view *v = ie_doc_view(e->h.doc);
+        x = (int)SDL_floor(v->x + v->w / v->zoom / 2) - c->w / 2; y = (int)SDL_floor(v->y + v->h / v->zoom / 2) - c->h / 2;
+    } else {
+        const int W = ie_doc_width(e->h.doc), H = ie_doc_height(e->h.doc);
+        if (x >= W || y >= H) { x = (W - c->w) / 2; y = (H - c->h) / 2; }       /* from a larger image */
+    }
+    if (!ie_doc_add_image_layer_px(e->h.doc, "Pasted", x, y, c->w, c->h, c->fmt, c->px)) say(e, "The layer could not be added");
 }
 
 static void clear(Editor *e) {
@@ -555,19 +607,74 @@ static bool clone_way(const Editor *e, Vec *out) {
     return finite_vec(*out);
 }
 
+/* The source of a clone or heal stroke that starts at e->from, or why there is none. */
+static const char *clone_begin(Editor *e, ie_brush *b) {
+    static const char *const FAR = "The place to copy from is too far away. Alt+click another one.";
+    if (!e->clone_set) return "Alt+click the place to copy from first.";
+    if (!(e->clone_have && e->clone_fixed)) {
+        Vec src;
+        if (!from_node(e, e->clone_node, e->clone_src, &src)) return FAR;
+        e->clone_by = Vec{ src.x - e->from.x, src.y - e->from.y };
+        e->clone_by_node = ie_doc_frame(e->h.doc);
+        e->clone_have = true;
+    }
+    Vec by;
+    if (!clone_way(e, &by)) return FAR;
+    b->clone = true;
+    b->clone_dx = (int)SDL_round(by.x); b->clone_dy = (int)SDL_round(by.y);
+    return NULL;
+}
+
+static bool uses_source(const Editor *e) { return e->h.tool == ED_CLONE || (e->h.tool == ED_HEAL && e->heal_chosen); }
+
+/* Clone and the retouching brushes. */
+static void stroke_press(Editor *e, SDL_Keymod mod, float pressure) {
+    ie_doc *d = e->h.doc;
+    const EditTool t = e->h.tool;
+    if ((t == ED_CLONE || t == ED_HEAL) && (mod & SDL_KMOD_ALT)) {
+        e->clone_src = e->from; e->clone_node = ie_doc_frame(d);
+        e->clone_set = true; e->clone_have = false;
+        if (t == ED_HEAL) e->heal_chosen = true;
+        return;
+    }
+    const char *why = ed_paint_problem(d);
+    if (!why && ie_doc_target(d) != IE_TARGET_PIXELS && t == ED_CLONE) why = "Clone works on pixels, not on a mask.";
+    if (!why && ie_doc_target(d) != IE_TARGET_PIXELS && t == ED_HEAL) why = "Heal works on pixels, not on a mask.";
+    ie_brush b = *e->h.brush;
+    b.erase = b.clone = false;
+    if (!why && uses_source(e)) why = clone_begin(e, &b);
+    if (why) { say(e, why); return; }
+    switch (t) {
+    case ED_HEAL:                                    /* the colour only marks what will be healed */
+        b.mode = IE_BRUSH_HEAL;
+        b.rgb[0] = 230; b.rgb[1] = 70; b.rgb[2] = 70;
+        break;
+    case ED_SMUDGE: b.mode = IE_BRUSH_SMUDGE; b.opacity = e->smudge; break;
+    case ED_DODGE: case ED_BURN:
+        b.mode = t == ED_DODGE ? IE_BRUSH_DODGE : IE_BRUSH_BURN;
+        b.opacity = e->exposure;
+        b.tones = (ie_tones)e->tones;
+        b.keep_colour = e->keep_colour;
+        break;
+    default: break;
+    }
+    if (endless(e)) b.size = (float)(b.size / canvas_zoom(e->h.view, d));      /* a size on screen */
+    if (!ie_doc_stroke_begin(d, &b, e->from.x, e->from.y, pressure)) say(e, "Out of memory.");
+}
+
 void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
-    /* Not while something is on screen that was placed before. A clone stroke
+    /* Not while something is on screen that was placed before. A brush stroke
      * goes on in main.cpp, with positions as they are. */
-    if (e->h.tool != ED_CLONE && e->h.tool != ED_TRANSFORM && !e->s.on && !e->crop_on && !e->text_on) set_repeat(e, x, y);
+    if (!ed_strokes(e->h.tool) && e->h.tool != ED_TRANSFORM && !e->s.on && !e->crop_on && !e->text_on) set_repeat(e, x, y);
     e->from = e->to = to_doc(e, x, y);
     if (!finite_vec(e->from)) return;
     e->from_x = x; e->from_y = y;
     e->mod = mod;
     e->far = false;
+    if (fx_ui_is_open()) { e->drag = DRAG_CENTRE; move_centre(e); return; }
     ie_doc *d = e->h.doc;
     const int px = (int)SDL_floor(e->from.x), py = (int)SDL_floor(e->from.y);
     const bool inside = px >= 0 && py >= 0 && px < ie_doc_width(d) && py < ie_doc_height(d);
-    Vec by;
     ImVec2 c, ax, ay;
     switch (e->h.tool) {
     case ED_RECT: case ED_ELLIPSE: e->drag = DRAG_SHAPE; break;
@@ -602,28 +709,7 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
         if (why) say(e, why); else e->drag = DRAG_LINE;
         break;
     }
-    case ED_CLONE: {
-        if (mod & SDL_KMOD_ALT) { e->clone_src = e->from; e->clone_node = ie_doc_frame(d); e->clone_set = true; e->clone_have = false; break; }
-        const char *why = ed_paint_problem(d);
-        if (!why && ie_doc_target(d) != IE_TARGET_PIXELS) why = "Clone works on pixels, not on a mask.";
-        if (!why && !e->clone_set) why = "Alt+click the place to copy from first.";
-        if (!why && !(e->clone_have && e->clone_fixed)) {
-            Vec src;
-            if (from_node(e, e->clone_node, e->clone_src, &src)) {
-                e->clone_by = Vec{ src.x - e->from.x, src.y - e->from.y };
-                e->clone_by_node = ie_doc_frame(d);
-                e->clone_have = true;
-            } else why = "The place to copy from is too far away. Alt+click another one.";
-        }
-        if (!why && !clone_way(e, &by)) why = "The place to copy from is too far away. Alt+click another one.";
-        if (why) { say(e, why); break; }
-        ie_brush b = *e->h.brush;
-        b.clone = true; b.erase = false;
-        if (endless(e)) b.size = (float)(b.size / canvas_zoom(e->h.view, d));      /* a size on screen */
-        b.clone_dx = (int)SDL_round(by.x); b.clone_dy = (int)SDL_round(by.y);
-        ie_doc_stroke_begin(d, &b, e->from.x, e->from.y, pressure);
-        break;
-    }
+    case ED_CLONE: case ED_HEAL: case ED_SMUDGE: case ED_DODGE: case ED_BURN: stroke_press(e, mod, pressure); break;
     case ED_TEXT:
         if (e->text_on) text_end(e);                 /* the click only finishes that text */
         else text_begin(e, e->from);
@@ -666,6 +752,7 @@ void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
     const double dx = e->to.x - e->from.x, dy = e->to.y - e->from.y;
     if (e->s.on) e->s.unit = SDL_min(e->s.unit, move_unit(e));
     switch (e->drag) {
+    case DRAG_CENTRE: move_centre(e); break;
     case DRAG_LASSO: path_add(e, e->to); break;
     case DRAG_MOVE:
         if (!e->far) break;
@@ -759,6 +846,15 @@ void ed_release(Editor *e) {
     let_go(e);
 }
 
+static void toggle_clip(Editor *e) {
+    ie_doc *d = e->h.doc;
+    const int a = ie_doc_active(d);
+    ed_settle(e);
+    if (ie_doc_layer(d, a)->clip) ie_doc_set_clip(d, a, false);
+    else if (!ie_doc_can_clip(d, a)) say(e, "There is no layer below that this one can be clipped to.");
+    else ie_doc_set_clip(d, a, true);
+}
+
 bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
     const bool cmd = (k->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0, shift = (k->mod & SDL_KMOD_SHIFT) != 0;
     ie_doc *d = e->h.doc;
@@ -772,16 +868,18 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
         case SDLK_D: ed_settle(e); ie_doc_select_none(d); return true;
         case SDLK_I: if (!shift) return false; ed_settle(e); ie_doc_select_invert(d); return true;
         case SDLK_C: copy(e, shift, false); return true;
+        case SDLK_F: if (fx_ui_last() < 0) say(e, "No filter was used yet."); else open_filter(e, fx_ui_last(), true); return true;
         case SDLK_X: copy(e, false, true); return true;
         case SDLK_V: paste(e); return true;
         case SDLK_J: ed_settle(e); if (!ie_doc_layer_from_selected(d, shift)) say(e, "There is nothing to copy here."); return true;
-        case SDLK_G: ed_settle(e); if (shift) ie_doc_ungroup(d, ie_doc_active(d)); else ie_doc_group_layer(d, ie_doc_active(d), "Group"); return true;
+        case SDLK_G: ed_settle(e); if (k->mod & SDL_KMOD_ALT) toggle_clip(e); else if (shift) ie_doc_ungroup(d, ie_doc_active(d)); else ie_doc_group_layer(d, ie_doc_active(d), "Group"); return true;
         default: return false;
         }
     }
     switch (k->key) {
     case SDLK_DELETE: case SDLK_BACKSPACE: if (!k->repeat) clear(e); return true;
     case SDLK_RETURN: case SDLK_KP_ENTER:
+        if (fx_ui_is_open()) { fx_ui_accept(); return true; }
         if (e->crop_on) { crop_apply(e); return true; }
         if (e->s.on) { session_end(e, true); return true; }
         return false;
@@ -809,7 +907,7 @@ void ed_edit_menu(Editor *e) {
     if (ImGui::MenuItem("Cut", KEY_CTRL "+X")) copy(e, false, true);
     if (ImGui::MenuItem("Copy", KEY_CTRL "+C")) copy(e, false, false);
     if (ImGui::MenuItem("Copy all layers", KEY_CTRL "+Shift+C")) copy(e, true, false);
-    if (ImGui::MenuItem("Paste as new layer", KEY_CTRL "+V", false, e->clip != NULL)) paste(e);
+    if (ImGui::MenuItem("Paste as new layer", KEY_CTRL "+V", false, clipboard_any())) paste(e);
     if (ImGui::MenuItem("Clear", "Del")) clear(e);
 }
 
@@ -866,6 +964,7 @@ void ed_layer_menu(Editor *e) {
     if (ImGui::MenuItem("Group", KEY_CTRL "+G")) { ed_settle(e); ie_doc_group_layer(d, a, "Group"); }
     if (ImGui::MenuItem("Ungroup", KEY_CTRL "+Shift+G", false, full)) { ed_settle(e); ie_doc_ungroup(d, a); }
     if (ImGui::MenuItem("Merge group", NULL, false, full)) { ed_settle(e); if (!ie_doc_merge_group(d, a)) say(e, "This group holds several texture channels."); }
+    if (ImGui::MenuItem("Clip to layer below", KEY_CTRL "+Alt+G", ie_doc_layer(d, a)->clip, ie_doc_layer(d, a)->clip || ie_doc_can_clip(d, a))) toggle_clip(e);
     if (ImGui::BeginMenu("New adjustment")) { adjustment_items(e); ImGui::EndMenu(); }
     if (ImGui::BeginMenu("Mask")) { mask_items(e); ImGui::EndMenu(); }
     if (ImGui::MenuItem("Turn text into pixels", NULL, false, kind == IE_LAYER_TEXT)) { ed_settle(e); ie_doc_rasterize(d, a); }
@@ -919,6 +1018,14 @@ void ed_image_menu(Editor *e) {
     ImGui::EndDisabled();
     if (endless(e)) ImGui::TextDisabled("An infinite canvas has no size or edges.");
     ImGui::Separator();
+    if (ImGui::BeginMenu("Blend layers in")) {
+        const bool srgb = ie_doc_srgb_blending(d);
+        if (ImGui::MenuItem("sRGB values", NULL, srgb)) { ed_settle(e); ie_doc_set_srgb_blending(d, true); }
+        ImGui::SetItemTooltip("As most other editors do. Middle grey is neutral in Overlay, Soft light and the like.");
+        if (ImGui::MenuItem("Linear light", NULL, !srgb)) { ed_settle(e); ie_doc_set_srgb_blending(d, false); }
+        ImGui::SetItemTooltip("As real light mixes. Soft edges between strong colours look cleaner.");
+        ImGui::EndMenu();
+    }
     if (ImGui::MenuItem("Flatten image")) { ed_settle(e); if (!ie_doc_flatten_layers(d)) say(e, "The image could not be flattened: out of memory."); }
 }
 
@@ -927,6 +1034,8 @@ void ed_image_menu(Editor *e) {
 static bool button(const char *label) { return ImGui::Button(label, ImVec2(ImGui::GetFontSize() * 7.0f, 0)); }
 
 void ed_popups(Editor *e) {
+    const Vec at = view_middle(e);
+    fx_ui_frame(&e->h, at.x, at.y);
     static const char *const NAMES[] = { NULL, "Image size", "Canvas size", "Grow selection", "Shrink selection", "Feather selection" };
     ie_doc *d = e->h.doc;
     if (e->ask != ASK_NONE && !ImGui::IsPopupOpen(NAMES[e->ask])) ImGui::OpenPopup(NAMES[e->ask]);
@@ -1047,8 +1156,38 @@ static void text_options(Editor *e) {
     if (theme_primary("Done", ImVec2(0, 0))) text_end(e);
 }
 
-void ed_options(Editor *e) {
+static void stroke_options(Editor *e) {
     ie_brush *b = e->h.brush;
+    const EditTool t = e->h.tool;
+    ImGui::SliderFloat("Size", &b->size, 1.0f, 1000.0f, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+    percent("Hardness", &b->hardness);
+    if (t == ED_SMUDGE) {
+        percent("Strength", &e->smudge);
+        ImGui::SetItemTooltip("How far the picture is dragged along");
+    }
+    if (t == ED_DODGE || t == ED_BURN) {
+        percent("Exposure", &e->exposure);
+        ImGui::SetItemTooltip("The most that one stroke changes. More strokes add up");
+        ImGui::Combo("Tones", &e->tones, "Midtones\0Shadows\0Highlights\0");
+        ImGui::SetItemTooltip("What changes most");
+        ImGui::Checkbox("Keep the colour", &e->keep_colour);
+        ImGui::SetItemTooltip("Change the brightness, not the hue");
+    }
+    if (t == ED_HEAL) {
+        int from = e->heal_chosen;
+        if (ImGui::Combo("Source", &from, "Automatic\0Chosen place\0")) e->heal_chosen = from != 0;
+        ImGui::SetItemTooltip("Automatic looks for fitting texture nearby. Alt+click chooses a place");
+    }
+    if (uses_source(e)) {
+        ImGui::Checkbox("Keep the distance", &e->clone_fixed);
+        ImGui::SetItemTooltip("Otherwise each stroke starts again at the source");
+        if (!e->clone_set) ImGui::TextWrapped("Alt+click the place to copy from.");
+    } else if (t == ED_HEAL) ImGui::TextWrapped("Paint over a spot or scratch, a little wider than it is.");
+    ImGui::Checkbox("Pen pressure: size", &b->pressure_size);
+    ImGui::Checkbox(t == ED_SMUDGE || t == ED_DODGE || t == ED_BURN ? "Pen pressure: strength###pressure" : "Pen pressure: opacity###pressure", &b->pressure_opacity);
+}
+
+void ed_options(Editor *e) {
     switch (e->h.tool) {
     case ED_RECT: case ED_ELLIPSE: case ED_LASSO: case ED_WAND:
         ImGui::Combo("Mode", &e->sel_op, "New\0Add\0Subtract\0Intersect\0");
@@ -1090,13 +1229,7 @@ void ed_options(Editor *e) {
         ImGui::ColorEdit4("End colour", e->grad_to, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf);
         ImGui::SetItemTooltip("It starts with the colour above. Alpha 0 fades out.");
         break;
-    case ED_CLONE:
-        ImGui::SliderFloat("Size", &b->size, 1.0f, 1000.0f, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-        percent("Hardness", &b->hardness);
-        ImGui::Checkbox("Keep the distance", &e->clone_fixed);
-        ImGui::SetItemTooltip("Otherwise each stroke starts again at the source");
-        if (!e->clone_set) ImGui::TextWrapped("Alt+click the place to copy from.");
-        break;
+    case ED_CLONE: case ED_HEAL: case ED_SMUDGE: case ED_DODGE: case ED_BURN: stroke_options(e); break;
     case ED_TEXT: text_options(e); break;
     default: break;
     }
@@ -1204,21 +1337,45 @@ void ed_layer_panel(Editor *e) {
         ie_layer_props p = *ie_doc_layer(d, a);
         if (ImGui::Checkbox("Blend with layers below", &p.pass_through)) { ed_settle(e); ie_doc_set_props(d, a, &p, "Group blending"); }
     }
-    const float gap = ImGui::GetStyle().ItemSpacing.x, bw = (ImGui::GetContentRegionAvail().x - gap * 2) / 3;
+    const float gap = ImGui::GetStyle().ItemSpacing.x, bw = (ImGui::GetContentRegionAvail().x - gap * 3) / 4;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x * 0.5f, ImGui::GetStyle().FramePadding.y));
     if (ImGui::Button("Group", ImVec2(bw, 0))) { ed_settle(e); ie_doc_add_group(d, "Group"); }
     ImGui::SetItemTooltip("Add an empty group. " KEY_CTRL "+G puts the active layer into a new one.");
+    ImGui::SameLine();
+    const bool clip = ie_doc_layer(d, a)->clip;
+    ImGui::BeginDisabled(!clip && !ie_doc_can_clip(d, a));
+    if (clip) theme_push_choice(true);
+    if (ImGui::Button("Clip", ImVec2(bw, 0))) toggle_clip(e);
+    if (clip) theme_pop_choice();
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Show this layer only where the layer below has pixels. Press again to release it.");
     ImGui::SameLine();
     if (ImGui::Button("Mask", ImVec2(bw, 0))) ImGui::OpenPopup("mask");
     ImGui::SameLine();
     if (ImGui::Button("Adjust", ImVec2(bw, 0))) ImGui::OpenPopup("adjust");
     ImGui::SetItemTooltip("Add an adjustment layer. With a selection it starts out limited to it.");
+    ImGui::PopStyleVar();
     if (ImGui::BeginPopup("mask")) { mask_items(e); ImGui::EndPopup(); }
     if (ImGui::BeginPopup("adjust")) { adjustment_items(e); ImGui::EndPopup(); }
 }
 
+/* Children stand further right than their group, clipped layers than their base. */
+static float row_indent(const ie_doc *d, int i) {
+    return ((float)ie_doc_layer_depth(d, i) + (ie_doc_clip_base(d, i) >= 0 ? 1.0f : 0.0f)) * ImGui::GetFontSize() * 0.9f;
+}
+
 void ed_row_begin(Editor *e, int i) {
-    const int depth = ie_doc_layer_depth(e->h.doc, i);
-    if (depth) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (float)depth * ImGui::GetFontSize() * 0.9f);
+    const float indent = row_indent(e->h.doc, i), em = ImGui::GetFontSize();
+    if (indent > 0) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
+    if (ie_doc_clip_base(e->h.doc, i) < 0) return;
+    /* A small arrow down to the layer it is clipped to. */
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float x = at.x - em * 0.5f, y = at.y + ImGui::GetFrameHeight() * 0.5f, s = em * 0.22f, line = SDL_max(1.0f, em * 0.09f);
+    const ImU32 col = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+    const ImVec2 bend[3] = { ImVec2(x + s * 1.4f, y - s * 1.2f), ImVec2(x, y - s * 1.2f), ImVec2(x, y + s * 1.6f) };
+    const ImVec2 tip[3] = { ImVec2(x - s, y + s * 0.6f), ImVec2(x, y + s * 1.6f), ImVec2(x + s, y + s * 0.6f) };
+    ImGui::GetWindowDrawList()->AddPolyline(bend, 3, col, line);
+    ImGui::GetWindowDrawList()->AddPolyline(tip, 3, col, line);
 }
 
 void ed_row_end(Editor *e, int i) {
@@ -1228,7 +1385,7 @@ void ed_row_end(Editor *e, int i) {
     const bool mask = ie_doc_has_mask(d, i);
     const float em = ImGui::GetFontSize(), right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
     const float kx = right - (mask ? em * 1.8f : 0) - ImGui::CalcTextSize(KIND[kind]).x;
-    const float name_end = ImGui::GetCursorPosX() + (float)ie_doc_layer_depth(d, i) * em * 0.9f + ImGui::GetFrameHeightWithSpacing() +
+    const float name_end = ImGui::GetCursorPosX() + row_indent(d, i) + ImGui::GetFrameHeightWithSpacing() +
                            ImGui::CalcTextSize(ie_doc_layer(d, i)->name).x + em * 0.5f;
     if (kind != IE_LAYER_RASTER && name_end < kx) {   /* a long name goes first */
         ImGui::SameLine(kx);
@@ -1246,6 +1403,7 @@ void ed_row_end(Editor *e, int i) {
 /* ---- per frame ---- */
 
 void ed_update(Editor *e, bool idle) {
+    idle = idle && !fx_ui_is_open();
     /* The transform tool always has the active layer in hand. */
     if (idle && e->h.tool == ED_TRANSFORM && !e->s.on && !ie_doc_in_stroke(e->h.doc) && !ImGui::IsAnyMouseDown() && !ImGui::IsAnyItemActive())
         session_begin(e, true);
@@ -1275,6 +1433,14 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
     const SDL_FRect &a = e->h.area;
     dl->PushClipRect(ImVec2(a.x, a.y), ImVec2(a.x + a.w, a.y + a.h));
     ImVec2 c, ax, ay;
+    Vec mid;
+    if (fx_ui_centre(&mid.x, &mid.y)) {
+        const ImVec2 p = to_win(e, mid.x, mid.y);
+        const float r = handle_size() * 2;
+        const ImVec2 h[2] = { ImVec2(p.x - r, p.y), ImVec2(p.x + r, p.y) }, v[2] = { ImVec2(p.x, p.y - r), ImVec2(p.x, p.y + r) };
+        two_lines(dl, h, 2, false);
+        two_lines(dl, v, 2, false);
+    }
     if (e->s.on) {
         session_frame(e, &c, &ax, &ay);
         const ImVec2 q[4] = { ImVec2(c.x - ax.x - ay.x, c.y - ax.y - ay.y), ImVec2(c.x + ax.x - ay.x, c.y + ax.y - ay.y),
@@ -1322,7 +1488,7 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
         crop_frame(e, &c, &ax, &ay);
         handles(dl, c, ax, ay);
     }
-    if (e->h.tool == ED_CLONE && e->clone_set) {
+    if (uses_source(e) && e->clone_set) {
         Vec src, by;
         ImVec2 s(-1e6f, -1e6f);
         if (from_node(e, e->clone_node, e->clone_src, &src)) s = to_win(e, src.x, src.y);

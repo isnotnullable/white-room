@@ -3,12 +3,13 @@
 A clean-room, MIT-licensed raster image editor for Windows, Linux and macOS,
 with versions for Android, iPhone and iPad.
 
-**Status: 0.16.1-alpha.** You can open an image, paint, select, move and
-transform, crop and resize, write text, work with layers, groups, masks and
-adjustment layers, undo, and save. Canvases can have a fixed size, repeat
-without seams, or be infinite. AI models fill, extend and upscale pictures,
-remove backgrounds and make textures and texture maps. A workspace for game
-materials shows them on a 3D model, with shaders you write yourself. See
+**Status: 0.17.0-alpha.** You can open an image, paint, select, move and
+transform, crop and resize, heal, smudge, dodge and burn, write text, work with
+layers, groups, masks, clipping, 34 blend modes and adjustment layers, undo,
+and save. Canvases can have a fixed size, repeat without seams, or be infinite.
+AI models fill, extend and upscale pictures, remove backgrounds and make
+textures and texture maps. A workspace for game materials shows them on a 3D
+model, with shaders you write yourself. See
 [docs/ALPHA_TESTING.md](docs/ALPHA_TESTING.md) for what to try and the known
 limits.
 
@@ -18,10 +19,13 @@ limits.
 - C11 core with a stable C API. The app layer uses C-style C++, only for the
   Dear ImGui panels.
 - Tile-based documents with copy-on-write undo.
-- Opens and saves PNG, JPEG, PSD, TIFF, WebP, GIF, BMP and TGA, and opens SVG
-  and raw photos. See [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md).
+- Opens and saves PNG, JPEG, PSD, TIFF, WebP, GIF, BMP and TGA, opens SVG
+  and raw photos, and exports PDF. See [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md).
 - New images in paper sizes (A0 to A7, B3 to B5, Letter, Legal, Tabloid, photo
   sizes) at 72 to 1200 DPI, and printing with a page preview.
+- 8 or 16 bits per channel, chosen for each image.
+- Recovery copies of unsaved work, offered after a crash, and optional autosave
+  to the file itself (Edit > Settings).
 - Three canvas types: fixed size, seamless (wrap-around) textures, and an
   infinite canvas with unlimited zoom (`include/ie/ie_canvas.h`).
 - Material and shader workspace (F6): layers belong to texture channels such as
@@ -29,7 +33,8 @@ limits.
   Load a glTF, FBX or OBJ model, paint on it, bake normals, occlusion and
   curvature, write HLSL shaders with live settings, and export textures for
   Unity, Unreal Engine or Godot. The model and the shader are saved in the
-  project file.
+  project file. Ten example materials (File > Example materials) come with a
+  normal map, the other textures and a shader each, to look at and change.
 
 See [CLEANROOM.md](CLEANROOM.md) and [CONTRIBUTING.md](CONTRIBUTING.md) before
 contributing.

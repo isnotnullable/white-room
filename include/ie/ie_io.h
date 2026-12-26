@@ -21,7 +21,8 @@ typedef enum ie_file_kind {
     IE_FILE_PSD,        /* keeps layers, groups, masks and most adjustments */
     IE_FILE_WEBP,       /* lossless */
     IE_FILE_TIFF,       /* Deflate compression */
-    IE_FILE_GIF         /* at most 256 colours */
+    IE_FILE_GIF,        /* at most 256 colours */
+    IE_FILE_PDF         /* one page, lossless; cannot be opened again */
 } ie_file_kind;
 
 typedef struct ie_buf {
@@ -36,23 +37,37 @@ void         ie_buf_free(ie_buf *b);
 /* By file name extension, ignoring case. */
 ie_file_kind ie_io_kind_from_path(const char *path);
 
-/* Decode a file (type detected from content) into a new document. Besides the
- * kinds above it reads SVG drawings, DNG raw photos, the picture inside other
- * raw photos, and PSB. On success err holds a remark for the user, or nothing.
- * *simplified
- * (may be NULL) tells whether the file holds things the document cannot, such
- * as layer groups, 16-bit colour or a colour profile: writing the document
- * back over that file would lose them. */
+/* Decode a file (type detected from content) into a new document, with 16 bits
+ * per channel when the file has more than 8. Besides the kinds above it reads
+ * SVG drawings, DNG raw photos, the picture inside other raw photos, and PSB.
+ * On success err holds a remark for the user, or nothing. *simplified (may be
+ * NULL) tells whether the file holds things the document cannot, such as
+ * 32-bit colour or a colour profile: writing the document back over that file
+ * would lose them. */
 ie_doc      *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name,
                           bool *simplified, char *err, size_t errlen);
 /* Decode an image and add it as a layer, centred on the canvas or, when that
  * is infinite, on the view. One undo step. */
 bool         ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name,
                                 char *err, size_t errlen);
-/* *complete (may be NULL) tells whether the file holds the whole document: no
- * layers were flattened and no transparency was dropped. */
+/* The same for a picture as Windows keeps it on the clipboard (CF_DIB and
+ * CF_DIBV5): a BMP file without its first 14 bytes. */
+bool         ie_io_import_dib(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name,
+                              char *err, size_t errlen);
+/* The other way: 24 bits, on white. `out` holds ie_dib_size bytes. */
+size_t       ie_dib_size(int w, int h);
+void         ie_dib_write(const uint8_t *rgba, int w, int h, uint8_t *out);
+/* A document with 16 bits per channel keeps them in ORA, IEM, PNG, TIFF and
+ * PSD files; the others get 8. *complete (may be NULL) tells whether the file
+ * holds the whole document: no layers were flattened, and no transparency or
+ * depth was dropped. */
 bool         ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete,
                           char *err, size_t errlen);
+
+/* The document as a project file, .iem when infinite and .ora otherwise, but
+ * without the pictures of the whole that an .ora has for other programs. For
+ * recovery copies: faster, and the document's view is not needed. */
+bool         ie_io_encode_copy(ie_doc *d, ie_buf *out, char *err, size_t errlen);
 
 #ifdef __cplusplus
 }

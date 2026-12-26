@@ -25,6 +25,7 @@ struct ie_space {
 
 ie_space *space_new(int32_t root_level);
 void      space_free(ie_space *sp);
+bool      space_clone(ie_space *to, const ie_space *from);   /* false = no memory */
 int32_t   space_parent(ie_space *sp, int32_t n);          /* these create nodes; -1 = no memory */
 int32_t   space_child(ie_space *sp, int32_t n, int q);
 int32_t   space_step(ie_space *sp, int32_t n, int64_t dx, int64_t dy);
@@ -33,7 +34,7 @@ void      space_mark(ie_space *sp, int32_t n);            /* some store has a ti
 ie_tile_key space_key(const ie_space *sp, int32_t n);
 
 /* ---- pixels in the tree (infinite.c) ----
- * Layers are RGBA8; masks and selections are A8, and where they have no tile
+ * Layers have the document's format; masks and selections are A8, and where they have no tile
  * at or above a node they hold layer_px.outside. */
 
 /* What a store shows at a node: its tile, or a coarser one enlarged into buf
@@ -43,10 +44,13 @@ const uint8_t *space_tile(const ie_doc *d, const layer_px *p, int32_t node, uint
  * be sorted finest first and not lie inside one another. */
 bool space_build_up(ie_doc *d, layer_px *s, const int32_t *nodes, size_t n);
 /* w x h pixels at (x, y), counted from the corner of `node` at its level;
- * p = NULL reads all layers. Fills the whole rectangle. */
-bool space_read(ie_doc *d, const layer_px *p, int32_t node, int64_t x, int64_t y, int w, int h, uint8_t *out);
+ * p = NULL reads all layers. Fills the whole rectangle. `to` is A8 for an A8
+ * store, and otherwise RGBA8 or RGBA16. */
+bool space_read(ie_doc *d, const layer_px *p, int32_t node, int64_t x, int64_t y, int w, int h, ie_format to, void *out);
+/* ie_node_render as RGBA8 or RGBA16. */
+bool space_render(const ie_doc *d, int32_t node, ie_format fmt, void *px);
 /* The opposite, relative to the frame, into a new store. */
-bool space_fill_store(ie_doc *d, layer_px *s, int x, int y, int w, int h, const uint8_t *px);
+bool space_fill_store(ie_doc *d, layer_px *s, int x, int y, int w, int h, ie_format from, const void *px);
 bool space_merge(ie_doc *d, const layer_item *lower, const layer_item *upper, ie_tile_store *out);
 bool space_pick(ie_doc *d, int x, int y, uint8_t rgba[4]);
 
@@ -55,12 +59,19 @@ bool space_pick(ie_doc *d, int x, int y, uint8_t rgba[4]);
  * lives at the view's level; resolve carries it to the finer tiles underneath
  * and averages the result into the coarser ones. The selection limits it. */
 typedef struct space_paint space_paint;
-space_paint *space_paint_new(ie_doc *d, layer_px *px, bool clone);
+/* keep: hold on to the pixels from before the stroke, for a clone, smudge or heal. */
+space_paint *space_paint_new(ie_doc *d, layer_px *px, bool keep);
 void         space_paint_free(space_paint *p);
 void         space_paint_shade(space_paint *p, doc_shade_fn shade, void *user);
 /* A16 coverage of the tile at (tx, ty) from the anchor. Marks [x0,x1) x [y0,y1) dirty. */
 uint16_t    *space_paint_cover(space_paint *p, int64_t tx, int64_t ty, int x0, int y0, int x1, int y1);
 void         space_paint_resolve(space_paint *p, const ie_brush *b);
+/* For retouch.c, see there. After space_paint_works the colours to paint with are
+ * the work tiles, and everything covered so far is painted again. */
+void         space_paint_works(space_paint *p);
+uint8_t     *space_paint_work(space_paint *p, int64_t tx, int64_t ty);
+const uint8_t *space_paint_before(space_paint *p, int64_t tx, int64_t ty, uint8_t *buf);
+void         space_paint_covered(space_paint *p, int64_t tx, int64_t ty, uint8_t *in);
 
 /* In paint.c: paint out[x0,x1) x [y0,y1) over `base`, whole tiles. Pixel (x, y)
  * uses coverage pixel (cx + (x >> k), cy + (y >> k)). */
@@ -69,9 +80,11 @@ typedef struct paint_in {
     bool            mask;        /* A8, how much is hidden */
     const uint16_t *cov;
     int             k, cx, cy;
-    const uint8_t  *colour;      /* RGBA8 instead of the brush's colour, or NULL */
+    const uint8_t  *colour;      /* in fmt, instead of the brush's colour, or NULL */
     bool            own_colour;  /* laid out like out[], not like cov[] */
     const uint8_t  *sel;         /* A8 like out[], or NULL for everything */
+    ie_format       fmt;         /* of out[], base[] and colour[]; RGBA8 for a mask */
+    ie_channel      ch;          /* brushes with a mode: of the layer */
 } paint_in;
 void paint_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0, int y0, int x1, int y1);
 

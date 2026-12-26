@@ -25,6 +25,21 @@ On Windows the first pictures are drawn without the graphics card, because its
 driver takes longer to load than the rest of the program. The last lines of the
 list show when the graphics card took over.
 
+## Autosave and recovery
+
+While you have unsaved changes, White Room keeps a recovery copy of them, by
+default every 2 minutes. It is made in the background, and your own files are not
+touched. After a crash or a power cut, the next start offers what was left. You
+can open or delete each copy, or leave it for later under File > Recover unsaved
+work. A recovered picture has its layers, but not its undo history. Copies are
+deleted when you save or choose "Don't save", and unopened ones after 30 days.
+
+Edit > Settings (Ctrl+,) changes how often copies are made, where they are kept
+and for how long, or turns them off. It can also save to the file itself at the
+same times, for pictures whose file type keeps everything. That replaces your
+file without asking, so it is off at first. If another program changes the file
+in the meantime, White Room leaves it alone and keeps a recovery copy instead.
+
 ## What to try
 
 1. Open a photo (PNG, JPEG, WebP, TIFF, PSD, GIF, BMP, TGA, SVG or a raw photo),
@@ -41,19 +56,24 @@ list show when the graphics card took over.
 6. Use a pen tablet if you have one: pressure can drive size and opacity.
 7. Select with the rectangle (R), ellipse (O), lasso (L) or wand (W). Shift adds,
    Ctrl removes. Then paint, fill, move (V), copy and paste. The Select menu can
-   grow, shrink, feather and invert.
+   grow, shrink, feather and invert. Copy in White Room and paste into another
+   program, and the other way round. Image files copied in the file manager
+   paste as layers too. Edit > Settings can keep the clipboard to White Room.
 8. Resize and turn a layer or a selection with Transform (T). Enter applies,
    Esc goes back.
 9. Crop (C), and try Image size, Canvas size and the turns in the Image menu.
-10. Draw a gradient (D), clone from another spot (S, Alt+click sets the spot),
-   and write text (X). Click a text again to change it. The font list shows each
+10. Draw a gradient (D) and write text (X). Click a text again to change it. The font list shows each
    name in its own font. Point at one to see all its characters, and turn the
    mouse wheel with Shift held for the next page.
 11. Add an adjustment layer (curves, levels, hue and others) with Adjust. With a
    selection it starts out limited to that area.
+   Try the blend modes; point at one in the list to read what it does. Clip a
+   layer to the one below with Clip (Ctrl+Alt+G): it then shows only where that
+   layer has pixels. Several layers, adjustments and groups can be clipped to one.
 12. Add a mask and paint: light colours show the layer, dark ones hide it. The M
    in the layer list switches between painting the layer and its mask. Put layers in a group with Ctrl+G.
-13. Save all of that as `.ora` and reopen it.
+13. Save all of that as `.ora` and reopen it. Do it once with 16 bits per
+   channel as well (File > New, or Image > Colour depth).
 14. Try a very large image. The limit is 16384 pixels on a side and 134
    megapixels in total.
 15. AI > Texture maps, Make seamless and Upscale work without any model. For
@@ -71,10 +91,38 @@ list show when the graphics card took over.
    menus to move the window or snap it to a side, double-click it to maximize,
    right-click it for the window menu, and pull the edges to resize. On Windows
    11, pointing at the maximize button should offer the snap layouts.
+19. Try the Filters menu: blur, sharpen, noise, distort and pixelate. The picture
+   shows the result while you move the settings. For filters with a centre, click
+   the picture to place it. Enter applies, Esc goes back, Ctrl+F repeats the last
+   filter. With a selection only that area changes.
+20. Retouch a photo. Heal (J): paint over a spot, a wire or a scratch, a little
+   wider than it is. The red marks turn into texture from nearby when you let go.
+   If it picks the wrong place, undo and Alt+click a better one; Source goes back
+   to automatic. Smudge (M) drags the picture along. Dodge (Y) lightens and burn
+   (N) darkens; choose shadows, midtones or highlights. Clone (S) copies from
+   the place you Alt+click, without fitting it in.
+21. File > Save as / Export: choose PDF. Open the file in a PDF reader and check
+   the page size, the colours and any transparent areas.
 
 ## Materials and shaders
 
 Press F6, or choose View > Material and shader workspace.
+
+The quickest start is **File > Example materials**, or the Examples button in the
+workspace. Each one opens as a new document with a layer for each texture:
+
+| Example | Shows | Try |
+| --- | --- | --- |
+| Brick wall | A normal map beside the bare model | Move "Without the map up to", then tick "Green points down" |
+| Rainy cobblestones | The height channel holds puddles | Paint the height layer darker |
+| Snowy rock | A cover that follows the normals | Make the colour green for moss |
+| Painted metal | Roughness and metallic for paint, rust and steel | Paint black on the metallic layer |
+| Sci-fi panel | Pulses in the emissive channel | Paint your own lights on the emissive layer |
+| Lava | Animated glow | Move Heat and Speed |
+| Leather | Two normal maps in one shader | Zoom in and move "Detail strength" |
+| Woven cloth | Sheen instead of a highlight | Change the sheen colour |
+| Stream | Ripples that follow a flow map | Paint blue on `[texture1]` for foam |
+| Raised tiles | Parallax depth on a flat square | Turn the view, move Depth |
 
 1. Open a texture. It shows on a ball. In the Model tab load a `.glb`, `.gltf`,
    `.fbx` or `.obj` file, or drop one on the window. Drag to turn it, scroll to
@@ -86,7 +134,7 @@ Press F6, or choose View > Material and shader workspace.
    stroke also paints other channels, such as height.
 4. Make a normal map from height, or with AI > Texture maps.
 5. In Bake make ambient occlusion or curvature, or normals from a detailed model.
-6. In Shader pick an example, move its settings and change its code. It compiles
+6. In Shader pick one from the Shaders list, move its settings and change its code. It compiles
    while you type. Open a `.hlsl` file to edit it in another program: the view
    follows each time you save it.
 7. The image examples work on the active layer instead of a model. "Apply to
@@ -122,20 +170,38 @@ File > New offers three, and the Image menu changes an open image.
   zoomed far in. The editor says so; zoom out and try again.
 - An `.iem` file with groups, masks, adjustment layers or text does not open in
   version 0.5.1 or older.
+- An `.iem` file with clipped layers, or blended as sRGB values, does not open in
+  version 0.16.1 or older. Those versions open such `.ora` files, but show them
+  without clipping and with unknown blend modes as Normal.
 - "Turn into infinite canvas" starts a new undo history.
 - On a seamless texture, selections, fills, gradients and clone work across the
   edges. Moved, transformed or pasted pixels and text are cut off there.
-- No filters such as blur or sharpen yet.
+- A filter changes the pixels of one layer. It does not stay editable
+  afterwards, but it can be undone.
+- On an infinite canvas a filter works on the selection, or without one on what
+  is in view, as you see it at the current zoom.
+- On a seamless texture, spin blur, zoom blur and the polar filter do not join up at
+  the edges.
+- Large spin and zoom blurs, wide smoothing and noise reduction take some
+  seconds on a big photo. The part in view is worked out first.
 - Text runs left to right, one glyph per character. Arabic, Indic scripts and
   ligatures are not shaped, and a character missing from the font has no
   replacement from another font. If the font of a text is not installed, editing
   it uses another one.
 - Turning, stretching or painting on a text needs pixels: the editor turns it
   into pixels or asks you to.
-- Clone reads the active layer only.
-- Copy and paste work inside the editor, not with other programs.
+- Clone and heal read the active layer only.
+- Heal copies from one place for each piece of a stroke. Where lines or patterns
+  must meet, choose the place yourself. Very large strokes take some seconds.
+- On an infinite canvas heal and smudge work on the picture as you see it: finer
+  detail under the brush becomes as coarse as the view.
+- On Linux and macOS, what you copied can be pasted elsewhere only while White
+  Room is open. On Windows it stays after you quit. On Linux with X11, a
+  picture that takes more than about 16 MB as a PNG does not reach other programs.
+- Programs that cannot paste PNG get the picture on white, without transparency.
+  Other programs always get 8 bits per channel.
 - While you transform a layer, it is shown on top of the layers above it. The
-  applied result is in the right order.
+  applied result is in the right order. Layers clipped to it are hidden meanwhile.
 - Selections are not saved in the project file.
 - The AI tools need a canvas with a size.
 - The connections to OpenAI, Google and Stability AI were tested against a
@@ -151,23 +217,29 @@ File > New offers three, and the Image menu changes an open image.
 - The 3D view shows textures at up to 4096 pixels a side. Exports are full size.
 - Turning or mirroring a normal map layer moves its pixels, but does not turn
   the directions stored in them.
-- Texture export writes 8-bit PNG or uncompressed KTX2, no EXR.
+- Texture export writes PNG with the depth of the image, or uncompressed KTX2 with
+  8 bits. No EXR.
 - A shader that takes very long can make the graphics driver stop. The editor
   then offers to start the 3D view again.
 - A0 at 300 DPI is larger than an image can be. Use 200 DPI, or a smaller paper.
 - Most printers leave a few millimetres blank at the edges, so an image that
   fills the paper loses its rim at actual size. Fit to page keeps all of it.
 - One image prints on one page: no posters over several sheets.
+- PDF export writes one flat page, and PDF files cannot be opened.
 - On Linux and macOS printing uses CUPS. The preview does not know the blank
   edges of the printer.
-- 8 bits per channel. Colour profiles and photo metadata are dropped on save.
+- 8 or 16 bits per channel, not 32. In 16-bit images, layer masks, selections, brush
+  colours, the picture on the screen, AI results, shader results and textures baked
+  from a model still have 8 bits.
+- Colour profiles and photo metadata are dropped on save.
 - Saving a large image blocks the window for some seconds.
 - Layer names outside Latin scripts show as question marks, but save correctly.
-- There is no autosave.
-- Colours mix in linear light, so half-transparent paint looks lighter than in
-  editors that mix in sRGB.
-- Other programs open the `.ora` files, but ignore masks, adjustment layers and
-  editable text (the text shows as pixels).
+- Layers of new images are blended as sRGB values, as in most editors. Projects
+  from version 0.16.1 or older keep linear light, where see-through layers look
+  lighter. Image > Blend layers in switches between the two. Brush strokes within
+  one layer always mix in linear light.
+- Other programs open the `.ora` files, but ignore masks, clipping, adjustment
+  layers and editable text (the text shows as pixels).
 - Unknown blend modes in projects from other programs are shown as Normal.
   Saving then asks for a new file name.
 - Two layers cannot be merged when their blend modes would change the picture.

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* The editing tools beyond brush, eraser and fill: selections, move,
- * transform, crop, gradient, clone and text, with their menus and panels.
+ * transform, crop, gradient, text, clone, heal, smudge, dodge and burn, with their menus and panels.
  * main.cpp owns the document and the window and calls in here. */
 #ifndef APP_EDIT_TOOLS_H
 #define APP_EDIT_TOOLS_H
@@ -11,7 +11,9 @@
 #include "ie/ie_edit.h"
 
 enum EditTool { ED_NONE = -1, ED_RECT, ED_ELLIPSE, ED_LASSO, ED_WAND, ED_MOVE, ED_TRANSFORM, ED_CROP,
-                ED_GRADIENT, ED_CLONE, ED_TEXT, ED_TOOL_COUNT };
+                ED_GRADIENT, ED_TEXT, ED_CLONE, ED_HEAL, ED_SMUDGE, ED_DODGE, ED_BURN, ED_TOOL_COUNT };
+/* Tools that paint strokes with the brush's size. */
+static inline bool ed_strokes(EditTool t) { return t >= ED_CLONE && t <= ED_BURN; }
 
 /* What the tools share with the rest of the app. Kept current by main.cpp. */
 struct EdHost {
@@ -60,6 +62,10 @@ void    ed_edit_menu(Editor *e);          /* items for the Edit menu */
 void    ed_layer_menu(Editor *e);         /* items for the Layer menu */
 void    ed_image_menu(Editor *e);         /* items for the Image menu */
 void    ed_select_menu(Editor *e);        /* the Select menu */
+void    ed_filter_menu(Editor *e);        /* the Filters menu */
+/* The window of a filter covers this point, or all clicks belong to a filter. */
+bool    ed_covers(float x, float y);
+bool    ed_wants_clicks(void);
 void    ed_options(Editor *e);            /* the active tool's settings */
 void    ed_layer_panel(Editor *e);        /* adjustment settings and buttons above the layer list */
 /* Before and after a row of the layer list. */

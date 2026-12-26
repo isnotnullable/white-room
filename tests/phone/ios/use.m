@@ -57,21 +57,21 @@
     [NSThread sleepForTimeInterval:3];
 
     [self tap:45 :97];                         /* Menu */
-    [self tap:351 :147];                       /* View */
+    [self tap:360 :149];                       /* View */
     [self shot:@"menu" after:1];
-    [self tap:170 :468];                       /* Material and shader workspace */
+    [self tap:170 :466];                       /* Material and shader workspace */
     [self shot:@"model" after:15];
     [self alive:@"the 3D view"];
     [self tap:45 :97];
-    [self tap:351 :147];
-    [self tap:170 :468];
+    [self tap:360 :149];
+    [self tap:170 :466];
 
     [self tap:45 :97];
-    [self tap:44 :147];                        /* File */
+    [self tap:34 :149];                        /* File */
     [self shot:@"file" after:1];
-    [self tap:120 :334];                       /* Save as / Export */
+    [self tap:110 :401];                       /* Save as / Export */
     [self shot:@"save" after:1];
-    [self tap:201 :514];                       /* Export a copy */
+    [self tap:201 :526];                       /* Export a copy */
     [self shot:@"export" after:5];
     [self alive:@"exporting"];
 }

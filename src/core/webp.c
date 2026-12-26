@@ -50,7 +50,7 @@ bool webp_decode(const uint8_t *data, size_t len, fmt_image *im, fmt_err e) {
         fmt_note(im, "Only the first picture of the animation was opened.");
     } else ok = WebPDecodeRGBAInto(data, len, im->px, bytes, f.width * 4) != NULL;
     if (!ok) { free(im->px); im->px = NULL; return fmt_fail(e, "The WebP image is damaged."); }
-    im->px = io_orient(im->px, &im->w, &im->h, orientation);
+    im->px = io_orient(im->px, im->fmt, &im->w, &im->h, orientation);
     return im->px || fmt_fail(e, "Out of memory.");
 }
 

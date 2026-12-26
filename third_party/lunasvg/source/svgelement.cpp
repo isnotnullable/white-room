@@ -436,7 +436,10 @@ std::unique_ptr<SVGNode> SVGElement::clone(bool deep) const
 {
     auto element = SVGElement::create(document(), m_id);
     element->setAttributes(m_attributes);
-    if(deep) { cloneChildren(element.get()); }
+    // Changed for White Room: the children of a <use> are the copy it made of
+    // its target. The clone makes its own when it is built, so copying them
+    // too would double the drawing at every level of nesting.
+    if(deep && m_id != ElementID::Use) { cloneChildren(element.get()); }
     return element;
 }
 

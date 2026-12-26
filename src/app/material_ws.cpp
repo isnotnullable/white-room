@@ -5,6 +5,7 @@
 #include "bake_job.h"
 #include "edit_tools.h"
 #include "files.h"
+#include "ie/ie_examples.h"
 #include "ie/ie_export.h"
 #include "ie/ie_mesh.h"
 #include "ie/ie_shader.h"
@@ -152,7 +153,8 @@ static void reset_camera(matws *m) {
         m->centre[i] = (m->mesh->hi[i] + m->mesh->lo[i]) * 0.5f;
     }
     size = SDL_max(SDL_sqrtf(size), 1e-4f);
-    m->yaw = 0.6f; m->pitch = 0.35f;
+    const bool flat = m->mesh && m->mesh->hi[1] - m->mesh->lo[1] < size * 0.02f;
+    m->yaw = 0.6f; m->pitch = flat ? 0.8f : 0.35f;       /* look down on what lies flat */
     m->dist = size * 1.25f;
     m->redraw = true;
 }
@@ -254,6 +256,50 @@ void matws_document_changed(matws *m, const ie_doc *d) {
     m->scene.hidden_parts = 0;
     m->image_dirty = m->redraw = true;
     if (ie_doc_attachment_count(d) > 0) m->open = true;
+}
+
+/* ---- examples ---- */
+
+static const char *library_shader(const char *name) {
+    for (int i = 0; i < shader_library_count; i++) if (!SDL_strcmp(shader_library[i].name, name)) return shader_library[i].text;
+    return shader_library[0].text;
+}
+
+ie_doc *matws_example(matws *m, int i) {
+    const ie_example *e = ie_example_at(i);
+    ie_doc *d = ie_example_new(i);
+    if (!d) return NULL;
+    ie_doc_set_srgb_blending(d, true);   /* like every new image */
+    ie_doc_mark_saved(d);
+    const char *text = library_shader(e->shader);
+    char shape[32];
+    SDL_snprintf(shape, sizeof shape, "shape:%s", ie_shape_name(e->shape));
+    if (!ie_doc_load_attachment(d, KEY_MODEL, shape, SDL_strlen(shape)) || !ie_doc_load_attachment(d, KEY_SHADER, text, SDL_strlen(text)) ||
+        (e->values && !ie_doc_load_attachment(d, KEY_VALUES, e->values, SDL_strlen(e->values)))) { ie_doc_free(d); return NULL; }
+    /* Show it the way it is meant to look. */
+    m->playing = SDL_strstr(text, "Time") != NULL;
+    m->scene.view = R3D_VIEW_SHADED;
+    m->scene.repeat = 1;
+    m->scene.height_strength = 0;
+    m->scene.wireframe = m->scene.cutout = false;
+    if (m->layout == 0) m->layout = 1;
+    m->tab = 2;                          /* the shader and its settings */
+    return d;
+}
+
+int matws_example_menu(void) {
+    int chosen = -1;
+    for (int i = 0; i < ie_example_count(); i++) {
+        const ie_example *e = ie_example_at(i);
+        if (ImGui::MenuItem(e->name)) chosen = i;
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && ImGui::BeginTooltip()) {
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22);
+            ImGui::TextUnformatted(e->about);
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
+        }
+    }
+    return chosen;
 }
 
 /* ---- model ---- */
@@ -520,15 +566,16 @@ static void export_now(matws *m, const matws_host *h, bool replace) {
         for (int i = 0; i < n; i++) { export_paths(m, h, i, f, path, sizeof path); if (app_file_exists(path)) m->replace_count++; }
         if (m->replace_count) { m->ask_replace = true; return; }
     }
-    uint8_t *px = (uint8_t *)SDL_malloc((size_t)w * (size_t)ht * 4);
+    const ie_format fmt = m->ktx2 ? IE_FMT_RGBA8 : ie_doc_format(h->doc);
+    uint8_t *px = (uint8_t *)SDL_malloc((size_t)w * (size_t)ht * ie_format_bpp(fmt));
     bool ok = px != NULL;
     for (int i = 0; ok && i < n; i++) {
         ie_buf b;
         SDL_zero(b);
         export_paths(m, h, i, f, path, sizeof path);
         const bool normal = SDL_strcasecmp(f[i].suffix, "_normal") == 0;
-        ok = ie_export_pixels(h->doc, (ie_export_preset)m->preset, f[i].suffix, px) &&
-             (m->ktx2 ? ie_write_ktx2(px, w, ht, f[i].colour, normal, &b) : ie_write_png(px, w, ht, &b)) &&
+        ok = ie_export_pixels_px(h->doc, (ie_export_preset)m->preset, f[i].suffix, fmt, px) &&
+             (m->ktx2 ? ie_write_ktx2(px, w, ht, f[i].colour, normal, &b) : ie_write_png_px(fmt, px, w, ht, &b)) &&
              app_write_file(path, b.data, b.len, err, sizeof err);
         ie_buf_free(&b);
     }
@@ -688,7 +735,7 @@ void matws_before_stroke(matws *m, ie_doc *d) {
     ie_doc_stroke_also(d, t, n);
 }
 
-/* A layer's own pixels as a dense image, or one channel's composite. */
+/* A layer's own pixels as a dense image with 8 bits per channel, or one channel's composite. */
 static uint8_t *source_pixels(const ie_doc *d, int layer) {
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     uint8_t *px = (uint8_t *)SDL_calloc((size_t)w * (size_t)h, 4);
@@ -699,27 +746,29 @@ static uint8_t *source_pixels(const ie_doc *d, int layer) {
             if (!t) continue;
             const int cw = SDL_min(IE_TILE_SIZE, w - tx * IE_TILE_SIZE), ch = SDL_min(IE_TILE_SIZE, h - ty * IE_TILE_SIZE);
             for (int y = 0; y < ch; y++)
-                SDL_memcpy(px + ((size_t)(ty * IE_TILE_SIZE + y) * (size_t)w + (size_t)(tx * IE_TILE_SIZE)) * 4,
-                           (const uint8_t *)ie_tile_data(t) + (size_t)y * IE_TILE_SIZE * 4, (size_t)cw * 4);
+                ie_rgba_convert(IE_FMT_RGBA8, px + ((size_t)(ty * IE_TILE_SIZE + y) * (size_t)w + (size_t)(tx * IE_TILE_SIZE)) * 4, ie_tile_format(t),
+                                (const uint8_t *)ie_tile_data(t) + (size_t)y * IE_TILE_SIZE * ie_format_bpp(ie_tile_format(t)), (size_t)cw);
         }
     return px;
 }
 
-static void add_pixels(matws *m, const matws_host *h, ie_channel ch, const char *plain, const uint8_t *px) {
+static void add_pixels(matws *m, const matws_host *h, ie_channel ch, const char *plain, ie_format fmt, const void *px) {
     char name[IE_LAYER_NAME_MAX];
     (void)m;
     channel_name(name, sizeof name, h->doc, group_for_new(h->doc), ch, plain);
-    if (ie_doc_add_image_layer(h->doc, name, 0, 0, ie_doc_width(h->doc), ie_doc_height(h->doc), px)) say(h, "Added the layer \"%s\"", name);
+    if (ie_doc_add_image_layer_px(h->doc, name, 0, 0, ie_doc_width(h->doc), ie_doc_height(h->doc), fmt, px)) say(h, "Added the layer \"%s\"", name);
     else h->error(h->user, "The layer could not be added (layer limit or memory).");
 }
 
 static void make_normals(matws *m, const matws_host *h) {
     const ie_channel from = ie_material_has_channel(h->doc, IE_CH_HEIGHT) ? IE_CH_HEIGHT : IE_CH_COLOUR;
     const int w = ie_doc_width(h->doc), ht = ie_doc_height(h->doc);
-    uint8_t *in = (uint8_t *)SDL_malloc((size_t)w * (size_t)ht * 4), *out = (uint8_t *)SDL_malloc((size_t)w * (size_t)ht * 4);
-    if (in && out && ie_material_flatten(h->doc, from, in)) {
-        ie_bake_normal_from_height(in, w, ht, m->normal_strength, m->normal_wrap, out);
-        add_pixels(m, h, IE_CH_NORMAL, from == IE_CH_HEIGHT ? "From height" : "From colour", out);
+    const ie_format fmt = ie_doc_format(h->doc);
+    const size_t size = (size_t)w * (size_t)ht * ie_format_bpp(fmt);
+    void *in = SDL_malloc(size), *out = SDL_malloc(size);
+    if (in && out && ie_material_flatten_px(h->doc, from, fmt, in)) {
+        ie_bake_normal_from_height_px(fmt, in, w, ht, m->normal_strength, m->normal_wrap, out);
+        add_pixels(m, h, IE_CH_NORMAL, from == IE_CH_HEIGHT ? "From height" : "From colour", fmt, out);
         m->scene.height_strength = 0;                    /* or the relief would count twice */
     } else h->error(h->user, "Out of memory.");
     SDL_free(in); SDL_free(out);
@@ -929,7 +978,7 @@ static void apply_image(matws *m, const matws_host *h) {
     ie_shader_constants(m->shader, c);
     if (!out) h->error(h->user, "Out of memory.");
     else if (!r3d_run_image(m->r, m->program, src, w, ht, ie_channel_is_colour(ch), (float)m->time, c, out)) h->error(h->user, SDL_GetError());
-    else add_pixels(m, h, ch, "Shader result", out);
+    else add_pixels(m, h, ch, "Shader result", IE_FMT_RGBA8, out);
     SDL_free(src); SDL_free(out);
 }
 
@@ -1157,7 +1206,7 @@ static const char HELP[] =
 static void tab_shader(matws *m, const matws_host *h) {
     const float em = ImGui::GetFontSize();
     ImGui::SetNextItemWidth(em * 9);
-    if (ImGui::BeginCombo("##examples", "Examples")) {
+    if (ImGui::BeginCombo("##examples", "Shaders")) {
         for (int i = 0; i < shader_library_count; i++) {
             char label[64];
             SDL_strlcpy(label, shader_library[i].name, sizeof label);
@@ -1249,7 +1298,7 @@ static void finish_bake(matws *m, const matws_host *h) {
     static const char *const NAME[3] = { "Baked normals", "Baked occlusion", "Curvature" };
     if (!m->bake || bake_job_progress(m->bake) < 1 || ie_doc_in_stroke(h->doc) || ie_doc_lifted(h->doc) || h->busy) return;
     const int k = m->bake_kind;
-    add_pixels(m, h, TO[k], NAME[k], bake_job_result(m->bake));
+    add_pixels(m, h, TO[k], NAME[k], IE_FMT_RGBA8, bake_job_result(m->bake));
     bake_job_free(m->bake);
     m->bake = NULL;
 }
@@ -1352,6 +1401,17 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + SDL_roundf(ImGui::GetFontSize() * 0.2f));
             ImGui::Checkbox("Paint on model", &m->paint_mode);
             ImGui::SetItemTooltip("Left button paints with the current brush on the active layer.\nRight button or Alt turns the view, middle button moves it, the wheel zooms, Shift moves the light.");
+            ImGui::SameLine(0, ImGui::GetFontSize());
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + SDL_roundf(ImGui::GetFontSize() * 0.2f));
+            ImGui::BeginDisabled(ie_doc_in_stroke(h->doc) || h->busy);
+            if (ImGui::Button("Examples")) ImGui::OpenPopup("examples");
+            ImGui::SetItemTooltip("Ready-made materials with a normal map, roughness and so on, to look at and change");
+            if (ImGui::BeginPopup("examples")) {
+                const int i = matws_example_menu();
+                if (i >= 0) h->example(h->user, i);
+                ImGui::EndPopup();
+            }
+            ImGui::EndDisabled();
             const float left = ImGui::GetContentRegionAvail().y;
             const ImVec2 view(SDL_max(1.0f, ImGui::GetContentRegionAvail().x), SDL_max(ImGui::GetFontSize() * 8, left * 0.52f));
             if (ImGui::BeginChild("viewport", view, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) viewport(m, h, view);

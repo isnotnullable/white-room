@@ -101,6 +101,33 @@ void ie_channel_from_f32(ie_channel ch, uint8_t *dst, const float *src, size_t n
     }
 }
 
+void ie_channel_load(ie_channel ch, ie_format fmt, float *dst, const void *src, size_t n) {
+    if (fmt != IE_FMT_RGBA16) { ie_channel_to_f32(ch, dst, (const uint8_t *)src, n); return; }
+    const uint16_t *s = (const uint16_t *)src;
+    const float *lin = ie_channel_is_colour(ch) ? ie_srgb16_to_linear_table() : NULL;
+    for (size_t i = 0; i < n; i++, dst += 4, s += 4) {
+        const float a = (float)s[3] / 65535.0f;
+        for (int c = 0; c < 3; c++) dst[c] = (lin ? lin[s[c]] : (float)s[c] / 65535.0f) * a;
+        dst[3] = a;
+    }
+}
+
+void ie_channel_store(ie_channel ch, ie_format fmt, void *dst, const float *src, size_t n) {
+    if (fmt != IE_FMT_RGBA16) { ie_channel_from_f32(ch, (uint8_t *)dst, src, n); return; }
+    uint16_t *o = (uint16_t *)dst;
+    const bool colour = ie_channel_is_colour(ch);
+    for (size_t i = 0; i < n; i++, o += 4, src += 4) {
+        const float a = src[3] < 1.0f ? src[3] : 1.0f;
+        const uint16_t oa = a > 0.0f ? (uint16_t)(a * 65535.0f + 0.5f) : 0;
+        if (!oa) { memset(o, 0, 8); continue; }
+        for (int c = 0; c < 3; c++) {
+            const float v = src[c] / src[3];
+            o[c] = colour ? ie_linear_to_srgb16(v) : (uint16_t)((v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f) * 65535.0f + 0.5f);
+        }
+        o[3] = oa;
+    }
+}
+
 /* ---- textures ---- */
 
 struct ie_material {
@@ -128,9 +155,9 @@ bool ie_material_has_channel(const ie_doc *d, ie_channel ch) {
 
 /* One document tile of one channel, over the channel's default. The colour
  * channel keeps its transparency, which shaders can use for cut-outs. */
-static void flatten_tile(ie_doc *d, ie_channel ch, int tx, int ty, uint8_t *out) {
-    if (!d->list.count || !doc_compose(d, 0, d->list.count, ie_key(0, tx, ty), true, ch, ch != IE_CH_COLOUR, out))
-        memset(out, 0, IE_TILE_PIXELS * 4);
+static void flatten_tile(ie_doc *d, ie_channel ch, int tx, int ty, ie_format fmt, void *out) {
+    if (!d->list.count || !doc_compose(d, 0, d->list.count, ie_key(0, tx, ty), true, ch, ch != IE_CH_COLOUR, fmt, out))
+        memset(out, 0, IE_TILE_PIXELS * ie_format_bpp(fmt));
 }
 
 ie_material *ie_material_new(const ie_doc *d, int max_side) {
@@ -227,7 +254,7 @@ bool ie_material_update(ie_material *m, ie_doc *d, int max_tiles) {
         if (!tile && !(tile = (uint8_t *)malloc(IE_TILE_PIXELS * 4))) { more = true; break; }
         for (int c = 0; c < IE_CH_COUNT; c++) {
             if (!m->present[c]) continue;
-            flatten_tile(d, (ie_channel)c, tx, ty, tile);
+            flatten_tile(d, (ie_channel)c, tx, ty, IE_FMT_RGBA8, tile);
             put_tile(m, (ie_channel)c, tx, ty, tile);
         }
         m->seen[at] = v;
@@ -244,18 +271,21 @@ bool ie_material_take_dirty(ie_material *m, ie_channel ch, ie_mat_rect *r) {
     return true;
 }
 
-bool ie_material_flatten(ie_doc *d, ie_channel ch, uint8_t *rgba) {
-    uint8_t *tile = (uint8_t *)malloc(IE_TILE_PIXELS * 4);
+bool ie_material_flatten(ie_doc *d, ie_channel ch, uint8_t *rgba) { return ie_material_flatten_px(d, ch, IE_FMT_RGBA8, rgba); }
+
+bool ie_material_flatten_px(ie_doc *d, ie_channel ch, ie_format fmt, void *px) {
+    const size_t bpp = ie_format_bpp(fmt);
+    uint8_t *tile = (uint8_t *)malloc(IE_TILE_PIXELS * bpp);
     if (!tile) return false;
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     for (int ty = 0; ty * IE_TILE_SIZE < h; ty++) {
         for (int tx = 0; tx * IE_TILE_SIZE < w; tx++) {
-            flatten_tile(d, ch, tx, ty, tile);
+            flatten_tile(d, ch, tx, ty, fmt, tile);
             const int ox = tx * IE_TILE_SIZE, oy = ty * IE_TILE_SIZE;
             const int cw = w - ox < IE_TILE_SIZE ? w - ox : IE_TILE_SIZE;
             for (int y = 0; y < IE_TILE_SIZE && oy + y < h; y++)
-                memcpy(rgba + ((size_t)(oy + y) * (size_t)w + (size_t)ox) * 4,
-                       tile + (size_t)y * IE_TILE_SIZE * 4, (size_t)cw * 4);
+                memcpy((uint8_t *)px + ((size_t)(oy + y) * (size_t)w + (size_t)ox) * bpp,
+                       tile + (size_t)y * IE_TILE_SIZE * bpp, (size_t)cw * bpp);
         }
     }
     free(tile);

@@ -11,6 +11,7 @@
 #include "ie/ie_export.h"
 #include "formats.h"
 #include "infinite_io.h"
+#include "deflate.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -90,6 +91,7 @@ ie_file_kind ie_io_kind_from_path(const char *path) {
     if (ext_is(dot, "webp")) return IE_FILE_WEBP;
     if (ext_is(dot, "tif") || ext_is(dot, "tiff")) return IE_FILE_TIFF;
     if (ext_is(dot, "gif")) return IE_FILE_GIF;
+    if (ext_is(dot, "pdf")) return IE_FILE_PDF;
     return IE_FILE_UNKNOWN;
 }
 
@@ -150,20 +152,21 @@ static double flat_dpi(const uint8_t *d, size_t n) {
 
 /* Returns a new upright image, the input when nothing needs doing, or NULL when
  * memory runs out. Takes over src. */
-uint8_t *io_orient(uint8_t *src, int *w, int *h, int o) {
+uint8_t *io_orient(uint8_t *src, ie_format fmt, int *w, int *h, int o) {
     if (o <= 1) return src;
+    const size_t bpp = ie_format_bpp(fmt);
     const int sw = *w, sh = *h;
     const bool turn = o >= 5;
     const int dw = turn ? sh : sw, dh = turn ? sw : sh;
-    uint8_t *dst = (uint8_t *)malloc((size_t)dw * (size_t)dh * 4);
+    uint8_t *dst = (uint8_t *)malloc((size_t)dw * (size_t)dh * bpp);
     if (!dst) { stbi_image_free(src); return NULL; }
     for (int y = 0; y < dh; y++) {
         for (int x = 0; x < dw; x++) {
             int sx = turn ? y : x, sy = turn ? x : y;
             if (o == 2 || o == 3 || o == 7 || o == 8) sx = sw - 1 - sx;
             if (o == 3 || o == 4 || o == 6 || o == 7) sy = sh - 1 - sy;
-            memcpy(dst + ((size_t)y * (size_t)dw + (size_t)x) * 4,
-                   src + ((size_t)sy * (size_t)sw + (size_t)sx) * 4, 4);
+            memcpy(dst + ((size_t)y * (size_t)dw + (size_t)x) * bpp,
+                   src + ((size_t)sy * (size_t)sw + (size_t)sx) * bpp, bpp);
         }
     }
     stbi_image_free(src);
@@ -171,10 +174,9 @@ uint8_t *io_orient(uint8_t *src, int *w, int *h, int o) {
     return dst;
 }
 
-/* PNG features that an 8-bit sRGB document drops. */
+/* PNG features that an sRGB document drops. */
 static bool png_simplified(const uint8_t *d, size_t n) {
     if (n < 33 || memcmp(d, "\x89PNG\r\n\x1a\n", 8) != 0) return false;
-    if (d[24] == 16) return true;
     for (size_t p = 8; n - p >= 12;) {
         const size_t len = (size_t)d[p] << 24 | (size_t)d[p + 1] << 16 | (size_t)d[p + 2] << 8 | d[p + 3];
         const char *t = (const char *)d + p + 4;
@@ -185,7 +187,8 @@ static bool png_simplified(const uint8_t *d, size_t n) {
     return false;
 }
 
-static uint8_t *decode_flat(const uint8_t *data, size_t len, int *w, int *h, char *err, size_t errlen) {
+/* *fmt says what the pixels are; without it they are RGBA8. */
+static uint8_t *decode_flat(const uint8_t *data, size_t len, ie_format *fmt, int *w, int *h, char *err, size_t errlen) {
     int comp = 0;
     if (len > INT_MAX) { set_err(err, errlen, "The file is too large."); return NULL; }
     if (!stbi_info_from_memory(data, (int)len, w, h, &comp)) {
@@ -202,13 +205,15 @@ static uint8_t *decode_flat(const uint8_t *data, size_t len, int *w, int *h, cha
     /* No format here packs this many pixels into a byte, so the file is cut
      * short or lying. Do not allocate a gigabyte for it. */
     if ((size_t)*w * (size_t)*h / 20000 > len) { set_err(err, errlen, "The image is damaged: most of it is missing."); return NULL; }
-    uint8_t *px = stbi_load_from_memory(data, (int)len, w, h, &comp, 4);
+    const bool deep = fmt && stbi_is_16_bit_from_memory(data, (int)len);
+    if (fmt) *fmt = deep ? IE_FMT_RGBA16 : IE_FMT_RGBA8;
+    uint8_t *px = deep ? (uint8_t *)stbi_load_16_from_memory(data, (int)len, w, h, &comp, 4) : stbi_load_from_memory(data, (int)len, w, h, &comp, 4);
     if (!px) {
         const char *why = stbi_failure_reason();
         set_err(err, errlen, "The image is damaged or not supported (%s).", why ? why : "unknown");
         return NULL;
     }
-    px = io_orient(px, w, h, io_jpeg_orientation(data, len));
+    px = io_orient(px, deep ? IE_FMT_RGBA16 : IE_FMT_RGBA8, w, h, io_jpeg_orientation(data, len));
     if (!px) set_err(err, errlen, "Out of memory.");
     return px;
 }
@@ -222,14 +227,15 @@ static bool decode_image(const uint8_t *data, size_t len, fmt_image *im, char *e
         ie_doc *d = psd_decode(data, len, NULL, &im->simplified, im->note, sizeof im->note, e);
         if (!d) return false;
         im->w = ie_doc_width(d); im->h = ie_doc_height(d);
-        im->px = (uint8_t *)malloc((size_t)im->w * (size_t)im->h * 4);
-        const bool ok = im->px && ie_doc_flatten(d, im->px);
+        im->fmt = ie_doc_format(d);
+        im->px = (uint8_t *)malloc((size_t)im->w * (size_t)im->h * ie_format_bpp(im->fmt));
+        const bool ok = im->px && ie_doc_flatten_px(d, im->fmt, im->px);
         ie_doc_free(d);
         if (!ok) { free(im->px); im->px = NULL; set_err(err, errlen, "Out of memory."); }
         return ok;
     }
     im->simplified = png_simplified(data, len);
-    im->px = decode_flat(data, len, &im->w, &im->h, err, errlen);
+    im->px = decode_flat(data, len, &im->fmt, &im->w, &im->h, err, errlen);
     im->dpi = flat_dpi(data, len);
     return im->px != NULL;
 }
@@ -374,7 +380,7 @@ typedef struct tag {
     double dpi;
     bool visible, closing, selfclosing;
     /* Our own attributes, see encode_ora. */
-    bool wrap, pass_through, has_adjust, has_text, mask_off, local_only;
+    bool deep, wrap, pass_through, has_adjust, has_text, mask_off, local_only, clip, srgb_blending, own;
     const char *recipe, *recipe_end;     /* still escaped */
     char mask[64];
     long mask_x, mask_y;
@@ -502,6 +508,10 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
         else if (KEY("opacity")) t->opacity = (float)parse_num(num);
         else if (KEY("iem:recipe")) { t->recipe = v; t->recipe_end = p; }
         else if (KEY("iem:local-only")) t->local_only = num[0] == '1';
+        else if (KEY("xmlns:iem")) t->own = true;
+        else if (KEY("iem:clip")) t->clip = num[0] == '1';
+        else if (KEY("iem:blending")) t->srgb_blending = !strcmp(num, "srgb");
+        else if (KEY("iem:depth")) t->deep = !strcmp(num, "16");
         else if (KEY("iem:wrap")) t->wrap = num[0] == '1';
         else if (KEY("xres")) t->dpi = parse_num(num);
         else if (KEY("w")) t->w = clamp_long(parse_num(num));
@@ -531,7 +541,13 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
 }
 
 static const char *const OPS[IE_BLEND_COUNT] = {
-    "svg:src-over", "svg:multiply", "svg:screen", "svg:overlay", "svg:darken", "svg:lighten"
+    "svg:src-over", "svg:multiply", "svg:screen", "svg:overlay", "svg:darken", "svg:lighten",
+    "svg:color-dodge", "svg:color-burn", "svg:hard-light", "svg:soft-light", "svg:difference", "svg:exclusion",
+    "svg:hue", "svg:saturation", "svg:color", "svg:luminosity",
+    /* OpenRaster names none of these but Add, its "plus"; Exclusion is named like the rest of its family. */
+    "iem:dissolve", "iem:linear-burn", "svg:plus", "iem:darker-colour", "iem:lighter-colour", "iem:vivid-light",
+    "iem:linear-light", "iem:pin-light", "iem:hard-mix", "iem:subtract", "iem:divide",
+    "iem:soft-darken", "iem:soft-lighten", "iem:exposure", "iem:contrast", "iem:shade", "iem:tint", "iem:tone"
 };
 
 /* ---- OpenRaster ---- */
@@ -544,7 +560,7 @@ static bool load_mask(ie_doc *d, const uint8_t *data, size_t len, const tag *t, 
     int w = 0, h = 0;
     uint8_t *png = zip_read(data, len, t->mask, &pn);
     if (!png) { set_err(err, errlen, "The project file is damaged: the mask of layer \"%.64s\" is missing.", t->label); return false; }
-    uint8_t *px = decode_flat(png, pn, &w, &h, err, errlen);
+    uint8_t *px = decode_flat(png, pn, NULL, &w, &h, err, errlen);
     free(png);
     if (!px) return false;
     const size_t n = (size_t)w * (size_t)h;
@@ -579,9 +595,11 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         if (!strcmp(t.name, "image") && !t.closing && !d) {
             if (!ie_doc_size_ok(t.w, t.h)) { set_err(err, errlen, "The project's canvas size, %ld x %ld, is not supported.", t.w, t.h); goto fail; }
             d = ie_doc_new((int)t.w, (int)t.h);
-            if (!d || !ie_doc_set_wrap(d, t.wrap)) { set_err(err, errlen, "Out of memory."); goto fail; }
+            if (!d || !ie_doc_set_wrap(d, t.wrap) || (t.deep && !ie_doc_load_format(d, IE_FMT_RGBA16))) { set_err(err, errlen, "Out of memory."); goto fail; }
             ie_doc_set_local_only(d, t.local_only);
             ie_doc_set_dpi(d, t.dpi);
+            /* Other programs blend plain sRGB values; so did not ours before it said so. */
+            ie_doc_set_srgb_blending(d, t.srgb_blending || !t.own);
         } else if (!strcmp(t.name, "stack")) {
             if (t.closing) { if (depth > 0) depth--; continue; }
             if (depth > 0) {                                 /* a group; the outermost stack is the image */
@@ -618,6 +636,7 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         props.visible = t.visible;
         props.pass_through = is_group && t.pass_through;
         props.mask_off = t.mask_off;
+        props.clip = t.clip;
         props.adjust = t.adjust;
         bool known = t.op[0] == 0;
         for (int b = 0; b < IE_BLEND_COUNT; b++) if (!strcmp(t.op, OPS[b])) { props.blend = (ie_blend)b; known = true; }
@@ -625,17 +644,20 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         const long x = t.x + refs[i].x, y = t.y + refs[i].y;
         int w = 0, h = 0;
         uint8_t *px = NULL;
+        ie_format fmt = IE_FMT_RGBA8;
         if (kind == IE_LAYER_RASTER) {
             size_t pn = 0;
             uint8_t *png = zip_read(data, len, t.src, &pn);
             if (!png) { set_err(err, errlen, "The project file is damaged: layer \"%.64s\" is missing.", t.label); goto fail; }
-            px = decode_flat(png, pn, &w, &h, err, errlen);
+            px = decode_flat(png, pn, &fmt, &w, &h, err, errlen);
             if (png_simplified(png, pn)) *simplified = true;
             free(png);
             if (!px) goto fail;
             if (labs(x) > IE_DOC_MAX_SIDE * 4 || labs(y) > IE_DOC_MAX_SIDE * 4) { *simplified = true; w = h = 0; }   /* nowhere near */
         }
-        const bool ok = ie_doc_load_entry(d, kind, refs[i].depth, &props, (int)x, (int)y, w, h, px) &&
+        /* Other programs do not say it for the whole. */
+        const bool ok = (fmt == IE_FMT_RGBA8 || ie_doc_load_format(d, fmt)) &&
+                        ie_doc_load_entry_px(d, kind, refs[i].depth, &props, (int)x, (int)y, w, h, fmt, px) &&
                         (!t.has_text || ie_doc_load_text(d, &t.text));
         stbi_image_free(px);
         if (!ok) { set_err(err, errlen, "Out of memory."); goto fail; }
@@ -659,12 +681,16 @@ fail:
     return NULL;
 }
 
+static const char NO_PDF[] = "PDF files can be exported, but not opened.";
+static bool is_pdf(const uint8_t *data, size_t len) { return len >= 5 && !memcmp(data, "%PDF-", 5); }
+
 ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bool *simplified, char *err, size_t errlen) {
     bool unused;
     if (!simplified) simplified = &unused;
     *simplified = false;
     if (len >= 4 && rd32(data) == 0x04034b50) return decode_ora(data, len, simplified, err, errlen);
     if (iem_is(data, len)) return iem_decode(data, len, simplified, err, errlen);
+    if (is_pdf(data, len)) { set_err(err, errlen, NO_PDF); return NULL; }
     fmt_image im;
     memset(&im, 0, sizeof im);
     ie_doc *d = NULL;
@@ -677,12 +703,13 @@ ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bo
         snprintf(p.name, sizeof p.name, "%s", layer_name && layer_name[0] ? layer_name : "Background");
         p.opacity = 1.0f; p.visible = true;
         d = ie_doc_new(im.w, im.h);
-        if (!d || !ie_doc_load_layer(d, &p, 0, 0, im.w, im.h, im.px)) {
+        if (!d || !ie_doc_load_format(d, im.fmt) || !ie_doc_load_entry_px(d, IE_LAYER_RASTER, 0, &p, 0, 0, im.w, im.h, im.fmt, im.px)) {
             ie_doc_free(d);
             d = NULL;
             set_err(err, errlen, "Out of memory.");
         } else {
             ie_doc_set_dpi(d, im.dpi);
+            ie_doc_set_srgb_blending(d, true);
             ie_doc_mark_saved(d);
         }
         free(im.px);
@@ -691,28 +718,103 @@ ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bo
     return d;
 }
 
+/* Frees the pixels. */
+static bool place(ie_doc *d, fmt_image *im, const char *layer_name, char *err, size_t errlen) {
+    int x = (ie_doc_width(d) - im->w) / 2, y = (ie_doc_height(d) - im->h) / 2;
+    if (ie_doc_mode(d) == IE_CANVAS_INFINITE) {
+        const ie_view *v = ie_doc_view(d);
+        x = (int)floor(v->x + (v->w / v->zoom - im->w) * 0.5);
+        y = (int)floor(v->y + (v->h / v->zoom - im->h) * 0.5);
+    }
+    const bool ok = ie_doc_add_image_layer_px(d, layer_name, x, y, im->w, im->h, im->fmt, im->px);
+    free(im->px);
+    if (!ok) set_err(err, errlen, "The layer could not be added (layer limit or memory).");
+    else set_err(err, errlen, "%s", im->note);
+    return ok;
+}
+
 bool ie_io_import_layer(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name, char *err, size_t errlen) {
     if ((len >= 4 && rd32(data) == 0x04034b50) || iem_is(data, len)) {
         set_err(err, errlen, "Projects cannot be imported as a layer yet. Open it instead.");
         return false;
     }
+    if (is_pdf(data, len)) { set_err(err, errlen, NO_PDF); return false; }
     fmt_image im;
     memset(&im, 0, sizeof im);
-    if (!decode_image(data, len, &im, err, errlen)) return false;
-    int x = (ie_doc_width(d) - im.w) / 2, y = (ie_doc_height(d) - im.h) / 2;
-    if (ie_doc_mode(d) == IE_CANVAS_INFINITE) {
-        const ie_view *v = ie_doc_view(d);
-        x = (int)floor(v->x + (v->w / v->zoom - im.w) * 0.5);
-        y = (int)floor(v->y + (v->h / v->zoom - im.h) * 0.5);
-    }
-    const bool ok = ie_doc_add_image_layer(d, layer_name, x, y, im.w, im.h, im.px);
-    free(im.px);
-    if (!ok) set_err(err, errlen, "The layer could not be added (layer limit or memory).");
-    else set_err(err, errlen, "%s", im.note);
-    return ok;
+    return decode_image(data, len, &im, err, errlen) && place(d, &im, layer_name, err, errlen);
+}
+
+bool ie_io_import_dib(ie_doc *d, const uint8_t *data, size_t len, const char *layer_name, char *err, size_t errlen) {
+    const fmt_err e = { err, errlen };
+    fmt_image im;
+    memset(&im, 0, sizeof im);
+    return dib_decode(data, len, &im, e) && place(d, &im, layer_name, err, errlen);
 }
 
 /* ---- encoding ---- */
+
+static void png_chunk(ie_buf *b, const char *type, const uint8_t *data, size_t n) {
+    const size_t at = b->len;
+    uint8_t v[4];
+    for (int i = 0; i < 4; i++) v[i] = (uint8_t)(n >> (24 - 8 * i));
+    ie_buf_append(b, v, 4);
+    ie_buf_append(b, type, 4);
+    ie_buf_append(b, data, n);
+    if (b->failed) return;
+    const uint32_t crc = ie_io_crc32(b->data + at + 4, n + 4);
+    for (int i = 0; i < 4; i++) v[i] = (uint8_t)(crc >> (24 - 8 * i));
+    ie_buf_append(b, v, 4);
+}
+
+/* What stb does not write. Each row gets the filter whose bytes are smallest,
+ * as the PNG specification suggests. */
+static bool encode_png16(const uint16_t *px, int w, int h, ie_buf *out) {
+    const size_t line = (size_t)w * 8, total = (line + 1) * (size_t)h;
+    if (total > INT_MAX) return false;
+    uint8_t *z = NULL, *all = (uint8_t *)malloc(total), *row = (uint8_t *)calloc(2, line + 8), *tryout = (uint8_t *)malloc(line);
+    int zn = 0;
+    bool ok = all && row && tryout;
+    /* Two rows, each with a clear pixel before it. */
+    uint8_t *cur = row + 8, *up = ok ? row + line + 16 : NULL;
+    for (int y = 0; ok && y < h; y++) {
+        uint8_t *best = all + (size_t)y * (line + 1);
+        uint64_t least = UINT64_MAX;
+        for (size_t i = 0; i < (size_t)w * 4; i++) { const uint16_t v = px[(size_t)y * (size_t)w * 4 + i]; cur[i * 2] = (uint8_t)(v >> 8); cur[i * 2 + 1] = (uint8_t)v; }
+        for (int f = 0; f < 5; f++) {
+            uint64_t sum = 0;
+            const uint8_t *a = cur - 8, *c = up - 8;
+            switch (f) {
+            case 0: memcpy(tryout, cur, line); break;
+            case 1: for (size_t i = 0; i < line; i++) tryout[i] = (uint8_t)(cur[i] - a[i]); break;
+            case 2: for (size_t i = 0; i < line; i++) tryout[i] = (uint8_t)(cur[i] - up[i]); break;
+            case 3: for (size_t i = 0; i < line; i++) tryout[i] = (uint8_t)(cur[i] - ((a[i] + up[i]) >> 1)); break;
+            default:
+                for (size_t i = 0; i < line; i++) {
+                    const int pa = abs(up[i] - c[i]), pb = abs(a[i] - c[i]), pc = abs(a[i] + up[i] - 2 * c[i]);
+                    tryout[i] = (uint8_t)(cur[i] - (pa <= pb && pa <= pc ? a[i] : pb <= pc ? up[i] : c[i]));
+                }
+                break;
+            }
+            for (size_t i = 0; i < line; i++) sum += tryout[i] < 128 ? tryout[i] : 256u - tryout[i];
+            if (sum >= least) continue;
+            least = sum;
+            best[0] = (uint8_t)f;
+            memcpy(best + 1, tryout, line);
+        }
+        uint8_t *t = cur; cur = up; up = t;
+    }
+    if (ok) z = ie_zlib_compress(all, (int)total, &zn, 8);
+    free(all); free(row); free(tryout);
+    if (!z) return false;
+    uint8_t head[13] = { (uint8_t)(w >> 24), (uint8_t)(w >> 16), (uint8_t)(w >> 8), (uint8_t)w,
+                         (uint8_t)(h >> 24), (uint8_t)(h >> 16), (uint8_t)(h >> 8), (uint8_t)h, 16, 6, 0, 0, 0 };
+    ie_buf_append(out, "\x89PNG\r\n\x1a\n", 8);
+    png_chunk(out, "IHDR", head, sizeof head);
+    png_chunk(out, "IDAT", z, (size_t)zn);
+    png_chunk(out, "IEND", NULL, 0);
+    free(z);
+    return !out->failed;
+}
 
 static bool encode_png(const uint8_t *px, int w, int h, ie_buf *out) {
     return stbi_write_png_to_func(stb_sink, out, w, h, 4, px, w * 4) && !out->failed;
@@ -743,6 +845,10 @@ static bool add_dpi(ie_buf *b, ie_file_kind kind, double dpi) {
 }
 
 bool ie_write_png(const uint8_t *px, int w, int h, ie_buf *out) { return encode_png(px, w, h, out); }
+
+bool ie_write_png_px(ie_format fmt, const void *px, int w, int h, ie_buf *out) {
+    return fmt == IE_FMT_RGBA16 ? encode_png16((const uint16_t *)px, w, h, out) : encode_png((const uint8_t *)px, w, h, out);
+}
 
 static void xml_escape(ie_buf *b, const char *s) {
     for (; *s; s++) {
@@ -775,10 +881,13 @@ static bool part_empty(const ie_tile_store *s, const bounds *b, int from, bool r
     for (int64_t i = row ? b->x0 : b->y0; i < (row ? b->x1 : b->y1); i++) {
         const ie_tile *t = ie_tile_store_get(s, row ? ie_key(0, i, last) : ie_key(0, last, i));
         if (!t) continue;
-        const uint8_t *p = (const uint8_t *)ie_tile_data(t) + bpp - 1;
+        const uint8_t *p = (const uint8_t *)ie_tile_data(t);
         for (int y = row ? start : 0; y < IE_TILE_SIZE; y++)
             for (int x = row ? 0 : start; x < IE_TILE_SIZE; x++)
-                if (p[((size_t)y * IE_TILE_SIZE + (size_t)x) * bpp]) return false;
+                {
+                const uint8_t *a = p + ((size_t)y * IE_TILE_SIZE + (size_t)x + 1) * bpp;     /* the end of its alpha */
+                if (a[-1] || (bpp == 8 && a[-2])) return false;
+            }
     }
     return true;
 }
@@ -789,11 +898,12 @@ static bool row_empty(const ie_tile_store *s, const bounds *b, int y) { return p
  * outside the canvas are included as long as the whole stays a legal image. */
 uint8_t *io_store_pixels(const ie_doc *d, const ie_tile_store *s, int *x, int *y, int *w, int *h) {
     const bool mask = ie_tile_store_format(s) == IE_FMT_A8;
+    const size_t bpp = mask ? 4 : ie_format_bpp(ie_tile_store_format(s));
     bounds b = { INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN };
     ie_tile_store_foreach(s, bounds_visit, &b);
     if (b.x0 >= b.x1) {
         *x = *y = 0; *w = *h = 1;
-        uint8_t *one = (uint8_t *)calloc(1, 4);
+        uint8_t *one = (uint8_t *)calloc(1, bpp);
         if (one && mask) memset(one, 255, 4);
         return one;
     }
@@ -810,7 +920,7 @@ uint8_t *io_store_pixels(const ie_doc *d, const ie_tile_store *s, int *x, int *y
     }
     *x = (int)x0; *y = (int)y0;
     *w = (int)(x1 - x0); *h = (int)(y1 - y0);
-    uint8_t *px = (uint8_t *)calloc((size_t)*w * (size_t)*h, 4);
+    uint8_t *px = (uint8_t *)calloc((size_t)*w * (size_t)*h, bpp);
     if (!px) return NULL;
     for (int64_t ty = ie_floordiv(y0, IE_TILE_SIZE); ty * IE_TILE_SIZE < y1; ty++) {
         for (int64_t tx = ie_floordiv(x0, IE_TILE_SIZE); tx * IE_TILE_SIZE < x1; tx++) {
@@ -821,8 +931,8 @@ uint8_t *io_store_pixels(const ie_doc *d, const ie_tile_store *s, int *x, int *y
             const int cw = *w - ox < IE_TILE_SIZE ? (int)(*w - ox) : IE_TILE_SIZE;
             const int ch = *h - oy < IE_TILE_SIZE ? (int)(*h - oy) : IE_TILE_SIZE;
             for (int r = sy; r < ch; r++) {
-                uint8_t *o = px + ((size_t)(oy + r) * (size_t)*w + (size_t)(ox + sx)) * 4;
-                if (!mask) { memcpy(o, (const uint8_t *)ie_tile_data(t) + ((size_t)r * IE_TILE_SIZE + (size_t)sx) * 4, (size_t)(cw - sx) * 4); continue; }
+                uint8_t *o = px + ((size_t)(oy + r) * (size_t)*w + (size_t)(ox + sx)) * bpp;
+                if (!mask) { memcpy(o, (const uint8_t *)ie_tile_data(t) + ((size_t)r * IE_TILE_SIZE + (size_t)sx) * bpp, (size_t)(cw - sx) * bpp); continue; }
                 const uint8_t *m = t ? (const uint8_t *)ie_tile_data(t) + (size_t)r * IE_TILE_SIZE : NULL;
                 for (int c = sx; c < cw; c++, o += 4) { o[0] = o[1] = o[2] = (uint8_t)(255 - (m ? m[c] : 0)); o[3] = 255; }
             }
@@ -876,6 +986,7 @@ static void own_attributes(ie_buf *b, const ie_doc *d, int i) {
     const ie_text *t = ie_doc_text(d, i);
     const char *recipe = ie_doc_layer_recipe(d, i);
     char s[96];
+    if (p->clip) buf_str(b, " iem:clip=\"1\"");
     if (recipe) { buf_str(b, " iem:recipe=\""); xml_escape(b, recipe); buf_str(b, "\""); }
     if (ie_doc_layer_kind(d, i) == IE_LAYER_ADJUST) {
         const ie_adjust *a = &p->adjust;
@@ -900,7 +1011,8 @@ static void own_attributes(ie_buf *b, const ie_doc *d, int i) {
     }
 }
 
-/* Takes over `flat` and frees it before the layers, to keep the peak low. */
+/* Takes over `flat` and frees it before the layers, to keep the peak low. NULL:
+ * leave the pictures of the whole out. */
 static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     zip_out z;
@@ -913,8 +1025,8 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     bool ok = true;
     /* The specification wants this entry first and stored. */
     zip_add(&z, "mimetype", (const uint8_t *)"image/openraster", 16);
-    if ((ok = encode_png(flat, w, h, &png))) zip_add(&z, "mergedimage.png", png.data, png.len);
-    if (ok) {
+    if (flat && (ok = encode_png(flat, w, h, &png))) zip_add(&z, "mergedimage.png", png.data, png.len);
+    if (flat && ok) {
         int tw, th;
         uint8_t *t = thumbnail(flat, w, h, &tw, &th);
         png.len = 0;
@@ -925,8 +1037,10 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     char res[64] = "";                     /* whole numbers, says OpenRaster */
     const int dpi = (int)lrint(ie_doc_dpi(d));
     if (dpi > 0) snprintf(res, sizeof res, " xres=\"%d\" yres=\"%d\"", dpi, dpi);
-    snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" xmlns:iem=\"urn:img-edit-modern:1\" w=\"%d\" h=\"%d\"%s%s%s>\n <stack>\n", w, h, res,
-             ie_doc_mode(d) == IE_CANVAS_WRAP ? " iem:wrap=\"1\"" : "", ie_doc_local_only(d) ? " iem:local-only=\"1\"" : "");
+    snprintf(line, sizeof line, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" xmlns:iem=\"urn:img-edit-modern:1\" w=\"%d\" h=\"%d\"%s%s%s%s%s>\n <stack>\n", w, h, res,
+             ie_doc_mode(d) == IE_CANVAS_WRAP ? " iem:wrap=\"1\"" : "", ie_doc_local_only(d) ? " iem:local-only=\"1\"" : "",
+             ie_doc_srgb_blending(d) ? " iem:blending=\"srgb\"" : "",
+             ie_doc_format(d) == IE_FMT_RGBA16 ? " iem:depth=\"16\"" : "");
     buf_str(&xml, line);
     int depth = 0;
     for (int i = ie_doc_layer_count(d) - 1; ok && i >= 0; i--) {
@@ -940,7 +1054,7 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
             int lx, ly, lw, lh;
             uint8_t *px = io_store_pixels(d, ie_doc_layer_store(d, i), &lx, &ly, &lw, &lh);
             png.len = 0;
-            ok = px && encode_png(px, lw, lh, &png);
+            ok = px && ie_write_png_px(ie_doc_format(d), px, lw, lh, &png);
             free(px);
             if (!ok) break;
             snprintf(file, sizeof file, "data/layer%d.png", i);
@@ -985,6 +1099,13 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     return ok;
 }
 
+bool ie_io_encode_copy(ie_doc *d, ie_buf *out, char *err, size_t errlen) {
+    if (ie_doc_mode(d) == IE_CANVAS_INFINITE) return ie_io_encode(d, IE_FILE_IEM, out, NULL, err, errlen);
+    if (encode_ora(d, NULL, out)) return true;
+    set_err(err, errlen, "Out of memory, or the image is too large for a project file.");
+    return false;
+}
+
 bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, char *err, size_t errlen) {
     if ((ie_doc_mode(d) == IE_CANVAS_INFINITE) != (kind == IE_FILE_IEM)) {
         set_err(err, errlen, kind == IE_FILE_IEM ? "Only infinite canvases are saved as .iem. Use .ora for this image."
@@ -998,17 +1119,19 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
     }
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     const size_t n = (size_t)w * (size_t)h;
-    uint8_t *px = (uint8_t *)malloc(n * 4);
+    const bool deep = ie_doc_format(d) == IE_FMT_RGBA16, room = kind == IE_FILE_PNG || kind == IE_FILE_TIFF || kind == IE_FILE_PSD;
+    const ie_format fmt = deep && room ? IE_FMT_RGBA16 : IE_FMT_RGBA8;
+    uint8_t *px = (uint8_t *)malloc(n * ie_format_bpp(fmt));
     /* The preview inside a project always shows the colour channel. */
     const ie_channel shown = ie_doc_view_channel(d);
     if (kind == IE_FILE_ORA || kind == IE_FILE_PSD) ie_doc_set_view_channel(d, IE_CH_COLOUR);
-    const bool flat = px && ie_doc_flatten(d, px);
+    const bool flat = px && ie_doc_flatten_px(d, fmt, px);
     ie_doc_set_view_channel(d, shown);
     if (!flat) { free(px); set_err(err, errlen, "Out of memory."); return false; }
-    bool ok = false, whole = kind == IE_FILE_ORA || ie_doc_is_flat(d);
+    bool ok = false, whole = kind == IE_FILE_ORA || (ie_doc_is_flat(d) && (room || !deep));
     switch (kind) {
     case IE_FILE_ORA: ok = encode_ora(d, px, out); px = NULL; break;
-    case IE_FILE_PNG: ok = encode_png(px, w, h, out); break;
+    case IE_FILE_PNG: ok = ie_write_png_px(fmt, px, w, h, out); break;
     case IE_FILE_BMP:
     case IE_FILE_JPEG: {
         /* No alpha in these. */
@@ -1020,7 +1143,9 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
     }
     case IE_FILE_TGA: ok = stbi_write_tga_to_func(stb_sink, out, w, h, 4, px); break;
     case IE_FILE_PSD: ok = psd_encode(d, px, out, &whole); break;
-    case IE_FILE_TIFF: ok = tiff_encode(px, w, h, ie_doc_dpi(d), out); break;
+    case IE_FILE_TIFF: ok = tiff_encode(px, fmt, w, h, ie_doc_dpi(d), out); break;
+    /* Never the whole document, because it cannot be opened again. */
+    case IE_FILE_PDF: ok = pdf_encode(px, w, h, ie_doc_dpi(d), out); whole = false; break;
     case IE_FILE_WEBP: {
         const fmt_err e = { err, errlen };
         if (!webp_encode(px, w, h, out, e)) { free(px); return false; }

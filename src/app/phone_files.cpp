@@ -10,7 +10,7 @@ typedef struct entry { char *name; SDL_Time time; } entry;
 
 static struct {
     SDL_Window *win;
-    char    docs[1024], out[1024], keep[2][1100];      /* folders end with a slash */
+    char    docs[1024], out[1024];      /* folders end with a slash */
     Uint32  event;
     bool    want_open, want_save;
     entry  *list;
@@ -41,14 +41,11 @@ void phone_files_init(SDL_Window *win) {
 #endif
     if (!g.docs[0]) SDL_snprintf(g.docs, sizeof g.docs, "%sdocuments/", base);
     SDL_snprintf(g.out, sizeof g.out, "%sexport/", base);
-    SDL_snprintf(g.keep[0], sizeof g.keep[0], "%srecovery.ora", base);
-    SDL_snprintf(g.keep[1], sizeof g.keep[1], "%srecovery.iem", base);
     SDL_CreateDirectory(g.docs);
     SDL_CreateDirectory(g.out);
     SDL_free(pref);
 }
 
-const char *phone_files_recovery(bool endless) { return g.keep[endless]; }
 bool phone_files_is_export(const char *path) { return SDL_strncmp(path, g.out, SDL_strlen(g.out)) == 0; }
 
 bool phone_files_export(const char *path) {

@@ -74,6 +74,46 @@ static void damage(const ie_buf *b) {
     free(copy);
 }
 
+static size_t be(const uint8_t *p, int bytes) {
+    size_t v = 0;
+    for (int i = 0; i < bytes; i++) v = v << 8 | p[i];
+    return v;
+}
+
+/* Opens the file with one number in it set to each end of the number range. */
+static void far_number(const ie_buf *b, size_t at) {
+    static const uint8_t FAR[2][4] = { { 0x80, 0, 0, 0 }, { 0x7F, 0xFF, 0xFF, 0xFF } };
+    uint8_t *copy = malloc(b->len);
+    for (int i = 0; i < 2 && at + 4 <= b->len; i++) {
+        memcpy(copy, b->data, b->len);
+        memcpy(copy + at, FAR[i], 4);
+        ie_doc_free(ie_io_decode(copy, b->len, NULL, NULL, NULL, 0));
+    }
+    free(copy);
+}
+
+/* The corners of every layer and mask in a PSD file, moved far away. Returns
+ * how many layers it found. */
+static int far_corners(const ie_buf *b) {
+    const uint8_t *d = b->data;
+    size_t at = 26;                                 /* the header */
+    at += 4 + be(d + at, 4);                        /* colour table */
+    at += 4 + be(d + at, 4);                        /* resources */
+    at += 4 + 4;                                    /* sizes of the layer section and the layer list */
+    const int count = abs((int16_t)be(d + at, 2));
+    at += 2;
+    for (int layer = 0; layer < count && at + 34 < b->len; layer++) {
+        for (int corner = 0; corner < 4; corner++) far_number(b, at + (size_t)corner * 4);
+        at += 16;
+        at += 2 + 6 * be(d + at, 2);                /* a kind and a size for each channel */
+        at += 4 + 4 + 4;                            /* signature, blend mode, opacity and flags */
+        const size_t extra = be(d + at, 4), mask = be(d + at + 4, 4);
+        if (mask >= 16) for (int corner = 0; corner < 4; corner++) far_number(b, at + 8 + (size_t)corner * 4);
+        at += 4 + extra;
+    }
+    return count;
+}
+
 static void test_flat_round_trips(void) {
     static const ie_file_kind KIND[] = { IE_FILE_TIFF, IE_FILE_WEBP, IE_FILE_PSD, IE_FILE_GIF };
     for (int a = 0; a < 2; a++) for (size_t k = 0; k < 4; k++) {
@@ -159,6 +199,7 @@ static void test_psd_layers(void) {
     }
     ie_doc_free(e);
     damage(&b);
+    CHECK(far_corners(&b) >= ie_doc_layer_count(d));
     b.len = 0;
     /* What a PSD cannot say must not count as saved. */
     CHECK(ie_doc_set_attachment(d, "model.glb", "x", 1, "Model") && ie_io_encode(d, IE_FILE_PSD, &b, &whole, NULL, 0) && !whole);
@@ -185,6 +226,89 @@ static void test_svg(void) {
     for (int i = 0; i < 100000; i++, n += 3) memcpy(deep + n, "<g>", 3);
     CHECK(!ie_io_decode((const uint8_t *)deep, n, NULL, NULL, err, sizeof err));
     free(deep);
+}
+
+#define SVG_OPEN "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"600\" height=\"600\">"
+
+/* A drawing where each part holds `fan` copies of the part before it. */
+static char *svg_chain(int depth, int fan, const char *how, size_t *len) {
+    char *t = malloc(200 + (size_t)depth * (60 + (size_t)fan * 60));
+    size_t n = (size_t)sprintf(t, SVG_OPEN "<defs><g id=\"a0\"><rect width=\"300\" height=\"600\" fill=\"#0000ff\" fill-opacity=\"0.5\"/></g>");
+    for (int i = 1; i <= depth; i++) {
+        n += (size_t)sprintf(t + n, "<g id=\"a%d\">", i);
+        for (int k = 0; k < fan; k++) n += (size_t)sprintf(t + n, how, i - 1);
+        n += (size_t)sprintf(t + n, "</g>");
+    }
+    n += (size_t)sprintf(t + n, "</defs><use xlink:href=\"#a%d\"/></svg>", depth);
+    *len = n;
+    return t;
+}
+
+static void test_svg_limits(void) {
+    char err[200] = "";
+    uint8_t c[4];
+    size_t n = 0;
+
+    /* Parts inside parts: drawn once each, not once more at every level. */
+    char *t = svg_chain(6, 1, "<use xlink:href=\"#a%d\"/>", &n);
+    ie_doc *d = ie_io_decode((const uint8_t *)t, n, NULL, NULL, err, sizeof err);
+    CHECK(d && ie_doc_pick(d, 100, 100, c) && c[2] == 255 && c[3] >= 127 && c[3] <= 128);
+    CHECK(d && ie_doc_pick(d, 400, 100, c) && c[3] == 0);
+    ie_doc_free(d);
+    free(t);
+
+    /* A few kilobytes that ask for a hundred million shapes. */
+    static const char *const HOW[] = {
+        "<use xlink:href=\"#a%d\"/>", "<use href='#a%d'/>", "<use href=\" #a%d\"/>",
+        "<rect width=\"9\" height=\"9\" fill=\"url(#a%d)\"/>", "<rect width=\"9\" height=\"9\" style=\"mask: url( '#a%d' )\"/>" };
+    for (size_t i = 0; i < sizeof HOW / sizeof HOW[0]; i++) {
+        t = svg_chain(27, 2, HOW[i], &n);
+        CHECK(!ie_io_decode((const uint8_t *)t, n, NULL, NULL, err, sizeof err) && strstr(err, "too many times"));
+        free(t);
+    }
+    t = svg_chain(100, 1, "<use xlink:href=\"#a%d\"/>", &n);              /* a long chain is a deep drawing */
+    d = ie_io_decode((const uint8_t *)t, n, NULL, NULL, err, sizeof err);
+    CHECK(d != NULL);
+    ie_doc_free(d);
+    free(t);
+    t = svg_chain(100000, 1, "<use xlink:href=\"#a%d\"/>", &n);
+    CHECK(!ie_io_decode((const uint8_t *)t, n, NULL, NULL, err, sizeof err));
+    free(t);
+    /* Not to be weighed: a name written in code, a part made of itself, and two
+     * parts with one name, of which the second closes a circle. */
+    static const char *const ODD[] = {
+        SVG_OPEN "<g id=\"a\"><rect width=\"9\" height=\"9\"/></g><use href=\"&#35;a\"/></svg>",
+        SVG_OPEN "<g id=\"a\"><use href=\"#b\"/></g><g id=\"b\"><use href=\"#a\"/></g><use href=\"#a\"/></svg>",
+        SVG_OPEN "<g id=\"a\"><rect width=\"9\" height=\"9\"/></g><g id=\"b\"><use href=\"#a\"/></g><g id=\"a\"><use href=\"#b\"/></g></svg>" };
+    for (size_t i = 0; i < sizeof ODD / sizeof ODD[0]; i++)
+        CHECK(!ie_io_decode((const uint8_t *)ODD[i], strlen(ODD[i]), NULL, NULL, err, sizeof err) && strstr(err, "not supported"));
+    /* A hyperlink to the page it is on is no circle. */
+    static const char LINK[] = "<svg id=\"top\" xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"600\"><a href=\"#top\"><rect width=\"9\" height=\"9\"/></a></svg>";
+    d = ie_io_decode((const uint8_t *)LINK, sizeof LINK - 1, NULL, NULL, err, sizeof err);
+    CHECK(d != NULL);
+    ie_doc_free(d);
+
+    /* One gradient for many shapes is ordinary. */
+    t = malloc(400 + 3000 * 80);
+    n = (size_t)sprintf(t, SVG_OPEN "<defs><linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"#f00\"/><stop offset=\"1\" stop-color=\"#00f\"/></linearGradient></defs>");
+    for (int i = 0; i < 3000; i++) n += (size_t)sprintf(t + n, "<rect x=\"%d\" width=\"1\" height=\"600\" fill=\"url(#g)\"/>", i % 600);
+    n += (size_t)sprintf(t + n, "</svg>");
+    d = ie_io_decode((const uint8_t *)t, n, NULL, NULL, err, sizeof err);
+    CHECK(d != NULL);
+    ie_doc_free(d);
+    free(t);
+
+    /* Dashes: fine on a line of ordinary length, refused by the billion. */
+    static const char DASHED[] = SVG_OPEN "<path d=\"M0 300 L600 300\" stroke=\"#000\" stroke-width=\"20\" stroke-dasharray=\"5 5\"/></svg>";
+    d = ie_io_decode((const uint8_t *)DASHED, sizeof DASHED - 1, NULL, NULL, err, sizeof err);
+    CHECK(d && ie_doc_pick(d, 2, 300, c) && c[3] == 255 && ie_doc_pick(d, 7, 300, c) && c[3] == 0);
+    ie_doc_free(d);
+    static const char *const ENDLESS[] = {
+        SVG_OPEN "<path d=\"M0 0 L 1e9 1e9\" stroke=\"#000\" stroke-dasharray=\"0.0001 0.0001\"/></svg>",
+        SVG_OPEN "<line x2=\"900000000\" y2=\"5\" stroke=\"#000\" style=\"stroke-dasharray: .001\"/></svg>",
+        SVG_OPEN "<style>line { stroke-dasharray: 1e-3, 1e-3 }</style><line x2=\"9e8\" y2=\"5\" stroke=\"#000\"/></svg>" };
+    for (size_t i = 0; i < sizeof ENDLESS / sizeof ENDLESS[0]; i++)
+        CHECK(!ie_io_decode((const uint8_t *)ENDLESS[i], strlen(ENDLESS[i]), NULL, NULL, err, sizeof err) && strstr(err, "dashes"));
 }
 
 /* ---- raw photos: a small DNG made here ---- */
@@ -290,11 +414,99 @@ static void test_tiff_kinds(void) {
         1, 18, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 1, 22, 0, 3, 0, 0, 0, 1, 0, 2, 0, 0, 1, 23, 0, 4, 0, 0, 0, 1, 0, 0, 0, 8, 0, 0, 0, 0 };
     bool simplified = false;
     ie_doc *d = ie_io_decode(T, sizeof T, NULL, &simplified, NULL, 0);
-    CHECK(d && simplified);
+    CHECK(d && !simplified && ie_doc_format(d) == IE_FMT_RGBA16);
     static const uint8_t WANT[4] = { 85, 255, 0, 170 };
     uint8_t c[4];
     for (int i = 0; d && i < 4; i++) CHECK(ie_doc_pick(d, i & 1, i >> 1, c) && c[0] == WANT[i]);
     ie_doc_free(d);
+}
+
+static void w32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (i * 8)); }
+
+/* Pictures from the clipboard of Windows. */
+static bool dib_is(const uint8_t *dib, size_t len, const uint8_t *want) {     /* 2 x 2 */
+    char err[200] = "";
+    uint8_t c[4];
+    ie_doc *d = ie_doc_new(2, 2);
+    bool ok = ie_io_import_dib(d, dib, len, "Pasted", err, sizeof err) && ie_doc_layer_count(d) == 1;
+    for (int i = 0; ok && i < 4; i++) {
+        const bool there = ie_doc_pick(d, i & 1, i >> 1, c);
+        ok = want[i * 4 + 3] ? there && !memcmp(c, want + i * 4, 4) : !there || c[3] == 0;
+    }
+    ie_doc_free(d);
+    return ok;
+}
+
+static void test_dib(void) {
+    static const uint8_t OPAQUE[16] = { 255, 0, 0, 255,  0, 255, 0, 255,  0, 0, 255, 255,  255, 255, 255, 255 };
+    static const uint8_t CLEAR[16] = { 255, 0, 0, 255,  0, 255, 0, 128,  0, 0, 0, 0,  255, 255, 255, 255 };
+    uint8_t b[200];
+    char err[200];
+    /* What is written reads back, with odd widths and see-through pixels on white. */
+    uint8_t *px = picture(true, 0), *dib = malloc(ie_dib_size(W, H));
+    ie_dib_write(px, W, H, dib);
+    ie_doc *d = ie_doc_new(W, H);
+    CHECK(ie_io_import_dib(d, dib, ie_dib_size(W, H), "Pasted", err, sizeof err));
+    CHECK(!strcmp(ie_doc_layer(d, 0)->name, "Pasted"));
+    ie_rgba8_on_white(px, W * H);
+    CHECK(differs(d, px) == 0);
+    ie_doc_free(d);
+    /* Every shorter one is refused. */
+    d = ie_doc_new(W, H);
+    for (size_t n = 0; n < ie_dib_size(W, H); n += n < 60 ? 1 : 9973) CHECK(!ie_io_import_dib(d, dib, n, "x", err, sizeof err));
+    CHECK(ie_doc_layer_count(d) == 0);
+    ie_doc_free(d);
+    free(dib);
+    free(px);
+
+    /* 32 bits, bottom row first; the fourth byte has no meaning without a mask. */
+    static const uint32_t PIX[4] = { 0x000000FF, 0x00FFFFFF, 0x00FF0000, 0x0000FF00 };
+    memset(b, 0, sizeof b);
+    w32(b, 40); w32(b + 4, 2); w32(b + 8, 2); b[12] = 1; b[14] = 32;
+    for (int i = 0; i < 4; i++) w32(b + 40 + i * 4, PIX[i]);
+    CHECK(dib_is(b, 56, OPAQUE));
+    /* The same from the top, with three masks after the header. */
+    w32(b + 8, (uint32_t)-2); w32(b + 16, 3);
+    w32(b + 40, 0xFF0000); w32(b + 44, 0xFF00); w32(b + 48, 0xFF);
+    for (int i = 0; i < 4; i++) w32(b + 52 + i * 4, PIX[i ^ 2]);
+    CHECK(dib_is(b, 68, OPAQUE));
+    CHECK(!dib_is(b, 67, OPAQUE));
+
+    /* The long header with an alpha mask; then with the masks repeated after it. */
+    static const uint32_t PIXA[4] = { 0xFFFF0000, 0x8000FF00, 0x00000000, 0xFFFFFFFF };
+    memset(b, 0, sizeof b);
+    w32(b, 124); w32(b + 4, 2); w32(b + 8, (uint32_t)-2); b[12] = 1; b[14] = 32; w32(b + 16, 3);
+    w32(b + 40, 0xFF0000); w32(b + 44, 0xFF00); w32(b + 48, 0xFF); w32(b + 52, 0xFF000000);
+    for (int i = 0; i < 4; i++) w32(b + 124 + i * 4, PIXA[i]);
+    CHECK(dib_is(b, 140, CLEAR));
+    memcpy(b + 124, b + 40, 12);
+    for (int i = 0; i < 4; i++) w32(b + 136 + i * 4, PIXA[i]);
+    CHECK(dib_is(b, 152, CLEAR));
+    /* Alpha that nobody filled in. */
+    for (int i = 0; i < 4; i++) w32(b + 136 + i * 4, PIX[i ^ 2]);
+    CHECK(dib_is(b, 152, OPAQUE));
+
+    /* 16 bits, five for each colour. */
+    memset(b, 0, sizeof b);
+    w32(b, 40); w32(b + 4, 2); w32(b + 8, (uint32_t)-2); b[12] = 1; b[14] = 16;
+    w32(b + 40, 0x03E07C00); w32(b + 44, 0x7FFF001F);
+    CHECK(dib_is(b, 48, OPAQUE));
+    /* A palette of four, four bits a pixel. */
+    memset(b, 0, sizeof b);
+    w32(b, 40); w32(b + 4, 2); w32(b + 8, (uint32_t)-2); b[12] = 1; b[14] = 4; w32(b + 32, 4);
+    for (int i = 0; i < 4; i++) w32(b + 40 + i * 4, PIX[i ^ 2]);
+    b[56] = 0x01; b[60] = 0x23;
+    CHECK(dib_is(b, 64, OPAQUE));
+    /* The oldest header, one bit a pixel. */
+    static const uint8_t OLD[26] = { 12, 0, 0, 0, 2, 0, 2, 0, 1, 0, 1, 0, 0, 0, 255, 255, 255, 255, 0x40, 0, 0, 0, 0x80, 0, 0, 0 };
+    static const uint8_t RED_WHITE[16] = { 255, 255, 255, 255,  255, 0, 0, 255,  255, 0, 0, 255,  255, 255, 255, 255 };
+    CHECK(dib_is(OLD, sizeof OLD, RED_WHITE));
+    /* Sizes and headers that make no sense. */
+    memset(b, 0xFF, sizeof b);
+    CHECK(!dib_is(b, sizeof b, OPAQUE));
+    memset(b, 0, sizeof b);
+    w32(b, 40); w32(b + 4, 0x7FFFFFFF); w32(b + 8, 0x80000000u); b[12] = 1; b[14] = 32;
+    CHECK(!dib_is(b, sizeof b, OPAQUE));
 }
 
 int main(void) {
@@ -304,8 +516,10 @@ int main(void) {
     test_gif_colours();
     test_psd_layers();
     test_svg();
+    test_svg_limits();
     test_raw();
     test_tiff_kinds();
+    test_dib();
     CHECK(ie_tile_live_count() == 0);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

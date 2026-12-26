@@ -5,7 +5,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   set(CMAKE_OSX_DEPLOYMENT_TARGET 15.1 CACHE STRING "Oldest supported iOS")
 endif()
 set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "Oldest supported macOS")
-project(whiteroom VERSION 0.16.1 LANGUAGES C CXX)
+project(whiteroom VERSION 0.17.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
@@ -46,7 +46,10 @@ add_library(ie_core STATIC
   src/core/composite.c
   src/core/coords.c
   src/core/doc.c
+  src/core/effects.c
+  src/core/effects_doc.c
   src/core/paint.c
+  src/core/retouch.c
   src/core/infinite.c
   src/core/infinite_edit.c
   src/core/infinite_io.c
@@ -60,12 +63,15 @@ add_library(ie_core STATIC
   src/core/io.c
   src/core/formats.c
   src/core/ccitt.c
+  src/core/dib.c
   src/core/gif.c
   src/core/ljpeg.c
+  src/core/pdf.c
   src/core/print.c
   src/core/psd.c
   src/core/raw.c
   src/core/svg.cpp
+  src/core/svg_guard.c
   src/core/tiff.c
   src/core/webp.c
   src/core/wheel.c
@@ -75,8 +81,10 @@ add_library(ie_core STATIC
   src/core/mesh_paint.c
   src/core/bake.c
   src/core/shader_src.c
+  src/core/examples.c
   src/core/export.c
-  src/platform/dynlib.c)
+  src/platform/dynlib.c
+  src/platform/lock.c)
 target_include_directories(ie_core PUBLIC include PRIVATE src/core)
 target_compile_options(ie_core PRIVATE ${IE_WARNINGS})
 
@@ -136,10 +144,22 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_edit_tests PRIVATE ie_core)
   target_compile_options(ie_edit_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME editing_tools COMMAND ie_edit_tests)
+  add_executable(ie_blend_tests tests/test_blend.c)
+  target_link_libraries(ie_blend_tests PRIVATE ie_core)
+  target_compile_options(ie_blend_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME blending_and_clipping COMMAND ie_blend_tests)
+  add_executable(ie_retouch_tests tests/test_retouch.c)
+  target_link_libraries(ie_retouch_tests PRIVATE ie_core)
+  target_compile_options(ie_retouch_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME retouching COMMAND ie_retouch_tests)
   add_executable(ie_format_tests tests/test_formats.c)
   target_link_libraries(ie_format_tests PRIVATE ie_core)
   target_compile_options(ie_format_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME image_formats COMMAND ie_format_tests)
+  add_executable(ie_deep_tests tests/test_deep.c)
+  target_link_libraries(ie_deep_tests PRIVATE ie_core)
+  target_compile_options(ie_deep_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME sixteen_bits COMMAND ie_deep_tests)
   add_executable(ie_print_tests tests/test_print.c)
   target_link_libraries(ie_print_tests PRIVATE ie_core)
   target_compile_options(ie_print_tests PRIVATE ${IE_WARNINGS})
@@ -148,8 +168,12 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_wheel_tests PRIVATE ie_core)
   target_compile_options(ie_wheel_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME colour_wheel COMMAND ie_wheel_tests)
+  add_executable(ie_effect_tests tests/test_effects.c)
+  target_link_libraries(ie_effect_tests PRIVATE ie_core)
+  target_compile_options(ie_effect_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME filters COMMAND ie_effect_tests)
   if(MINGW)                                # the SVG reader is C++
-    foreach(t ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_format_tests ie_print_tests ie_wheel_tests ie_ai_tests)
+    foreach(t ie_effect_tests ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_retouch_tests ie_format_tests ie_deep_tests ie_print_tests ie_wheel_tests ie_ai_tests)
       target_link_options(${t} PRIVATE -static)
     endforeach()
   endif()
@@ -235,11 +259,12 @@ if(IE_BUILD_APP)
     else()
       add_executable(whiteroom WIN32)
     endif()
-    target_sources(whiteroom PRIVATE src/app/main.cpp src/app/files.c src/app/canvas.c src/app/gfx.c
+    target_sources(whiteroom PRIVATE src/app/main.cpp src/app/files.c src/app/clipboard.c src/app/canvas.c src/app/gfx.c
       src/app/colour_panel.cpp src/app/theme.cpp src/app/titlebar.cpp
-      src/app/edit_tools.cpp src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
+      src/app/edit_tools.cpp src/app/effects_ui.cpp src/app/effect_job.c src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
-      src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c src/app/touch.c)
+      src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c src/app/touch.c
+      src/app/settings.c src/app/settings_ui.cpp src/app/autosave.c)
     target_compile_options(whiteroom PRIVATE ${IE_WARNINGS})
     target_compile_definitions(whiteroom PRIVATE IE_VERSION="${PROJECT_VERSION}-alpha")
     if(IE_MOBILE)
@@ -247,6 +272,16 @@ if(IE_BUILD_APP)
     endif()
     target_link_libraries(whiteroom PRIVATE ie_core ie_infer ie_yyjson ie_render3d ie_imgui SDL3::SDL3)
     add_dependencies(whiteroom ${IE_PROVIDER_TARGETS})
+    if(IE_BUILD_TESTS)
+      add_executable(ie_autosave_tests tests/test_autosave.c src/app/autosave.c src/app/settings.c src/app/files.c)
+      target_include_directories(ie_autosave_tests PRIVATE src/app)
+      target_link_libraries(ie_autosave_tests PRIVATE ie_core ie_yyjson SDL3::SDL3)
+      target_compile_options(ie_autosave_tests PRIVATE ${IE_WARNINGS})
+      if(MINGW)
+        target_link_options(ie_autosave_tests PRIVATE -static)
+      endif()
+      add_test(NAME autosave COMMAND $<TARGET_FILE:ie_autosave_tests>)
+    endif()
     if(WIN32)
       set_target_properties(whiteroom PROPERTIES OUTPUT_NAME WhiteRoom)
       target_sources(whiteroom PRIVATE src/app/whiteroom.rc)

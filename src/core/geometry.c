@@ -26,12 +26,13 @@ static void bounds_visit(ie_tile_key k, const ie_tile *t, void *user) {
     bounds_ctx *c = (bounds_ctx *)user;
     const int64_t ox = k.tx * IE_TILE_SIZE, oy = k.ty * IE_TILE_SIZE;
     if (ox >= c->r.x0 && oy >= c->r.y0 && ox + IE_TILE_SIZE <= c->r.x1 && oy + IE_TILE_SIZE <= c->r.y1) return;
-    const uint8_t *p = (const uint8_t *)ie_tile_data(t) + (c->bpp - 1);
-    for (int y = 0; y < IE_TILE_SIZE; y++, p += IE_TILE_SIZE * c->bpp) {
+    const size_t bpp = c->bpp;
+    const uint8_t *p = (const uint8_t *)ie_tile_data(t);
+    for (int y = 0; y < IE_TILE_SIZE; y++, p += IE_TILE_SIZE * bpp) {
         int a = 0, b = IE_TILE_SIZE;
-        while (a < b && !p[(size_t)a * c->bpp]) a++;
+        while (a < b && !px_filled(p + (size_t)a * bpp, bpp)) a++;
         if (a == b) continue;
-        while (!p[(size_t)(b - 1) * c->bpp]) b--;
+        while (!px_filled(p + (size_t)(b - 1) * bpp, bpp)) b--;
         if (ox + a < c->r.x0) c->r.x0 = ox + a;
         if (ox + b > c->r.x1) c->r.x1 = ox + b;
         if (oy + y < c->r.y0) c->r.y0 = oy + y;
@@ -53,7 +54,8 @@ bool doc_px_outside(const ie_doc *d, const layer_px *p) {
 
 /* n pixels from (x0, y) as floats, repeating the edge of `box` outside it. */
 static void fetch(const ie_tile_store *s, const doc_rect *box, int64_t x0, int64_t y, int n, float *out) {
-    const bool a8 = ie_tile_store_format(s) == IE_FMT_A8;
+    const ie_format fmt = ie_tile_store_format(s);
+    const bool a8 = fmt == IE_FMT_A8;
     const float *lin = ie_srgb8_to_linear_table();
     if (y < box->y0) y = box->y0;
     if (y >= box->y1) y = box->y1 - 1;
@@ -70,6 +72,7 @@ static void fetch(const ie_tile_store *s, const doc_rect *box, int64_t x0, int64
         const size_t p = row + (size_t)(x - tx * IE_TILE_SIZE);
         if (a8) { out[i] = t ? (float)t[p] / 255.0f : 0.0f; continue; }
         float *o = out + i * 4;
+        if (t && fmt == IE_FMT_RGBA16) { ie_channel_load(IE_CH_COLOUR, fmt, o, t + p * 8, 1); continue; }
         if (!t || !t[p * 4 + 3]) { o[0] = o[1] = o[2] = o[3] = 0; continue; }
         const float a = (float)t[p * 4 + 3] / 255.0f;
         o[0] = lin[t[p * 4]] * a; o[1] = lin[t[p * 4 + 1]] * a; o[2] = lin[t[p * 4 + 2]] * a; o[3] = a;
@@ -78,8 +81,10 @@ static void fetch(const ie_tile_store *s, const doc_rect *box, int64_t x0, int64
 
 /* Write one finished tile, unless it is empty. `k` is a coverage factor per pixel. */
 static bool put_tile(layer_px *out, int64_t tx, int64_t ty, const float *px, const float *k) {
-    const bool a8 = ie_tile_store_format(out->store) == IE_FMT_A8;
-    ie_tile *t = ie_tile_new(a8 ? IE_FMT_A8 : IE_FMT_RGBA8);
+    const ie_format fmt = ie_tile_store_format(out->store);
+    const bool a8 = fmt == IE_FMT_A8;
+    const size_t bpp = ie_format_bpp(fmt);
+    ie_tile *t = ie_tile_new(fmt);
     if (!t) return false;
     uint8_t *o = (uint8_t *)(uintptr_t)ie_tile_data(t);
     bool any = false;
@@ -99,9 +104,9 @@ static bool put_tile(layer_px *out, int64_t tx, int64_t ty, const float *px, con
             v[c] = (q < 0 ? 0 : q > a ? a : q) * k[i];
         }
         v[3] = a * k[i];
-        ie_f32_to_rgba8(o + i * 4, v, 1);
-        if (!o[i * 4 + 3]) memset(o + i * 4, 0, 3);
-        any |= o[i * 4 + 3] != 0;
+        uint8_t *to = o + (size_t)i * bpp;
+        ie_channel_store(IE_CH_COLOUR, fmt, to, v, 1);
+        if (px_filled(to, bpp)) any = true; else memset(to, 0, bpp);
     }
     if (!any) { ie_tile_unref(t); return true; }
     ie_tile_unref(ie_tile_store_swap(out->store, ie_key(0, tx, ty), t));
@@ -491,13 +496,13 @@ static bool partial(const ie_doc *d) {               /* move selected pixels onl
 typedef struct split { const ie_doc *d; ie_tile_store *in, *rest; bool ok; } split;
 
 static bool scaled_tile(ie_tile_store *s, ie_tile_key k, const uint8_t *p, const uint8_t *sel, bool inv) {
-    uint8_t *o = NULL;
-    for (int i = 0; i < IE_TILE_PIXELS; i++) {
-        const unsigned w = sel ? sel[i] : 0, a = (p[i * 4 + 3] * (inv ? 255 - w : w) + 127) / 255;
-        if (!a) continue;
+    uint8_t *o = NULL, one[8];
+    const size_t bpp = ie_format_bpp(ie_tile_store_format(s));
+    for (size_t i = 0; i < IE_TILE_PIXELS; i++) {
+        const unsigned w = sel ? sel[i] : 0;
+        if (!px_scaled(bpp, one, p + i * bpp, inv ? 255 - w : w)) continue;
         if (!o && !(o = (uint8_t *)ie_tile_store_write(s, k))) return false;
-        memcpy(o + i * 4, p + i * 4, 3);
-        o[i * 4 + 3] = (uint8_t)a;
+        memcpy(o + i * bpp, one, bpp);
     }
     return true;
 }
@@ -515,7 +520,7 @@ static void split_visit(ie_tile_key k, const ie_tile *t, void *user) {
 
 /* Selected pixels of px, and what stays behind (rest may be NULL). */
 static layer_px *selected_px(const ie_doc *d, const layer_px *px, layer_px **rest) {
-    layer_px *in = doc_px_new(IE_FMT_RGBA8), *out = rest ? doc_px_new(IE_FMT_RGBA8) : NULL;
+    layer_px *in = doc_px_new(d->fmt), *out = rest ? doc_px_new(d->fmt) : NULL;
     if (in && (!rest || out)) {
         split s = { d, in->store, out ? out->store : NULL, true };
         ie_tile_store_foreach(px->store, split_visit, &s);
@@ -537,17 +542,7 @@ static void over_visit(ie_tile_key k, const ie_tile *t, void *user) {
     }
     uint8_t *o = (uint8_t *)ie_tile_store_write(c->base, k);
     if (!o) { c->ok = false; return; }
-    const uint8_t *s = (const uint8_t *)ie_tile_data(t);
-    for (int i = 0; i < IE_TILE_PIXELS; i++) {
-        const uint8_t a = s[i * 4 + 3];
-        if (!a) continue;
-        if (a == 255 || !o[i * 4 + 3]) { memcpy(o + i * 4, s + i * 4, 4); continue; }
-        float x[4], y[4];
-        ie_rgba8_to_f32(x, o + i * 4, 1);
-        ie_rgba8_to_f32(y, s + i * 4, 1);
-        ie_composite_span(x, y, 1, IE_BLEND_NORMAL, 1.0f);
-        ie_f32_to_rgba8(o + i * 4, x, 1);
-    }
+    px_over(ie_tile_format(t), o, (const uint8_t *)ie_tile_data(t), IE_TILE_PIXELS);
 }
 
 /* Like the smooth filters, but for the selection: it must stay on the canvas. */
@@ -749,7 +744,7 @@ static uint8_t *lift_infinite(ie_doc *d, const int b[4], int max_side, int *w, i
         for (int64_t tx = ie_floordiv(x0, IE_TILE_SIZE); ok && tx * IE_TILE_SIZE < x0 + *w; tx++) {
             const int32_t n = space_step(d->space, node, tx, ty);
             if (n < 0) { ok = false; break; }
-            if (!doc_compose(d, d->lift_lo, d->lift_hi + 1, space_key(d->space, n), false, IE_CH_COLOUR, false, tile)) continue;
+            if (!doc_compose(d, d->lift_lo, d->lift_hi + 1, space_key(d->space, n), false, IE_CH_COLOUR, false, IE_FMT_RGBA8, tile)) continue;
             const uint8_t *sel = d->lift_sel ? space_tile(d, d->sel, n, sb) : NULL;
             if (d->lift_sel && !sel && !d->sel->outside) continue;
             for (int y = 0; y < IE_TILE_SIZE; y++) for (int x = 0; x < IE_TILE_SIZE; x++) {
@@ -782,7 +777,7 @@ uint8_t *ie_doc_lift_image(ie_doc *d, int max_side, int *w, int *h, int *k) {
     for (int64_t ty = ie_floordiv(y0, IE_TILE_SIZE); ty * IE_TILE_SIZE < y1; ty++) {
         for (int64_t tx = ie_floordiv(x0, IE_TILE_SIZE); tx * IE_TILE_SIZE < x1; tx++) {
             const ie_tile_key key = ie_key(0, tx, ty);
-            if (!doc_compose(d, d->lift_lo, d->lift_hi + 1, key, false, d->channel, false, tile)) continue;
+            if (!doc_compose(d, d->lift_lo, d->lift_hi + 1, key, false, d->channel, false, IE_FMT_RGBA8, tile)) continue;
             const uint8_t *sel = d->lift_sel ? doc_sel_tile(d, tx, ty) : NULL;
             if (d->lift_sel && !sel) continue;
             const int64_t ox = tx * IE_TILE_SIZE - x0, oy = ty * IE_TILE_SIZE - y0;
