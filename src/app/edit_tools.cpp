@@ -14,74 +14,72 @@
 enum Drag { DRAG_NONE, DRAG_SHAPE, DRAG_LASSO, DRAG_MOVE, DRAG_HANDLE, DRAG_ROTATE, DRAG_LINE, DRAG_CROP, DRAG_CENTRE };
 enum Ask { ASK_NONE, ASK_IMAGE_SIZE, ASK_CANVAS_SIZE, ASK_GROW, ASK_SHRINK, ASK_FEATHER };
 
-struct Vec {
-    double x, y;
-};
+struct Vec { double x, y; };
 
 /* A transform in progress, shown as a textured quad over the canvas while the
  * pixels themselves are lifted out of the picture. */
 struct Session {
-    bool on;
-    double x0, y0, x1, y1;      /* the lifted pixels' box */
-    double tx, ty, sx, sy, deg; /* scale, turn about the centre, move */
-    double unit;                /* moves go in steps of this: 1, or less when zoomed in further */
+    bool         on;
+    double       x0, y0, x1, y1;        /* the lifted pixels' box */
+    double       tx, ty, sx, sy, deg;   /* scale, turn about the centre, move */
+    double       unit;                  /* moves go in steps of this: 1, or less when zoomed in further */
     SDL_Texture *tex;
-    float u, v; /* used part of the texture */
+    float        u, v;                  /* used part of the texture */
 };
 
 struct Editor {
-    EdHost h;
-    Drag drag;
-    Vec from, to;         /* drag start and current point, document pixels */
-    SDL_Keymod mod;       /* at the start of the drag */
-    float from_x, from_y; /* the same start in window coordinates */
-    Vec repeat;           /* seamless: added to positions, so that work in any repeat is in the first */
-    bool far;             /* moved enough to be a drag */
-    double *path;         /* lasso */
-    int path_n, path_cap;
+    EdHost   h;
+    Drag     drag;
+    Vec      from, to;                  /* drag start and current point, document pixels */
+    SDL_Keymod mod;                     /* at the start of the drag */
+    float    from_x, from_y;            /* the same start in window coordinates */
+    Vec      repeat;                    /* seamless: added to positions, so that work in any repeat is in the first */
+    bool     far;                       /* moved enough to be a drag */
+    double  *path;                      /* lasso */
+    int      path_n, path_cap;
 
-    int sel_op;
-    bool square, feather_on;
-    float feather;
-    int tolerance;
-    bool connected, whole;
+    int      sel_op;
+    bool     square, feather_on;
+    float    feather;
+    int      tolerance;
+    bool     connected, whole;
 
-    Session s, s0; /* now, and at the start of the drag */
-    int hx, hy;    /* dragged handle, -1..1 each */
-    bool keep_ratio, nearest;
+    Session  s, s0;                     /* now, and at the start of the drag */
+    int      hx, hy;                    /* dragged handle, -1..1 each */
+    bool     keep_ratio, nearest;
 
-    bool crop_on, crop_cut;
-    int crop[4], crop0[4]; /* x0, y0, x1, y1 */
+    bool     crop_on, crop_cut;
+    int      crop[4], crop0[4];         /* x0, y0, x1, y1 */
 
-    int grad_shape;
-    float grad_to[4];
+    int      grad_shape;
+    float    grad_to[4];
 
-    bool clone_set, clone_fixed, clone_have;
-    Vec clone_src, clone_by;           /* source, and the way from the brush to it */
-    int32_t clone_node, clone_by_node; /* infinite: what they count from */
-    bool heal_chosen;                  /* heal from clone_src instead of looking for a place */
-    float smudge, exposure;            /* strength, 0..1 */
-    int tones;                         /* ie_tones */
-    bool keep_colour;
+    bool     clone_set, clone_fixed, clone_have;
+    Vec      clone_src, clone_by;       /* source, and the way from the brush to it */
+    int32_t  clone_node, clone_by_node; /* infinite: what they count from */
+    bool     heal_chosen;               /* heal from clone_src instead of looking for a place */
+    float    smudge, exposure;          /* strength, 0..1 */
+    int      tones;                     /* ie_tones */
+    bool     keep_colour;
 
-    bool text_on, text_focus;
-    int text_layer; /* -1 until there is something to show */
-    ie_text text;
-    int font; /* index in the font list, -1 = built in */
+    bool     text_on, text_focus;
+    int      text_layer;                /* -1 until there is something to show */
+    ie_text  text;
+    int      font;                      /* index in the font list, -1 = built in */
 
-    Ask ask;
-    int ask_dpi;
-    int ask_w, ask_h, ask_anchor, ask_px;
-    float ask_feather;
-    bool ask_keep, ask_nearest;
+    Ask      ask;
+    int      ask_dpi;
+    int      ask_w, ask_h, ask_anchor, ask_px;
+    float    ask_feather;
+    bool     ask_keep, ask_nearest;
 
     /* Outline of the selection in renderer pixels. */
     SDL_FPoint *ants, *ants_a, *ants_b;
-    int ants_n, ants_cap;
+    int      ants_n, ants_cap;
     uint32_t ants_version;
     const ie_doc *ants_doc;
-    int32_t ants_node;
-    double ants_ox, ants_oy, ants_zoom;
+    int32_t  ants_node;
+    double   ants_ox, ants_oy, ants_zoom;
     SDL_FRect ants_area;
 };
 
@@ -98,19 +96,13 @@ static bool endless(const Editor *e) { return ie_doc_mode(e->h.doc) == IE_CANVAS
 /* While a piece of work goes on in an infinite document, positions count from
  * where the view was at its start, wherever the view goes meanwhile. A view
  * position p is at p * k + (x, y). False when that is too far away by now. */
-struct Frame {
-    double k, x, y;
-};
+struct Frame { double k, x, y; };
 static bool frame(const Editor *e, Frame *f) {
     *f = Frame{ 1, 0, 0 };
     return !endless(e) || ie_view_from(e->h.doc, ie_doc_view(e->h.doc)->node, &f->k, &f->x, &f->y);
 }
-static void hold(Editor *e) {
-    if (endless(e)) ie_doc_hold(e->h.doc, ie_doc_frame(e->h.doc));
-}
-static void let_go(Editor *e) {
-    if (endless(e) && e->drag == DRAG_NONE && !e->s.on && !e->text_on) ie_doc_hold(e->h.doc, -1);
-}
+static void hold(Editor *e) { if (endless(e)) ie_doc_hold(e->h.doc, ie_doc_frame(e->h.doc)); }
+static void let_go(Editor *e) { if (endless(e) && e->drag == DRAG_NONE && !e->s.on && !e->text_on) ie_doc_hold(e->h.doc, -1); }
 
 static Vec to_doc(const Editor *e, float x, float y) {
     Vec v;
@@ -132,8 +124,7 @@ static ImVec2 to_win(const Editor *e, double x, double y) {
     if (!frame(e, &f)) return ImVec2(-1e6f, -1e6f);
     canvas_to_doc(e->h.view, e->h.doc, 0, 0, &ox, &oy);
     const double z = canvas_zoom(e->h.view, e->h.doc);
-    x = (x - e->repeat.x - f.x) / f.k;
-    y = (y - e->repeat.y - f.y) / f.k;
+    x = (x - e->repeat.x - f.x) / f.k; y = (y - e->repeat.y - f.y) / f.k;
     return ImVec2((float)((x - ox) * z / e->h.density), (float)((y - oy) * z / e->h.density));
 }
 
@@ -151,10 +142,7 @@ static uint8_t to_byte(float v) { return (uint8_t)(SDL_clamp(v, 0.0f, 1.0f) * 25
 /* Why an operation that worked on whole areas failed. */
 static void say_failed(Editor *e, const char *what) {
     char t[200];
-    SDL_snprintf(t, sizeof t,
-                 endless(e) ? "%s failed: the area is too large at this zoom. Zoom out and try again."
-                            : "%s failed: out of memory.",
-                 what);
+    SDL_snprintf(t, sizeof t, endless(e) ? "%s failed: the area is too large at this zoom. Zoom out and try again." : "%s failed: out of memory.", what);
     say(e, t);
 }
 
@@ -199,7 +187,7 @@ Editor *ed_new(const EdHost *host) {
     e->keep_colour = true;
     e->grad_to[0] = e->grad_to[1] = e->grad_to[2] = e->grad_to[3] = 1.0f;
     e->text_layer = -1;
-    e->font = -2; /* not chosen yet */
+    e->font = -2;                                    /* not chosen yet */
     e->text.size = 72;
     e->text.line = 1;
     e->ask_px = 5;
@@ -219,9 +207,7 @@ void ed_free(Editor *e) {
     drop_texture(e);
     SDL_free(e->path);
     clipboard_quit();
-    SDL_free(e->ants);
-    SDL_free(e->ants_a);
-    SDL_free(e->ants_b);
+    SDL_free(e->ants); SDL_free(e->ants_a); SDL_free(e->ants_b);
     SDL_free(e);
     font_list_forget();
     fonts_quit();
@@ -248,31 +234,26 @@ bool ed_dragging(const Editor *e) { return e->drag != DRAG_NONE; }
 
 static void session_axes(const Session *s, double *c, double *n) {
     const double q = s->deg / 90.0;
-    if (SDL_fabs(q - SDL_round(q)) < 1e-9) { /* exact at quarter turns */
+    if (SDL_fabs(q - SDL_round(q)) < 1e-9) {         /* exact at quarter turns */
         static const double C[4] = { 1, 0, -1, 0 }, S[4] = { 0, 1, 0, -1 };
         const int k = (((int)SDL_round(q)) % 4 + 4) % 4;
-        *c = C[k];
-        *n = S[k];
+        *c = C[k]; *n = S[k];
         return;
     }
     const double r = s->deg * SDL_PI_D / 180.0;
-    *c = SDL_cos(r);
-    *n = SDL_sin(r);
+    *c = SDL_cos(r); *n = SDL_sin(r);
 }
 
 static void session_matrix(const Session *s, double m[6]) {
     double c, n;
     session_axes(s, &c, &n);
     const double cx = (s->x0 + s->x1) / 2, cy = (s->y0 + s->y1) / 2;
-    m[0] = c * s->sx;
-    m[1] = -n * s->sy;
-    m[3] = n * s->sx;
-    m[4] = c * s->sy;
+    m[0] = c * s->sx; m[1] = -n * s->sy;
+    m[3] = n * s->sx; m[4] = c * s->sy;
     m[2] = cx + s->tx - m[0] * cx - m[1] * cy;
     m[5] = cy + s->ty - m[3] * cx - m[4] * cy;
     /* A box with an odd size turns about half a pixel. Stay on whole ones. */
-    if (SDL_fabs(SDL_fabs(m[0]) + SDL_fabs(m[1]) - 1) < 1e-9 && (c == 0 || n == 0) &&
-        SDL_fabs(SDL_fabs(s->sy) - 1) < 1e-9) {
+    if (SDL_fabs(SDL_fabs(m[0]) + SDL_fabs(m[1]) - 1) < 1e-9 && (c == 0 || n == 0) && SDL_fabs(SDL_fabs(s->sy) - 1) < 1e-9) {
         m[2] = SDL_floor(m[2] / s->unit + 0.5) * s->unit;
         m[5] = SDL_floor(m[5] / s->unit + 0.5) * s->unit;
     }
@@ -297,9 +278,7 @@ static bool session_begin(Editor *e, bool quiet) {
         free(px);
         ie_doc_lift_end(e->h.doc);
         let_go(e);
-        if (!quiet)
-            say(e, endless(e) ? "This reaches too far out to move it from here. Zoom out and try again."
-                              : "The layer cannot be moved: out of memory.");
+        if (!quiet) say(e, endless(e) ? "This reaches too far out to move it from here. Zoom out and try again." : "The layer cannot be moved: out of memory.");
         return false;
     }
     drop_texture(e);
@@ -307,15 +286,11 @@ static bool session_begin(Editor *e, bool quiet) {
     e->s.tex = SDL_CreateTexture(e->h.ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
     if (e->s.tex) {
         SDL_SetTextureBlendMode(e->s.tex, SDL_BLENDMODE_BLEND);
-        SDL_SetTextureScaleMode(e->s.tex, k == 1 && canvas_zoom(e->h.view, e->h.doc) >= 2.0 ? SDL_SCALEMODE_NEAREST
-                                                                                            : SDL_SCALEMODE_LINEAR);
+        SDL_SetTextureScaleMode(e->s.tex, k == 1 && canvas_zoom(e->h.view, e->h.doc) >= 2.0 ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
         SDL_UpdateTexture(e->s.tex, NULL, px, w * 4);
     }
     free(px);
-    e->s.x0 = x0;
-    e->s.y0 = y0;
-    e->s.x1 = x1;
-    e->s.y1 = y1;
+    e->s.x0 = x0; e->s.y0 = y0; e->s.x1 = x1; e->s.y1 = y1;
     e->s.u = (float)(x1 - x0) / (float)(w * k);
     e->s.v = (float)(y1 - y0) / (float)(h * k);
     e->s.sx = e->s.sy = e->s.unit = 1;
@@ -323,9 +298,7 @@ static bool session_begin(Editor *e, bool quiet) {
     return true;
 }
 
-static bool session_changed(const Session *s) {
-    return s->tx != 0 || s->ty != 0 || s->sx != 1 || s->sy != 1 || s->deg != 0;
-}
+static bool session_changed(const Session *s) { return s->tx != 0 || s->ty != 0 || s->sx != 1 || s->sy != 1 || s->deg != 0; }
 
 static void session_end(Editor *e, bool apply_it) {
     if (!e->s.on) return;
@@ -362,10 +335,7 @@ static void text_show(Editor *e) {
     const uint8_t *f = font_bytes(e, &len, &index);
     for (int i = 0; i < 3; i++) e->text.rgb[i] = to_byte(e->h.colour[i]);
     SDL_strlcpy(e->text.font, e->font >= 0 ? fonts_name(e->font) : "Built in", sizeof e->text.font);
-    if (!f || !ie_doc_preview_text(e->h.doc, e->text_layer, &e->text, f, len, index)) {
-        say(e, "This text cannot be drawn with this font or size.");
-        return;
-    }
+    if (!f || !ie_doc_preview_text(e->h.doc, e->text_layer, &e->text, f, len, index)) { say(e, "This text cannot be drawn with this font or size."); return; }
     if (e->text_layer < 0) e->text_layer = ie_doc_active(e->h.doc);
 }
 
@@ -373,8 +343,7 @@ static void text_end(Editor *e) {
     if (!e->text_on) return;
     e->text_on = false;
     ie_doc_commit_preview(e->h.doc, NULL);
-    if (e->text_layer >= 0 && !e->text.text[0] && ie_doc_layer_count(e->h.doc) > 1)
-        ie_doc_delete_layer(e->h.doc, e->text_layer);
+    if (e->text_layer >= 0 && !e->text.text[0] && ie_doc_layer_count(e->h.doc) > 1) ie_doc_delete_layer(e->h.doc, e->text_layer);
     e->text_layer = -1;
     let_go(e);
 }
@@ -399,42 +368,35 @@ static void text_begin(Editor *e, Vec at) {
         double k, x, y;
         if (i >= 0 && ie_view_from(e->h.doc, ie_doc_text_node(e->h.doc, i), &k, &x, &y)) {
             ie_doc_set_active(e->h.doc, i);
-            ie_doc_hold(e->h.doc, ie_doc_text_node(e->h.doc, i)); /* its position counts from there */
+            ie_doc_hold(e->h.doc, ie_doc_text_node(e->h.doc, i));      /* its position counts from there */
             text_open(e, i);
             return;
         }
-    } else
-        for (int i = ie_doc_layer_count(e->h.doc) - 1; i >= 0; i--) {
-            const ie_text *t = ie_doc_text(e->h.doc, i);
-            if (!t || !ie_doc_layer(e->h.doc, i)->visible) continue;
-            ie_doc_set_active(e->h.doc, i);
-            double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-            const ie_tile_store *s = ie_doc_layer_store(e->h.doc, i);
-            const int tx = (int)SDL_floor(at.x / IE_TILE_SIZE), ty = (int)SDL_floor(at.y / IE_TILE_SIZE);
-            const double pad = SDL_max(4.0, t->size * 0.3);
-            for (int qy = ty - 1; qy <= ty + 1; qy++)
-                for (int qx = tx - 1; qx <= tx + 1; qx++) {
-                    const ie_tile *tile = ie_tile_store_get(s, ie_key(0, qx, qy));
-                    if (!tile) continue;
-                    const uint8_t *p = (const uint8_t *)ie_tile_data(tile);
-                    const uint16_t *deep = ie_tile_format(tile) == IE_FMT_RGBA16 ? (const uint16_t *)ie_tile_data(tile)
-                                                                                 : NULL;
-                    for (int y = 0; y < IE_TILE_SIZE; y++)
-                        for (int x = 0; x < IE_TILE_SIZE; x++) {
-                            const int i3 = (y * IE_TILE_SIZE + x) * 4 + 3;
-                            if (!(deep ? deep[i3] : p[i3])) continue;
-                            const double px = qx * IE_TILE_SIZE + x + 0.5, py = qy * IE_TILE_SIZE + y + 0.5;
-                            if (SDL_fabs(px - at.x) > pad || SDL_fabs(py - at.y) > pad) continue;
-                            x0 = SDL_min(x0, px);
-                            x1 = SDL_max(x1, px);
-                            y0 = SDL_min(y0, py);
-                            y1 = SDL_max(y1, py);
-                        }
-                }
-            if (x0 > x1) continue;
-            text_open(e, i);
-            return;
+    } else for (int i = ie_doc_layer_count(e->h.doc) - 1; i >= 0; i--) {
+        const ie_text *t = ie_doc_text(e->h.doc, i);
+        if (!t || !ie_doc_layer(e->h.doc, i)->visible) continue;
+        ie_doc_set_active(e->h.doc, i);
+        double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+        const ie_tile_store *s = ie_doc_layer_store(e->h.doc, i);
+        const int tx = (int)SDL_floor(at.x / IE_TILE_SIZE), ty = (int)SDL_floor(at.y / IE_TILE_SIZE);
+        const double pad = SDL_max(4.0, t->size * 0.3);
+        for (int qy = ty - 1; qy <= ty + 1; qy++) for (int qx = tx - 1; qx <= tx + 1; qx++) {
+            const ie_tile *tile = ie_tile_store_get(s, ie_key(0, qx, qy));
+            if (!tile) continue;
+            const uint8_t *p = (const uint8_t *)ie_tile_data(tile);
+            const uint16_t *deep = ie_tile_format(tile) == IE_FMT_RGBA16 ? (const uint16_t *)ie_tile_data(tile) : NULL;
+            for (int y = 0; y < IE_TILE_SIZE; y++) for (int x = 0; x < IE_TILE_SIZE; x++) {
+                const int i3 = (y * IE_TILE_SIZE + x) * 4 + 3;
+                if (!(deep ? deep[i3] : p[i3])) continue;
+                const double px = qx * IE_TILE_SIZE + x + 0.5, py = qy * IE_TILE_SIZE + y + 0.5;
+                if (SDL_fabs(px - at.x) > pad || SDL_fabs(py - at.y) > pad) continue;
+                x0 = SDL_min(x0, px); x1 = SDL_max(x1, px); y0 = SDL_min(y0, py); y1 = SDL_max(y1, py);
+            }
         }
+        if (x0 > x1) continue;
+        text_open(e, i);
+        return;
+    }
     hold(e);
     e->text.text[0] = 0;
     e->text.x = SDL_round(at.x);
@@ -449,25 +411,16 @@ void ed_settle(Editor *e) {
     if (e->drag == DRAG_MOVE && e->h.tool == ED_MOVE) e->drag = DRAG_NONE;
     if (e->drag == DRAG_CENTRE) e->drag = DRAG_NONE;
     fx_ui_settle(&e->h);
-    if (e->s.on) {
-        e->drag = DRAG_NONE;
-        session_end(e, true);
-    }
+    if (e->s.on) { e->drag = DRAG_NONE; session_end(e, true); }
     text_end(e);
     let_go(e);
 }
 
 bool ed_has_texture(const Editor *e) { return e->s.tex != NULL; }
-bool ed_pending(const Editor *e) {
-    return e->drag != DRAG_NONE || e->text_on || fx_ui_is_open() || (e->s.on && session_changed(&e->s));
-}
+bool ed_pending(const Editor *e) { return e->drag != DRAG_NONE || e->text_on || fx_ui_is_open() || (e->s.on && session_changed(&e->s)); }
 
 bool ed_abort(Editor *e) {
-    if (fx_ui_abort()) {
-        e->drag = DRAG_NONE;
-        let_go(e);
-        return true;
-    }
+    if (fx_ui_abort()) { e->drag = DRAG_NONE; let_go(e); return true; }
     const bool busy = e->drag != DRAG_NONE || e->crop_on || e->text_on || (e->s.on && session_changed(&e->s));
     e->drag = DRAG_NONE;
     session_end(e, false);
@@ -504,10 +457,9 @@ static void open_filter(Editor *e, int type, bool again) {
 
 static void move_centre(Editor *e) {
     Vec v = e->to;
-    if (ie_doc_mode(e->h.doc) == IE_CANVAS_WRAP) { /* any repeat will do */
+    if (ie_doc_mode(e->h.doc) == IE_CANVAS_WRAP) {   /* any repeat will do */
         const double w = ie_doc_width(e->h.doc), h = ie_doc_height(e->h.doc);
-        v.x -= SDL_floor(v.x / w) * w;
-        v.y -= SDL_floor(v.y / h) * h;
+        v.x -= SDL_floor(v.x / w) * w; v.y -= SDL_floor(v.y / h) * h;
     }
     fx_ui_set_centre(v.x, v.y);
 }
@@ -525,23 +477,14 @@ bool ed_wants_clicks(void) { return fx_ui_is_open(); }
 
 static void copy(Editor *e, bool whole, bool cut) {
     ed_settle(e);
-    if (cut && ie_doc_target(e->h.doc) != IE_TARGET_PIXELS) {
-        say(e, "Cut works on pixel layers. Copy works on text layers too.");
-        return;
-    }
+    if (cut && ie_doc_target(e->h.doc) != IE_TARGET_PIXELS) { say(e, "Cut works on pixel layers. Copy works on text layers too."); return; }
     int x, y, w, h;
     const ie_format fmt = ie_doc_format(e->h.doc);
     void *p = ie_doc_copy_selected_px(e->h.doc, whole, fmt, &x, &y, &w, &h);
-    if (!p) {
-        say(e, endless(e) ? "There is nothing to copy here, or it is too large at this zoom."
-                          : "There is nothing to copy here.");
-        return;
-    }
+    if (!p) { say(e, endless(e) ? "There is nothing to copy here, or it is too large at this zoom." : "There is nothing to copy here."); return; }
     const bool shared = clipboard_put(p, fmt, x, y, w, h, ie_doc_local_only(e->h.doc));
     if (cut) ie_doc_clear_selected(e->h.doc);
-    say(e, !shared ? "Copied, but only for White Room: the system's clipboard did not take it."
-           : cut   ? "Cut"
-                   : "Copied");
+    say(e, !shared ? "Copied, but only for White Room: the system's clipboard did not take it." : cut ? "Cut" : "Copied");
 }
 
 static void paste(Editor *e) {
@@ -554,50 +497,37 @@ static void paste(Editor *e) {
     }
     const clip_image *c = clipboard_image();
     if (!c) {
-        say(e, clipboard_shared()
-                   ? "There is no picture on the clipboard."
-                   : "Nothing was copied in White Room yet. Pasting from other programs is off in Edit > Settings.");
+        say(e, clipboard_shared() ? "There is no picture on the clipboard." : "Nothing was copied in White Room yet. Pasting from other programs is off in Edit > Settings.");
         return;
     }
     int x = c->x, y = c->y;
-    if (endless(e)) { /* in the middle of the view */
+    if (endless(e)) {                                /* in the middle of the view */
         const ie_view *v = ie_doc_view(e->h.doc);
-        x = (int)SDL_floor(v->x + v->w / v->zoom / 2) - c->w / 2;
-        y = (int)SDL_floor(v->y + v->h / v->zoom / 2) - c->h / 2;
+        x = (int)SDL_floor(v->x + v->w / v->zoom / 2) - c->w / 2; y = (int)SDL_floor(v->y + v->h / v->zoom / 2) - c->h / 2;
     } else {
         const int W = ie_doc_width(e->h.doc), H = ie_doc_height(e->h.doc);
-        if (x >= W || y >= H) {
-            x = (W - c->w) / 2;
-            y = (H - c->h) / 2;
-        } /* from a larger image */
+        if (x >= W || y >= H) { x = (W - c->w) / 2; y = (H - c->h) / 2; }       /* from a larger image */
     }
-    if (!ie_doc_add_image_layer_px(e->h.doc, "Pasted", x, y, c->w, c->h, c->fmt, c->px))
-        say(e, "The layer could not be added");
+    if (!ie_doc_add_image_layer_px(e->h.doc, "Pasted", x, y, c->w, c->h, c->fmt, c->px)) say(e, "The layer could not be added");
 }
 
 static void clear(Editor *e) {
     ed_settle(e);
     const char *why = ed_paint_problem(e->h.doc);
-    if (why)
-        say(e, why);
-    else
-        ie_doc_clear_selected(e->h.doc);
+    if (why) say(e, why);
+    else ie_doc_clear_selected(e->h.doc);
 }
 
 static void turn_layer(Editor *e, double sx, double sy, double deg) {
     ed_settle(e);
     if (!session_begin(e, false)) return;
-    e->s.sx = sx;
-    e->s.sy = sy;
-    e->s.deg = deg;
+    e->s.sx = sx; e->s.sy = sy; e->s.deg = deg;
     session_end(e, true);
 }
 
 static void canvas_changed(Editor *e, bool ok) {
-    if (ok)
-        *e->h.fit_wanted = true;
-    else
-        say(e, "The image could not be changed: not enough memory, or the size is not allowed.");
+    if (ok) *e->h.fit_wanted = true;
+    else say(e, "The image could not be changed: not enough memory, or the size is not allowed.");
 }
 
 static void crop_apply(Editor *e) {
@@ -625,11 +555,9 @@ static void path_add(Editor *e, Vec p) {
         const int cap = e->path_cap ? e->path_cap * 2 : 512;
         double *q = (double *)SDL_realloc(e->path, (size_t)cap * 2 * sizeof(double));
         if (!q) return;
-        e->path = q;
-        e->path_cap = cap;
+        e->path = q; e->path_cap = cap;
     }
-    e->path[e->path_n * 2] = p.x;
-    e->path[e->path_n * 2 + 1] = p.y;
+    e->path[e->path_n * 2] = p.x; e->path[e->path_n * 2 + 1] = p.y;
     e->path_n++;
 }
 
@@ -638,24 +566,18 @@ static float handle_size(void) { return ImGui::GetFontSize() * 0.32f; }
 
 /* Which of the eight handles of a box, given as centre and half axes, is at (x, y)? */
 static bool find_handle(ImVec2 c, ImVec2 ax, ImVec2 ay, float x, float y, int *hx, int *hy) {
-    for (int j = -1; j <= 1; j++)
-        for (int i = -1; i <= 1; i++) {
-            if (!i && !j) continue;
-            const ImVec2 p(c.x + ax.x * (float)i + ay.x * (float)j, c.y + ax.y * (float)i + ay.y * (float)j);
-            if (dist(p, x, y) <= handle_size() + 3.0f) {
-                *hx = i;
-                *hy = j;
-                return true;
-            }
-        }
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        if (!i && !j) continue;
+        const ImVec2 p(c.x + ax.x * (float)i + ay.x * (float)j, c.y + ax.y * (float)i + ay.y * (float)j);
+        if (dist(p, x, y) <= handle_size() + 3.0f) { *hx = i; *hy = j; return true; }
+    }
     return false;
 }
 
 static void session_frame(const Editor *e, ImVec2 *c, ImVec2 *ax, ImVec2 *ay) {
     double m[6];
     session_matrix(&e->s, m);
-    const Vec a = apply(m, e->s.x0, e->s.y0), b = apply(m, e->s.x1, e->s.y0), d = apply(m, e->s.x0, e->s.y1),
-              f = apply(m, e->s.x1, e->s.y1);
+    const Vec a = apply(m, e->s.x0, e->s.y0), b = apply(m, e->s.x1, e->s.y0), d = apply(m, e->s.x0, e->s.y1), f = apply(m, e->s.x1, e->s.y1);
     const ImVec2 pa = to_win(e, a.x, a.y), pb = to_win(e, b.x, b.y), pd = to_win(e, d.x, d.y), pf = to_win(e, f.x, f.y);
     *c = ImVec2((pa.x + pf.x) / 2, (pa.y + pf.y) / 2);
     *ax = ImVec2((pb.x - pa.x) / 2, (pb.y - pa.y) / 2);
@@ -699,8 +621,7 @@ static const char *clone_begin(Editor *e, ie_brush *b) {
     Vec by;
     if (!clone_way(e, &by)) return FAR;
     b->clone = true;
-    b->clone_dx = (int)SDL_round(by.x);
-    b->clone_dy = (int)SDL_round(by.y);
+    b->clone_dx = (int)SDL_round(by.x); b->clone_dy = (int)SDL_round(by.y);
     return NULL;
 }
 
@@ -711,10 +632,8 @@ static void stroke_press(Editor *e, SDL_Keymod mod, float pressure) {
     ie_doc *d = e->h.doc;
     const EditTool t = e->h.tool;
     if ((t == ED_CLONE || t == ED_HEAL) && (mod & SDL_KMOD_ALT)) {
-        e->clone_src = e->from;
-        e->clone_node = ie_doc_frame(d);
-        e->clone_set = true;
-        e->clone_have = false;
+        e->clone_src = e->from; e->clone_node = ie_doc_frame(d);
+        e->clone_set = true; e->clone_have = false;
         if (t == ED_HEAL) e->heal_chosen = true;
         return;
     }
@@ -724,23 +643,14 @@ static void stroke_press(Editor *e, SDL_Keymod mod, float pressure) {
     ie_brush b = *e->h.brush;
     b.erase = b.clone = false;
     if (!why && uses_source(e)) why = clone_begin(e, &b);
-    if (why) {
-        say(e, why);
-        return;
-    }
+    if (why) { say(e, why); return; }
     switch (t) {
-    case ED_HEAL: /* the colour only marks what will be healed */
+    case ED_HEAL:                                    /* the colour only marks what will be healed */
         b.mode = IE_BRUSH_HEAL;
-        b.rgb[0] = 230;
-        b.rgb[1] = 70;
-        b.rgb[2] = 70;
+        b.rgb[0] = 230; b.rgb[1] = 70; b.rgb[2] = 70;
         break;
-    case ED_SMUDGE:
-        b.mode = IE_BRUSH_SMUDGE;
-        b.opacity = e->smudge;
-        break;
-    case ED_DODGE:
-    case ED_BURN:
+    case ED_SMUDGE: b.mode = IE_BRUSH_SMUDGE; b.opacity = e->smudge; break;
+    case ED_DODGE: case ED_BURN:
         b.mode = t == ED_DODGE ? IE_BRUSH_DODGE : IE_BRUSH_BURN;
         b.opacity = e->exposure;
         b.tones = (ie_tones)e->tones;
@@ -748,92 +658,61 @@ static void stroke_press(Editor *e, SDL_Keymod mod, float pressure) {
         break;
     default: break;
     }
-    if (endless(e)) b.size = (float)(b.size / canvas_zoom(e->h.view, d)); /* a size on screen */
+    if (endless(e)) b.size = (float)(b.size / canvas_zoom(e->h.view, d));      /* a size on screen */
     if (!ie_doc_stroke_begin(d, &b, e->from.x, e->from.y, pressure)) say(e, "Out of memory.");
 }
 
 void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
     /* Not while something is on screen that was placed before. A brush stroke
      * goes on in main.cpp, with positions as they are. */
-    if (!ed_strokes(e->h.tool) && e->h.tool != ED_TRANSFORM && !e->s.on && !e->crop_on && !e->text_on)
-        set_repeat(e, x, y);
+    if (!ed_strokes(e->h.tool) && e->h.tool != ED_TRANSFORM && !e->s.on && !e->crop_on && !e->text_on) set_repeat(e, x, y);
     e->from = e->to = to_doc(e, x, y);
     if (!finite_vec(e->from)) return;
-    e->from_x = x;
-    e->from_y = y;
+    e->from_x = x; e->from_y = y;
     e->mod = mod;
     e->far = false;
-    if (fx_ui_is_open()) {
-        e->drag = DRAG_CENTRE;
-        move_centre(e);
-        return;
-    }
+    if (fx_ui_is_open()) { e->drag = DRAG_CENTRE; move_centre(e); return; }
     ie_doc *d = e->h.doc;
     const int px = (int)SDL_floor(e->from.x), py = (int)SDL_floor(e->from.y);
     const bool inside = px >= 0 && py >= 0 && px < ie_doc_width(d) && py < ie_doc_height(d);
     ImVec2 c, ax, ay;
     switch (e->h.tool) {
-    case ED_RECT:
-    case ED_ELLIPSE: e->drag = DRAG_SHAPE; break;
-    case ED_LASSO:
-        e->drag = DRAG_LASSO;
-        e->path_n = 0;
-        path_add(e, e->from);
-        break;
+    case ED_RECT: case ED_ELLIPSE: e->drag = DRAG_SHAPE; break;
+    case ED_LASSO: e->drag = DRAG_LASSO; e->path_n = 0; path_add(e, e->from); break;
     case ED_WAND:
-        if ((inside || endless(e)) &&
-            !ie_doc_select_similar(d, px, py, e->tolerance, e->connected, e->whole, op_for(e)))
-            say_failed(e, "The selection");
+        if ((inside || endless(e)) && !ie_doc_select_similar(d, px, py, e->tolerance, e->connected, e->whole, op_for(e))) say_failed(e, "The selection");
         break;
-    case ED_MOVE:
-        if (session_begin(e, false)) {
-            e->s0 = e->s;
-            e->drag = DRAG_MOVE;
-        }
-        break;
+    case ED_MOVE: if (session_begin(e, false)) { e->s0 = e->s; e->drag = DRAG_MOVE; } break;
     case ED_TRANSFORM:
         if (!session_begin(e, false)) break;
         e->s0 = e->s;
         session_frame(e, &c, &ax, &ay);
-        if (find_handle(c, ax, ay, x, y, &e->hx, &e->hy))
-            e->drag = DRAG_HANDLE;
+        if (find_handle(c, ax, ay, x, y, &e->hx, &e->hy)) e->drag = DRAG_HANDLE;
         else {
             /* Inside the box: solve for the position along the two half axes. */
             const float det = ax.x * ay.y - ax.y * ay.x, qx = x - c.x, qy = y - c.y;
-            const float u = det != 0 ? (qx * ay.y - qy * ay.x) / det : 2,
-                        v = det != 0 ? (ax.x * qy - ax.y * qx) / det : 2;
+            const float u = det != 0 ? (qx * ay.y - qy * ay.x) / det : 2, v = det != 0 ? (ax.x * qy - ax.y * qx) / det : 2;
             e->drag = SDL_fabsf(u) <= 1 && SDL_fabsf(v) <= 1 ? DRAG_MOVE : DRAG_ROTATE;
         }
         break;
     case ED_CROP:
         e->drag = DRAG_CROP;
         SDL_memcpy(e->crop0, e->crop, sizeof e->crop0);
-        e->hx = e->hy = 2; /* 2 = a new rectangle, 0/0 = move */
+        e->hx = e->hy = 2;                           /* 2 = a new rectangle, 0/0 = move */
         if (e->crop_on) {
             crop_frame(e, &c, &ax, &ay);
-            if (!find_handle(c, ax, ay, x, y, &e->hx, &e->hy) && SDL_fabsf(x - c.x) <= ax.x &&
-                SDL_fabsf(y - c.y) <= ay.y)
-                e->hx = e->hy = 0;
+            if (!find_handle(c, ax, ay, x, y, &e->hx, &e->hy) && SDL_fabsf(x - c.x) <= ax.x && SDL_fabsf(y - c.y) <= ay.y) e->hx = e->hy = 0;
         }
         break;
     case ED_GRADIENT: {
         const char *why = ed_paint_problem(d);
-        if (why)
-            say(e, why);
-        else
-            e->drag = DRAG_LINE;
+        if (why) say(e, why); else e->drag = DRAG_LINE;
         break;
     }
-    case ED_CLONE:
-    case ED_HEAL:
-    case ED_SMUDGE:
-    case ED_DODGE:
-    case ED_BURN: stroke_press(e, mod, pressure); break;
+    case ED_CLONE: case ED_HEAL: case ED_SMUDGE: case ED_DODGE: case ED_BURN: stroke_press(e, mod, pressure); break;
     case ED_TEXT:
-        if (e->text_on)
-            text_end(e); /* the click only finishes that text */
-        else
-            text_begin(e, e->from);
+        if (e->text_on) text_end(e);                 /* the click only finishes that text */
+        else text_begin(e, e->from);
         break;
     default: break;
     }
@@ -847,11 +726,8 @@ static void drag_handle(Editor *e, SDL_Keymod mod) {
     session_axes(s0, &c, &n);
     session_matrix(s0, m);
     Vec p = e->to;
-    if (s0->deg == 0) {
-        p.x = snap(p.x, e->s.unit);
-        p.y = snap(p.y, e->s.unit);
-    }                                                               /* straight boxes keep whole-pixel edges */
-    const Vec a = apply(m, cx - e->hx * w / 2, cy - e->hy * h / 2); /* the opposite handle stays put */
+    if (s0->deg == 0) { p.x = snap(p.x, e->s.unit); p.y = snap(p.y, e->s.unit); }        /* straight boxes keep whole-pixel edges */
+    const Vec a = apply(m, cx - e->hx * w / 2, cy - e->hy * h / 2);           /* the opposite handle stays put */
     const double dx = p.x - a.x, dy = p.y - a.y;
     double sx = e->hx ? (dx * c + dy * n) * e->hx / w : s0->sx, sy = e->hy ? (dy * c - dx * n) * e->hy / h : s0->sy;
     if (e->hx && e->hy && (e->keep_ratio != ((mod & SDL_KMOD_SHIFT) != 0))) {
@@ -863,8 +739,7 @@ static void drag_handle(Editor *e, SDL_Keymod mod) {
     if (SDL_fabs(sx) * w < least) sx = (sx < 0 ? -least : least) / w;
     if (SDL_fabs(sy) * h < least) sy = (sy < 0 ? -least : least) / h;
     const double lx = e->hx * w * sx / 2, ly = e->hy * h * sy / 2;
-    e->s.sx = sx;
-    e->s.sy = sy;
+    e->s.sx = sx; e->s.sy = sy;
     e->s.tx = a.x + lx * c - ly * n - cx;
     e->s.ty = a.y + lx * n + ly * c - cy;
 }
@@ -872,10 +747,7 @@ static void drag_handle(Editor *e, SDL_Keymod mod) {
 void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
     if (e->drag == DRAG_NONE) return;
     e->to = to_doc(e, x, y);
-    if (!finite_vec(e->to)) {
-        e->to = e->from;
-        return;
-    }
+    if (!finite_vec(e->to)) { e->to = e->from; return; }
     if (SDL_fabsf(x - e->from_x) + SDL_fabsf(y - e->from_y) >= 3) e->far = true;
     const double dx = e->to.x - e->from.x, dy = e->to.y - e->from.y;
     if (e->s.on) e->s.unit = SDL_min(e->s.unit, move_unit(e));
@@ -886,16 +758,9 @@ void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
         if (!e->far) break;
         e->s.tx = e->s0.tx + snap(dx, e->s.unit);
         e->s.ty = e->s0.ty + snap(dy, e->s.unit);
-        if (mod & SDL_KMOD_SHIFT) {
-            if (SDL_fabs(dx) > SDL_fabs(dy))
-                e->s.ty = e->s0.ty;
-            else
-                e->s.tx = e->s0.tx;
-        }
+        if (mod & SDL_KMOD_SHIFT) { if (SDL_fabs(dx) > SDL_fabs(dy)) e->s.ty = e->s0.ty; else e->s.tx = e->s0.tx; }
         break;
-    case DRAG_HANDLE:
-        if (e->far) drag_handle(e, mod);
-        break;
+    case DRAG_HANDLE: if (e->far) drag_handle(e, mod); break;
     case DRAG_ROTATE: {
         if (!e->far) break;
         const double cx = (e->s0.x0 + e->s0.x1) / 2 + e->s0.tx, cy = (e->s0.y0 + e->s0.y1) / 2 + e->s0.ty;
@@ -912,34 +777,24 @@ void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
         const int W = ie_doc_width(e->h.doc), H = ie_doc_height(e->h.doc);
         int r[4];
         if (e->hx == 2) {
-            r[0] = (int)SDL_round(SDL_min(e->from.x, e->to.x));
-            r[2] = (int)SDL_round(SDL_max(e->from.x, e->to.x));
-            r[1] = (int)SDL_round(SDL_min(e->from.y, e->to.y));
-            r[3] = (int)SDL_round(SDL_max(e->from.y, e->to.y));
+            r[0] = (int)SDL_round(SDL_min(e->from.x, e->to.x)); r[2] = (int)SDL_round(SDL_max(e->from.x, e->to.x));
+            r[1] = (int)SDL_round(SDL_min(e->from.y, e->to.y)); r[3] = (int)SDL_round(SDL_max(e->from.y, e->to.y));
         } else {
             int ix = (int)SDL_round(dx), iy = (int)SDL_round(dy);
             SDL_memcpy(r, e->crop0, sizeof r);
-            if (!e->hx && !e->hy) { /* move, staying on the canvas */
+            if (!e->hx && !e->hy) {                  /* move, staying on the canvas */
                 ix = SDL_clamp(ix, SDL_min(-r[0], 0), SDL_max(W - r[2], 0));
                 iy = SDL_clamp(iy, SDL_min(-r[1], 0), SDL_max(H - r[3], 0));
-                r[0] += ix;
-                r[2] += ix;
-                r[1] += iy;
-                r[3] += iy;
+                r[0] += ix; r[2] += ix; r[1] += iy; r[3] += iy;
             }
             if (e->hx < 0) r[0] = SDL_min(r[0] + ix, r[2] - 1);
             if (e->hx > 0) r[2] = SDL_max(r[2] + ix, r[0] + 1);
             if (e->hy < 0) r[1] = SDL_min(r[1] + iy, r[3] - 1);
             if (e->hy > 0) r[3] = SDL_max(r[3] + iy, r[1] + 1);
         }
-        r[0] = SDL_clamp(r[0], 0, W);
-        r[2] = SDL_clamp(r[2], 0, W);
-        r[1] = SDL_clamp(r[1], 0, H);
-        r[3] = SDL_clamp(r[3], 0, H);
-        if (r[2] > r[0] && r[3] > r[1]) {
-            SDL_memcpy(e->crop, r, sizeof r);
-            e->crop_on = true;
-        }
+        r[0] = SDL_clamp(r[0], 0, W); r[2] = SDL_clamp(r[2], 0, W);
+        r[1] = SDL_clamp(r[1], 0, H); r[3] = SDL_clamp(r[3], 0, H);
+        if (r[2] > r[0] && r[3] > r[1]) { SDL_memcpy(e->crop, r, sizeof r); e->crop_on = true; }
         break;
     }
     default: break;
@@ -955,12 +810,8 @@ static void shape_box(const Editor *e, double b[4]) {
         x1 = x0 + (x1 < x0 ? -s : s);
         y1 = y0 + (y1 < y0 ? -s : s);
     }
-    x1 = SDL_round(x1);
-    y1 = SDL_round(y1);
-    b[0] = SDL_min(x0, x1);
-    b[1] = SDL_min(y0, y1);
-    b[2] = SDL_max(x0, x1);
-    b[3] = SDL_max(y0, y1);
+    x1 = SDL_round(x1); y1 = SDL_round(y1);
+    b[0] = SDL_min(x0, x1); b[1] = SDL_min(y0, y1); b[2] = SDL_max(x0, x1); b[3] = SDL_max(y0, y1);
 }
 
 void ed_release(Editor *e) {
@@ -973,43 +824,24 @@ void ed_release(Editor *e) {
         double b[4];
         shape_box(e, b);
         const bool empty = !e->far || (was == DRAG_SHAPE ? b[0] == b[2] || b[1] == b[3] : e->path_n < 3);
-        if (empty) {
-            if (op == IE_SEL_REPLACE) ie_doc_select_none(d);
-            let_go(e);
-            return;
-        }
-        if (was == DRAG_LASSO)
-            ok = ie_doc_select_polygon(d, e->path, e->path_n, op);
-        else if (e->h.tool == ED_ELLIPSE)
-            ok = ie_doc_select_ellipse(d, b[0], b[1], b[2], b[3], op);
-        else
-            ok = ie_doc_select_rect(d, b[0], b[1], b[2], b[3], op);
+        if (empty) { if (op == IE_SEL_REPLACE) ie_doc_select_none(d); let_go(e); return; }
+        if (was == DRAG_LASSO) ok = ie_doc_select_polygon(d, e->path, e->path_n, op);
+        else if (e->h.tool == ED_ELLIPSE) ok = ie_doc_select_ellipse(d, b[0], b[1], b[2], b[3], op);
+        else ok = ie_doc_select_rect(d, b[0], b[1], b[2], b[3], op);
         if (ok && !ie_doc_has_selection(d)) say(e, "Nothing is selected.");
-        if (!ok)
-            say_failed(e, "The selection");
-        else if (e->feather_on && ie_doc_has_selection(d))
-            ie_doc_select_feather(d, e->feather);
-    } else if (was == DRAG_MOVE && e->h.tool == ED_MOVE)
-        session_end(e, true);
+        if (!ok) say_failed(e, "The selection");
+        else if (e->feather_on && ie_doc_has_selection(d)) ie_doc_select_feather(d, e->feather);
+    } else if (was == DRAG_MOVE && e->h.tool == ED_MOVE) session_end(e, true);
     else if (was == DRAG_LINE && e->far) {
         ie_gradient g;
         SDL_zero(g);
         g.shape = (ie_gradient_shape)e->grad_shape;
-        g.x0 = e->from.x;
-        g.y0 = e->from.y;
-        g.x1 = e->to.x;
-        g.y1 = e->to.y;
-        for (int i = 0; i < 3; i++) {
-            g.from[i] = to_byte(e->h.colour[i]);
-            g.to[i] = to_byte(e->grad_to[i]);
-        }
-        g.from[3] = 255;
-        g.to[3] = to_byte(e->grad_to[3]);
+        g.x0 = e->from.x; g.y0 = e->from.y; g.x1 = e->to.x; g.y1 = e->to.y;
+        for (int i = 0; i < 3; i++) { g.from[i] = to_byte(e->h.colour[i]); g.to[i] = to_byte(e->grad_to[i]); }
+        g.from[3] = 255; g.to[3] = to_byte(e->grad_to[3]);
         g.opacity = e->h.brush->opacity;
-        if (!ie_doc_gradient(d, &g))
-            say_failed(e, "The gradient");
-        else if (endless(e) && !ie_doc_has_selection(d))
-            say(e, "The gradient covers what is in view. The canvas goes on, the gradient does not.");
+        if (!ie_doc_gradient(d, &g)) say_failed(e, "The gradient");
+        else if (endless(e) && !ie_doc_has_selection(d)) say(e, "The gradient covers what is in view. The canvas goes on, the gradient does not.");
     }
     let_go(e);
 }
@@ -1018,99 +850,45 @@ static void toggle_clip(Editor *e) {
     ie_doc *d = e->h.doc;
     const int a = ie_doc_active(d);
     ed_settle(e);
-    if (ie_doc_layer(d, a)->clip)
-        ie_doc_set_clip(d, a, false);
-    else if (!ie_doc_can_clip(d, a))
-        say(e, "There is no layer below that this one can be clipped to.");
-    else
-        ie_doc_set_clip(d, a, true);
+    if (ie_doc_layer(d, a)->clip) ie_doc_set_clip(d, a, false);
+    else if (!ie_doc_can_clip(d, a)) say(e, "There is no layer below that this one can be clipped to.");
+    else ie_doc_set_clip(d, a, true);
 }
 
 bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
     const bool cmd = (k->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0, shift = (k->mod & SDL_KMOD_SHIFT) != 0;
     ie_doc *d = e->h.doc;
     if (k->key == SDLK_ESCAPE) return ed_abort(e);
-    if (e->text_on && !cmd) {
-        e->text_focus = true;
-        return true;
-    }                                      /* typing belongs to the text */
-    if (e->drag != DRAG_NONE) return true; /* busy until the button is released */
+    if (e->text_on && !cmd) { e->text_focus = true; return true; }           /* typing belongs to the text */
+    if (e->drag != DRAG_NONE) return true;           /* busy until the button is released */
     if (cmd) {
         if (k->repeat) return false;
         switch (k->key) {
-        case SDLK_A:
-            ed_settle(e);
-            ie_doc_select_all(d);
-            return true;
-        case SDLK_D:
-            ed_settle(e);
-            ie_doc_select_none(d);
-            return true;
-        case SDLK_I:
-            if (!shift) return false;
-            ed_settle(e);
-            ie_doc_select_invert(d);
-            return true;
+        case SDLK_A: ed_settle(e); ie_doc_select_all(d); return true;
+        case SDLK_D: ed_settle(e); ie_doc_select_none(d); return true;
+        case SDLK_I: if (!shift) return false; ed_settle(e); ie_doc_select_invert(d); return true;
         case SDLK_C: copy(e, shift, false); return true;
-        case SDLK_F:
-            if (fx_ui_last() < 0)
-                say(e, "No filter was used yet.");
-            else
-                open_filter(e, fx_ui_last(), true);
-            return true;
+        case SDLK_F: if (fx_ui_last() < 0) say(e, "No filter was used yet."); else open_filter(e, fx_ui_last(), true); return true;
         case SDLK_X: copy(e, false, true); return true;
-        case SDLK_V: paste(e); return true;
-        case SDLK_J:
-            ed_settle(e);
-            if (!ie_doc_layer_from_selected(d, shift)) say(e, "There is nothing to copy here.");
-            return true;
-        case SDLK_G:
-            ed_settle(e);
-            if (k->mod & SDL_KMOD_ALT)
-                toggle_clip(e);
-            else if (shift)
-                ie_doc_ungroup(d, ie_doc_active(d));
-            else
-                ie_doc_group_layer(d, ie_doc_active(d), "Group");
-            return true;
+        case SDLK_V: if (shift) return false; paste(e); return true;      /* with Shift: a new image, see main.cpp */
+        case SDLK_J: ed_settle(e); if (!ie_doc_layer_from_selected(d, shift)) say(e, "There is nothing to copy here."); return true;
+        case SDLK_G: ed_settle(e); if (k->mod & SDL_KMOD_ALT) toggle_clip(e); else if (shift) ie_doc_ungroup(d, ie_doc_active(d)); else ie_doc_group_layer(d, ie_doc_active(d), "Group"); return true;
         default: return false;
         }
     }
     switch (k->key) {
-    case SDLK_DELETE:
-    case SDLK_BACKSPACE:
-        if (!k->repeat) clear(e);
-        return true;
-    case SDLK_RETURN:
-    case SDLK_KP_ENTER:
-        if (fx_ui_is_open()) {
-            fx_ui_accept();
-            return true;
-        }
-        if (e->crop_on) {
-            crop_apply(e);
-            return true;
-        }
-        if (e->s.on) {
-            session_end(e, true);
-            return true;
-        }
+    case SDLK_DELETE: case SDLK_BACKSPACE: if (!k->repeat) clear(e); return true;
+    case SDLK_RETURN: case SDLK_KP_ENTER:
+        if (fx_ui_is_open()) { fx_ui_accept(); return true; }
+        if (e->crop_on) { crop_apply(e); return true; }
+        if (e->s.on) { session_end(e, true); return true; }
         return false;
-    case SDLK_LEFT:
-    case SDLK_RIGHT:
-    case SDLK_UP:
-    case SDLK_DOWN: {
+    case SDLK_LEFT: case SDLK_RIGHT: case SDLK_UP: case SDLK_DOWN: {
         const double by = shift ? 10 : 1;
-        const double dx = k->key == SDLK_LEFT    ? -by
-                          : k->key == SDLK_RIGHT ? by
-                                                 : 0,
-                     dy = k->key == SDLK_UP     ? -by
-                          : k->key == SDLK_DOWN ? by
-                                                : 0;
+        const double dx = k->key == SDLK_LEFT ? -by : k->key == SDLK_RIGHT ? by : 0, dy = k->key == SDLK_UP ? -by : k->key == SDLK_DOWN ? by : 0;
         if (e->h.tool == ED_TRANSFORM && e->s.on) {
             e->s.unit = SDL_min(e->s.unit, move_unit(e));
-            e->s.tx += dx * e->s.unit;
-            e->s.ty += dy * e->s.unit;
+            e->s.tx += dx * e->s.unit; e->s.ty += dy * e->s.unit;
             return true;
         }
         if (e->h.tool != ED_MOVE) return false;
@@ -1124,12 +902,13 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
 
 /* ---- menus ---- */
 
-void ed_edit_menu(Editor *e) {
+void ed_edit_menu(Editor *e, bool *new_image) {
     ImGui::Separator();
     if (ImGui::MenuItem("Cut", KEY_CTRL "+X")) copy(e, false, true);
     if (ImGui::MenuItem("Copy", KEY_CTRL "+C")) copy(e, false, false);
     if (ImGui::MenuItem("Copy all layers", KEY_CTRL "+Shift+C")) copy(e, true, false);
     if (ImGui::MenuItem("Paste as new layer", KEY_CTRL "+V", false, clipboard_any())) paste(e);
+    if (ImGui::MenuItem("Paste as new image", KEY_CTRL "+Shift+V", false, clipboard_any())) *new_image = true;
     if (ImGui::MenuItem("Clear", "Del")) clear(e);
 }
 
@@ -1140,8 +919,7 @@ static void add_adjustment(Editor *e, int type) {
 }
 
 static void adjustment_items(Editor *e) {
-    for (int i = 0; i < IE_ADJUST_COUNT; i++)
-        if (ImGui::MenuItem(ADJ_NAMES[i])) add_adjustment(e, i);
+    for (int i = 0; i < IE_ADJUST_COUNT; i++) if (ImGui::MenuItem(ADJ_NAMES[i])) add_adjustment(e, i);
 }
 
 static void mask_items(Editor *e) {
@@ -1156,8 +934,7 @@ static void mask_items(Editor *e) {
     ImGui::Separator();
     if (ImGui::MenuItem("Invert", NULL, false, has)) pick = M_INV;
     if (ImGui::MenuItem("Turn off", NULL, has && ie_doc_layer(d, a)->mask_off, has)) pick = M_OFF;
-    if (ImGui::MenuItem("Apply to pixels", NULL, false, has && kind != IE_LAYER_GROUP && kind != IE_LAYER_ADJUST))
-        pick = M_APPLY;
+    if (ImGui::MenuItem("Apply to pixels", NULL, false, has && kind != IE_LAYER_GROUP && kind != IE_LAYER_ADJUST)) pick = M_APPLY;
     if (ImGui::MenuItem("Delete", NULL, false, has)) pick = M_DELETE;
     if (pick == M_NONE) return;
     ed_settle(e);
@@ -1167,20 +944,13 @@ static void mask_items(Editor *e) {
     case M_HIDE: ok = ie_doc_add_mask(d, a, IE_MASK_HIDE_ALL); break;
     case M_SEL: ok = ie_doc_add_mask(d, a, IE_MASK_FROM_SELECTION); break;
     case M_INV: ok = ie_doc_invert_mask(d, a); break;
-    case M_OFF: {
-        ie_layer_props p = *ie_doc_layer(d, a);
-        p.mask_off = !p.mask_off;
-        ok = ie_doc_set_props(d, a, &p, "Layer mask on or off");
-        break;
-    }
+    case M_OFF: { ie_layer_props p = *ie_doc_layer(d, a); p.mask_off = !p.mask_off; ok = ie_doc_set_props(d, a, &p, "Layer mask on or off"); break; }
     case M_APPLY: ok = ie_doc_remove_mask(d, a, true); break;
     case M_DELETE: ok = ie_doc_remove_mask(d, a, false); break;
     case M_NONE: break;
     }
-    if (!ok)
-        say(e, "The mask could not be changed: out of memory.");
-    else if (pick == M_SHOW || pick == M_HIDE || pick == M_SEL)
-        say(e, "Painting now changes the mask: light shows, dark hides. Click M in the layer list to switch.");
+    if (!ok) say(e, "The mask could not be changed: out of memory.");
+    else if (pick == M_SHOW || pick == M_HIDE || pick == M_SEL) say(e, "Painting now changes the mask: light shows, dark hides. Click M in the layer list to switch.");
 }
 
 void ed_layer_menu(Editor *e) {
@@ -1189,42 +959,16 @@ void ed_layer_menu(Editor *e) {
     const ie_layer_kind kind = ie_doc_layer_kind(d, a);
     const bool full = kind == IE_LAYER_GROUP && ie_doc_layer_first(d, a) < a;
     ImGui::Separator();
-    if (ImGui::MenuItem("Copy to new layer", KEY_CTRL "+J")) {
-        ed_settle(e);
-        if (!ie_doc_layer_from_selected(d, false)) say(e, "There is nothing to copy here.");
-    }
-    if (ImGui::MenuItem("Cut to new layer", KEY_CTRL "+Shift+J", false, kind == IE_LAYER_RASTER)) {
-        ed_settle(e);
-        if (!ie_doc_layer_from_selected(d, true)) say(e, "There is nothing to cut here.");
-    }
+    if (ImGui::MenuItem("Copy to new layer", KEY_CTRL "+J")) { ed_settle(e); if (!ie_doc_layer_from_selected(d, false)) say(e, "There is nothing to copy here."); }
+    if (ImGui::MenuItem("Cut to new layer", KEY_CTRL "+Shift+J", false, kind == IE_LAYER_RASTER)) { ed_settle(e); if (!ie_doc_layer_from_selected(d, true)) say(e, "There is nothing to cut here."); }
     ImGui::Separator();
-    if (ImGui::MenuItem("Group", KEY_CTRL "+G")) {
-        ed_settle(e);
-        ie_doc_group_layer(d, a, "Group");
-    }
-    if (ImGui::MenuItem("Ungroup", KEY_CTRL "+Shift+G", false, full)) {
-        ed_settle(e);
-        ie_doc_ungroup(d, a);
-    }
-    if (ImGui::MenuItem("Merge group", NULL, false, full)) {
-        ed_settle(e);
-        if (!ie_doc_merge_group(d, a)) say(e, "This group holds several texture channels.");
-    }
-    if (ImGui::MenuItem("Clip to layer below", KEY_CTRL "+Alt+G", ie_doc_layer(d, a)->clip,
-                        ie_doc_layer(d, a)->clip || ie_doc_can_clip(d, a)))
-        toggle_clip(e);
-    if (ImGui::BeginMenu("New adjustment")) {
-        adjustment_items(e);
-        ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("Mask")) {
-        mask_items(e);
-        ImGui::EndMenu();
-    }
-    if (ImGui::MenuItem("Turn text into pixels", NULL, false, kind == IE_LAYER_TEXT)) {
-        ed_settle(e);
-        ie_doc_rasterize(d, a);
-    }
+    if (ImGui::MenuItem("Group", KEY_CTRL "+G")) { ed_settle(e); ie_doc_group_layer(d, a, "Group"); }
+    if (ImGui::MenuItem("Ungroup", KEY_CTRL "+Shift+G", false, full)) { ed_settle(e); ie_doc_ungroup(d, a); }
+    if (ImGui::MenuItem("Merge group", NULL, false, full)) { ed_settle(e); if (!ie_doc_merge_group(d, a)) say(e, "This group holds several texture channels."); }
+    if (ImGui::MenuItem("Clip to layer below", KEY_CTRL "+Alt+G", ie_doc_layer(d, a)->clip, ie_doc_layer(d, a)->clip || ie_doc_can_clip(d, a))) toggle_clip(e);
+    if (ImGui::BeginMenu("New adjustment")) { adjustment_items(e); ImGui::EndMenu(); }
+    if (ImGui::BeginMenu("Mask")) { mask_items(e); ImGui::EndMenu(); }
+    if (ImGui::MenuItem("Turn text into pixels", NULL, false, kind == IE_LAYER_TEXT)) { ed_settle(e); ie_doc_rasterize(d, a); }
     ImGui::Separator();
     if (ImGui::MenuItem("Flip left to right")) turn_layer(e, -1, 1, 0);
     if (ImGui::MenuItem("Flip top to bottom")) turn_layer(e, 1, -1, 0);
@@ -1245,22 +989,10 @@ void ed_select_menu(Editor *e) {
     ie_doc *d = e->h.doc;
     if (ImGui::BeginMenu("Select")) {
         const bool has = ie_doc_has_selection(d);
-        if (ImGui::MenuItem("All", KEY_CTRL "+A")) {
-            ed_settle(e);
-            ie_doc_select_all(d);
-        }
-        if (ImGui::MenuItem("None", KEY_CTRL "+D", false, has)) {
-            ed_settle(e);
-            ie_doc_select_none(d);
-        }
-        if (ImGui::MenuItem("Invert", KEY_CTRL "+Shift+I")) {
-            ed_settle(e);
-            ie_doc_select_invert(d);
-        }
-        if (ImGui::MenuItem("Layer's pixels")) {
-            ed_settle(e);
-            ie_doc_select_layer(d, ie_doc_active(d), IE_SEL_REPLACE);
-        }
+        if (ImGui::MenuItem("All", KEY_CTRL "+A")) { ed_settle(e); ie_doc_select_all(d); }
+        if (ImGui::MenuItem("None", KEY_CTRL "+D", false, has)) { ed_settle(e); ie_doc_select_none(d); }
+        if (ImGui::MenuItem("Invert", KEY_CTRL "+Shift+I")) { ed_settle(e); ie_doc_select_invert(d); }
+        if (ImGui::MenuItem("Layer's pixels")) { ed_settle(e); ie_doc_select_layer(d, ie_doc_active(d), IE_SEL_REPLACE); }
         ImGui::Separator();
         if (ImGui::MenuItem("Grow...", NULL, false, has)) ask(e, ASK_GROW);
         if (ImGui::MenuItem("Shrink...", NULL, false, has)) ask(e, ASK_SHRINK);
@@ -1278,39 +1010,24 @@ void ed_image_menu(Editor *e) {
     if (ImGui::MenuItem("Crop to selection", NULL, false, ie_doc_has_selection(d))) {
         ed_settle(e);
         int b[4];
-        if (ie_doc_selection_bounds(d, &b[0], &b[1], &b[2], &b[3]) &&
-            (b[2] - b[0] != ie_doc_width(d) || b[3] - b[1] != ie_doc_height(d)))
+        if (ie_doc_selection_bounds(d, &b[0], &b[1], &b[2], &b[3]) && (b[2] - b[0] != ie_doc_width(d) || b[3] - b[1] != ie_doc_height(d)))
             canvas_changed(e, ie_doc_set_canvas(d, b[0], b[1], b[2] - b[0], b[3] - b[1], true, "Crop"));
     }
     ImGui::Separator();
-    static const char *const TURNS[] = { "Turn left", "Turn right", "Turn upside down", "Flip left to right",
-                                         "Flip top to bottom" };
-    for (int i = 0; i < 5; i++)
-        if (ImGui::MenuItem(TURNS[i])) {
-            ed_settle(e);
-            canvas_changed(e, ie_doc_turn_image(d, (ie_turn)i));
-        }
+    static const char *const TURNS[] = { "Turn left", "Turn right", "Turn upside down", "Flip left to right", "Flip top to bottom" };
+    for (int i = 0; i < 5; i++) if (ImGui::MenuItem(TURNS[i])) { ed_settle(e); canvas_changed(e, ie_doc_turn_image(d, (ie_turn)i)); }
     ImGui::EndDisabled();
     if (endless(e)) ImGui::TextDisabled("An infinite canvas has no size or edges.");
     ImGui::Separator();
     if (ImGui::BeginMenu("Blend layers in")) {
         const bool srgb = ie_doc_srgb_blending(d);
-        if (ImGui::MenuItem("sRGB values", NULL, srgb)) {
-            ed_settle(e);
-            ie_doc_set_srgb_blending(d, true);
-        }
+        if (ImGui::MenuItem("sRGB values", NULL, srgb)) { ed_settle(e); ie_doc_set_srgb_blending(d, true); }
         ImGui::SetItemTooltip("As most other editors do. Middle grey is neutral in Overlay, Soft light and the like.");
-        if (ImGui::MenuItem("Linear light", NULL, !srgb)) {
-            ed_settle(e);
-            ie_doc_set_srgb_blending(d, false);
-        }
+        if (ImGui::MenuItem("Linear light", NULL, !srgb)) { ed_settle(e); ie_doc_set_srgb_blending(d, false); }
         ImGui::SetItemTooltip("As real light mixes. Soft edges between strong colours look cleaner.");
         ImGui::EndMenu();
     }
-    if (ImGui::MenuItem("Flatten image")) {
-        ed_settle(e);
-        if (!ie_doc_flatten_layers(d)) say(e, "The image could not be flattened: out of memory.");
-    }
+    if (ImGui::MenuItem("Flatten image")) { ed_settle(e); if (!ie_doc_flatten_layers(d)) say(e, "The image could not be flattened: out of memory."); }
 }
 
 /* ---- dialogs ---- */
@@ -1320,16 +1037,12 @@ static bool button(const char *label) { return ImGui::Button(label, ImVec2(ImGui
 void ed_popups(Editor *e) {
     const Vec at = view_middle(e);
     fx_ui_frame(&e->h, at.x, at.y);
-    static const char *const NAMES[] = {
-        NULL, "Image size", "Canvas size", "Grow selection", "Shrink selection", "Feather selection"
-    };
+    static const char *const NAMES[] = { NULL, "Image size", "Canvas size", "Grow selection", "Shrink selection", "Feather selection" };
     ie_doc *d = e->h.doc;
     if (e->ask != ASK_NONE && !ImGui::IsPopupOpen(NAMES[e->ask])) ImGui::OpenPopup(NAMES[e->ask]);
     for (int i = 1; i < (int)SDL_arraysize(NAMES); i++) {
         ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        if (!ImGui::BeginPopupModal(NAMES[i], NULL,
-                                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
-            continue;
+        if (!ImGui::BeginPopupModal(NAMES[i], NULL, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) continue;
         const int w = ie_doc_width(d), h = ie_doc_height(d);
         bool ok = true;
         ImGui::PushItemWidth(ImGui::GetFontSize() * 10.0f);
@@ -1340,10 +1053,8 @@ void ed_popups(Editor *e) {
             ImGui::PopItemFlag();
             if (i == ASK_IMAGE_SIZE) {
                 ImGui::Checkbox("Keep proportions", &e->ask_keep);
-                if (e->ask_keep && cw && e->ask_w > 0)
-                    e->ask_h = SDL_max(1, (int)SDL_round((double)SDL_min(e->ask_w, IE_DOC_MAX_SIDE) * h / w));
-                if (e->ask_keep && ch && e->ask_h > 0)
-                    e->ask_w = SDL_max(1, (int)SDL_round((double)SDL_min(e->ask_h, IE_DOC_MAX_SIDE) * w / h));
+                if (e->ask_keep && cw && e->ask_w > 0) e->ask_h = SDL_max(1, (int)SDL_round((double)SDL_min(e->ask_w, IE_DOC_MAX_SIDE) * h / w));
+                if (e->ask_keep && ch && e->ask_h > 0) e->ask_w = SDL_max(1, (int)SDL_round((double)SDL_min(e->ask_h, IE_DOC_MAX_SIDE) * w / h));
                 ImGui::Checkbox("Hard pixels (for pixel art)", &e->ask_nearest);
                 dpi_input("Resolution", &e->ask_dpi);
                 if (e->ask_dpi > 0 && e->ask_w > 0 && e->ask_h > 0) {
@@ -1361,32 +1072,21 @@ void ed_popups(Editor *e) {
                 }
             }
             ok = ie_doc_size_ok(e->ask_w, e->ask_h);
-            if (!ok)
-                ImGui::TextWrapped("Sizes run from 1 to %d pixels, up to %d megapixels.", IE_DOC_MAX_SIDE,
-                                   IE_DOC_MAX_PIXELS / 1000000);
-        } else if (i == ASK_FEATHER)
-            ImGui::SliderFloat("Radius", &e->ask_feather, 1, 250, "%.0f px",
-                               ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
-        else
-            ImGui::SliderInt("Distance", &e->ask_px, 1, 500, "%d px",
-                             ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+            if (!ok) ImGui::TextWrapped("Sizes run from 1 to %d pixels, up to %d megapixels.", IE_DOC_MAX_SIDE, IE_DOC_MAX_PIXELS / 1000000);
+        } else if (i == ASK_FEATHER) ImGui::SliderFloat("Radius", &e->ask_feather, 1, 250, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        else ImGui::SliderInt("Distance", &e->ask_px, 1, 500, "%d px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
         ImGui::PopItemWidth();
         ImGui::BeginDisabled(!ok);
-        if (theme_primary("OK", ImVec2(ImGui::GetFontSize() * 7.0f, 0)) ||
-            (ok && ImGui::IsKeyPressed(ImGuiKey_Enter, false))) {
+        if (theme_primary("OK", ImVec2(ImGui::GetFontSize() * 7.0f, 0)) || (ok && ImGui::IsKeyPressed(ImGuiKey_Enter, false))) {
             bool done = true;
             switch (i) {
             case ASK_IMAGE_SIZE:
                 if (e->ask_dpi != (int)SDL_lround(ie_doc_dpi(d))) ie_doc_set_dpi(d, e->ask_dpi);
-                if (e->ask_w != w || e->ask_h != h)
-                    canvas_changed(e, ie_doc_scale_image(d, e->ask_w, e->ask_h,
-                                                         e->ask_nearest ? IE_FILTER_NEAREST : IE_FILTER_SMOOTH));
+                if (e->ask_w != w || e->ask_h != h) canvas_changed(e, ie_doc_scale_image(d, e->ask_w, e->ask_h, e->ask_nearest ? IE_FILTER_NEAREST : IE_FILTER_SMOOTH));
                 break;
             case ASK_CANVAS_SIZE: {
-                const int x = -((e->ask_w - w) * (e->ask_anchor % 3) / 2),
-                          y = -((e->ask_h - h) * (e->ask_anchor / 3) / 2);
-                if (e->ask_w != w || e->ask_h != h)
-                    canvas_changed(e, ie_doc_set_canvas(d, x, y, e->ask_w, e->ask_h, false, "Canvas size"));
+                const int x = -((e->ask_w - w) * (e->ask_anchor % 3) / 2), y = -((e->ask_h - h) * (e->ask_anchor / 3) / 2);
+                if (e->ask_w != w || e->ask_h != h) canvas_changed(e, ie_doc_set_canvas(d, x, y, e->ask_w, e->ask_h, false, "Canvas size"));
                 break;
             }
             case ASK_GROW: done = ie_doc_select_grow(d, e->ask_px); break;
@@ -1400,10 +1100,7 @@ void ed_popups(Editor *e) {
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
-            e->ask = ASK_NONE;
-            ImGui::CloseCurrentPopup();
-        }
+        if (button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { e->ask = ASK_NONE; ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
 }
@@ -1417,29 +1114,14 @@ static void percent(const char *label, float *v) {
 
 static void transform_options(Editor *e) {
     Session *s = &e->s;
-    if (!s->on) {
-        ImGui::TextWrapped("This layer has nothing to transform.");
-        return;
-    }
-    float pos[2] = { (float)s->tx, (float)s->ty }, size[2] = { (float)(s->sx * 100), (float)(s->sy * 100) },
-          deg = (float)s->deg;
-    if (ImGui::DragFloat2("Move", pos, 1.0f, -20000, 20000, "%.0f px")) {
-        s->tx = SDL_round(pos[0]);
-        s->ty = SDL_round(pos[1]);
-    }
+    if (!s->on) { ImGui::TextWrapped("This layer has nothing to transform."); return; }
+    float pos[2] = { (float)s->tx, (float)s->ty }, size[2] = { (float)(s->sx * 100), (float)(s->sy * 100) }, deg = (float)s->deg;
+    if (ImGui::DragFloat2("Move", pos, 1.0f, -20000, 20000, "%.0f px")) { s->tx = SDL_round(pos[0]); s->ty = SDL_round(pos[1]); }
     if (ImGui::DragFloat2("Size", size, 0.5f, -5000, 5000, "%.1f%%")) {
         const bool x = SDL_fabs(size[0] / 100 - s->sx) > 1e-6;
         double nx = size[0] / 100, ny = size[1] / 100;
-        if (e->keep_ratio) {
-            if (x)
-                ny = s->sy * nx / s->sx;
-            else
-                nx = s->sx * ny / s->sy;
-        }
-        if (SDL_fabs(nx) >= 0.001 && SDL_fabs(ny) >= 0.001) {
-            s->sx = nx;
-            s->sy = ny;
-        }
+        if (e->keep_ratio) { if (x) ny = s->sy * nx / s->sx; else nx = s->sx * ny / s->sy; }
+        if (SDL_fabs(nx) >= 0.001 && SDL_fabs(ny) >= 0.001) { s->sx = nx; s->sy = ny; }
     }
     if (ImGui::DragFloat("Angle", &deg, 0.5f, -180, 180, "%.1f deg", ImGuiSliderFlags_AlwaysClamp)) s->deg = deg;
     ImGui::Checkbox("Keep proportions", &e->keep_ratio);
@@ -1451,22 +1133,15 @@ static void transform_options(Editor *e) {
 }
 
 static void text_options(Editor *e) {
-    if (!e->text_on) {
-        ImGui::TextWrapped("Click the image to write, or a text to change it.");
-        return;
-    }
+    if (!e->text_on) { ImGui::TextWrapped("Click the image to write, or a text to change it."); return; }
     bool changed = false;
     /* The press of a click on the canvas takes the focus away, so wait for its end. */
-    if (e->text_focus && !ImGui::IsAnyMouseDown() && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-        ImGui::SetKeyboardFocusHere();
-        e->text_focus = false;
-    }
+    if (e->text_focus && !ImGui::IsAnyMouseDown() && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) { ImGui::SetKeyboardFocusHere(); e->text_focus = false; }
     /* Escape means "done" here, but the text field takes it as "put the old text back". */
     static char kept[sizeof e->text.text];
     const bool done = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
     if (done) SDL_memcpy(kept, e->text.text, sizeof kept);
-    changed |= ImGui::InputTextMultiline("##text", e->text.text, sizeof e->text.text,
-                                         ImVec2(-1, ImGui::GetTextLineHeight() * 4.5f));
+    changed |= ImGui::InputTextMultiline("##text", e->text.text, sizeof e->text.text, ImVec2(-1, ImGui::GetTextLineHeight() * 4.5f));
     if (done && ImGui::IsItemDeactivated()) {
         SDL_memcpy(e->text.text, kept, sizeof kept);
         text_end(e);
@@ -1474,8 +1149,7 @@ static void text_options(Editor *e) {
     }
     if (e->font == -2) e->font = fonts_default();
     changed |= font_list(e->h.ren, e->h.density, &e->font);
-    changed |= ImGui::SliderFloat("Size", &e->text.size, 4, 1000, "%.0f px",
-                                  ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+    changed |= ImGui::SliderFloat("Size", &e->text.size, 4, 1000, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
     changed |= ImGui::SliderFloat("Line height", &e->text.line, 0.5f, 3, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     changed |= ImGui::Combo("Align", &e->text.align, "Left\0Centre\0Right\0");
     for (int i = 0; i < 3; i++) changed |= e->text_layer >= 0 && e->text.rgb[i] != to_byte(e->h.colour[i]);
@@ -1486,8 +1160,7 @@ static void text_options(Editor *e) {
 static void stroke_options(Editor *e) {
     ie_brush *b = e->h.brush;
     const EditTool t = e->h.tool;
-    ImGui::SliderFloat("Size", &b->size, 1.0f, 1000.0f, "%.0f px",
-                       ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SliderFloat("Size", &b->size, 1.0f, 1000.0f, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
     percent("Hardness", &b->hardness);
     if (t == ED_SMUDGE) {
         percent("Strength", &e->smudge);
@@ -1510,20 +1183,14 @@ static void stroke_options(Editor *e) {
         ImGui::Checkbox("Keep the distance", &e->clone_fixed);
         ImGui::SetItemTooltip("Otherwise each stroke starts again at the source");
         if (!e->clone_set) ImGui::TextWrapped("Alt+click the place to copy from.");
-    } else if (t == ED_HEAL)
-        ImGui::TextWrapped("Paint over a spot or scratch, a little wider than it is.");
+    } else if (t == ED_HEAL) ImGui::TextWrapped("Paint over a spot or scratch, a little wider than it is.");
     ImGui::Checkbox("Pen pressure: size", &b->pressure_size);
-    ImGui::Checkbox(t == ED_SMUDGE || t == ED_DODGE || t == ED_BURN ? "Pen pressure: strength###pressure"
-                                                                    : "Pen pressure: opacity###pressure",
-                    &b->pressure_opacity);
+    ImGui::Checkbox(t == ED_SMUDGE || t == ED_DODGE || t == ED_BURN ? "Pen pressure: strength###pressure" : "Pen pressure: opacity###pressure", &b->pressure_opacity);
 }
 
 void ed_options(Editor *e) {
     switch (e->h.tool) {
-    case ED_RECT:
-    case ED_ELLIPSE:
-    case ED_LASSO:
-    case ED_WAND:
+    case ED_RECT: case ED_ELLIPSE: case ED_LASSO: case ED_WAND:
         ImGui::Combo("Mode", &e->sel_op, "New\0Add\0Subtract\0Intersect\0");
         ImGui::SetItemTooltip("Shift adds, " KEY_CTRL " subtracts, both together intersect");
         if (e->h.tool == ED_WAND) {
@@ -1535,25 +1202,19 @@ void ed_options(Editor *e) {
         }
         if (e->h.tool != ED_LASSO) ImGui::Checkbox(e->h.tool == ED_RECT ? "Square" : "Circle", &e->square);
         ImGui::Checkbox("Soft edge", &e->feather_on);
-        if (e->feather_on)
-            ImGui::SliderFloat("Radius", &e->feather, 1, 250, "%.0f px",
-                               ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        if (e->feather_on) ImGui::SliderFloat("Radius", &e->feather, 1, 250, "%.0f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
         break;
     case ED_MOVE:
-        ImGui::TextWrapped(
-            "Drag to move the layer, or only what is selected. Arrow keys move by 1 pixel, with Shift by 10.");
+        ImGui::TextWrapped("Drag to move the layer, or only what is selected. Arrow keys move by 1 pixel, with Shift by 10.");
         break;
     case ED_TRANSFORM: transform_options(e); break;
     case ED_CROP:
-        if (!e->crop_on)
-            ImGui::TextWrapped("Drag over the part to keep.");
+        if (!e->crop_on) ImGui::TextWrapped("Drag over the part to keep.");
         else {
             int wh[2] = { e->crop[2] - e->crop[0], e->crop[3] - e->crop[1] };
             if (ImGui::InputInt2("Size", wh)) {
-                e->crop[2] = SDL_clamp(e->crop[0] + SDL_clamp(wh[0], 1, IE_DOC_MAX_SIDE), e->crop[0] + 1,
-                                       ie_doc_width(e->h.doc));
-                e->crop[3] = SDL_clamp(e->crop[1] + SDL_clamp(wh[1], 1, IE_DOC_MAX_SIDE), e->crop[1] + 1,
-                                       ie_doc_height(e->h.doc));
+                e->crop[2] = SDL_clamp(e->crop[0] + SDL_clamp(wh[0], 1, IE_DOC_MAX_SIDE), e->crop[0] + 1, ie_doc_width(e->h.doc));
+                e->crop[3] = SDL_clamp(e->crop[1] + SDL_clamp(wh[1], 1, IE_DOC_MAX_SIDE), e->crop[1] + 1, ie_doc_height(e->h.doc));
             }
         }
         ImGui::Checkbox("Delete what is cut off", &e->crop_cut);
@@ -1566,16 +1227,10 @@ void ed_options(Editor *e) {
         break;
     case ED_GRADIENT:
         ImGui::Combo("Shape", &e->grad_shape, "Linear\0Radial\0Mirrored\0");
-        ImGui::ColorEdit4("End colour", e->grad_to,
-                          ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar |
-                              ImGuiColorEditFlags_AlphaPreviewHalf);
+        ImGui::ColorEdit4("End colour", e->grad_to, ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf);
         ImGui::SetItemTooltip("It starts with the colour above. Alpha 0 fades out.");
         break;
-    case ED_CLONE:
-    case ED_HEAL:
-    case ED_SMUDGE:
-    case ED_DODGE:
-    case ED_BURN: stroke_options(e); break;
+    case ED_CLONE: case ED_HEAL: case ED_SMUDGE: case ED_DODGE: case ED_BURN: stroke_options(e); break;
     case ED_TEXT: text_options(e); break;
     default: break;
     }
@@ -1586,53 +1241,39 @@ static void curve_editor(ie_doc *d, int layer, ie_layer_props *p) {
     ie_adjust *a = &p->adjust;
     const float side = SDL_min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 11.0f);
     const ImVec2 o = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("curve", ImVec2(side, side),
-                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    ImGui::InvisibleButton("curve", ImVec2(side, side), ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
     const ImVec2 m = ImGui::GetIO().MousePos;
     const float x = SDL_clamp((m.x - o.x) / side, 0.0f, 1.0f), y = SDL_clamp(1 - (m.y - o.y) / side, 0.0f, 1.0f);
     int near_i = -1;
-    for (int i = 0; i < a->npts; i++)
-        if (SDL_fabsf(a->px[i] - x) < 0.05f && SDL_fabsf(a->py[i] - y) < 0.08f) near_i = i;
+    for (int i = 0; i < a->npts; i++) if (SDL_fabsf(a->px[i] - x) < 0.05f && SDL_fabsf(a->py[i] - y) < 0.08f) near_i = i;
     bool changed = false;
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
         held = near_i;
         if (held < 0 && a->npts < IE_CURVE_MAX) {
             int k = a->npts++;
-            for (; k > 0 && a->px[k - 1] > x; k--) {
-                a->px[k] = a->px[k - 1];
-                a->py[k] = a->py[k - 1];
-            }
-            a->px[k] = x;
-            a->py[k] = y;
+            for (; k > 0 && a->px[k - 1] > x; k--) { a->px[k] = a->px[k - 1]; a->py[k] = a->py[k - 1]; }
+            a->px[k] = x; a->py[k] = y;
             held = k;
             changed = true;
         }
     }
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && near_i > 0 && near_i < a->npts - 1) {
         a->npts--;
-        for (int k = near_i; k < a->npts; k++) {
-            a->px[k] = a->px[k + 1];
-            a->py[k] = a->py[k + 1];
-        }
+        for (int k = near_i; k < a->npts; k++) { a->px[k] = a->px[k + 1]; a->py[k] = a->py[k + 1]; }
         changed = true;
         held = -1;
     }
     if (ImGui::IsItemActive() && held >= 0 && held < a->npts && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 1.0f)) {
         const float lo = held ? a->px[held - 1] + 0.01f : 0, hi = held < a->npts - 1 ? a->px[held + 1] - 0.01f : 1;
-        a->px[held] = SDL_clamp(x, lo, SDL_max(lo, hi));
-        a->py[held] = y;
+        a->px[held] = SDL_clamp(x, lo, SDL_max(lo, hi)); a->py[held] = y;
         changed = true;
     }
     if (changed) ie_doc_preview_props(d, layer, p);
-    if (ImGui::IsItemDeactivated()) {
-        held = -1;
-        ie_doc_commit_preview(d, "Edit curve");
-    }
+    if (ImGui::IsItemDeactivated()) { held = -1; ie_doc_commit_preview(d, "Edit curve"); }
     ImGui::SetItemTooltip("Click to add a point, drag to move it, right-click to remove it");
 
     ImDrawList *dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(o, ImVec2(o.x + side, o.y + side), ImGui::GetColorU32(ImGuiCol_FrameBg),
-                      ImGui::GetStyle().FrameRounding);
+    dl->AddRectFilled(o, ImVec2(o.x + side, o.y + side), ImGui::GetColorU32(ImGuiCol_FrameBg), ImGui::GetStyle().FrameRounding);
     for (int i = 1; i < 4; i++) {
         const float t = side * (float)i / 4;
         dl->AddLine(ImVec2(o.x + t, o.y), ImVec2(o.x + t, o.y + side), ImGui::GetColorU32(ImGuiCol_Separator));
@@ -1657,9 +1298,7 @@ static void curve_editor(ie_doc *d, int layer, ie_layer_props *p) {
     ImVec2 line[65];
     for (int i = 0; i <= 64; i++) line[i] = ImVec2(o.x + side * (float)i / 64, o.y + side * (1 - ramp[i]));
     dl->AddPolyline(line, 65, IM_COL32(230, 230, 230, 255), 1.5f);
-    for (int i = 0; i < a->npts; i++)
-        dl->AddCircleFilled(ImVec2(o.x + a->px[i] * side, o.y + (1 - a->py[i]) * side), 4,
-                            ImGui::GetColorU32(ImGuiCol_CheckboxSelectedBg));
+    for (int i = 0; i < a->npts; i++) dl->AddCircleFilled(ImVec2(o.x + a->px[i] * side, o.y + (1 - a->py[i]) * side), 4, ImGui::GetColorU32(ImGuiCol_CheckboxSelectedBg));
 }
 
 static void adjustment_panel(Editor *e, int i) {
@@ -1668,34 +1307,21 @@ static void adjustment_panel(Editor *e, int i) {
     ie_adjust *a = &p.adjust;
     ImGui::SeparatorText(ADJ_NAMES[a->type]);
     if (a->type == IE_ADJUST_INVERT) return;
-    if (a->type == IE_ADJUST_CURVES) {
-        curve_editor(d, i, &p);
-        return;
-    }
-    static const struct {
-        int type, v;
-        const char *label;
-        float lo, hi, unit;
-        const char *fmt;
-    } ROWS[] = { { IE_ADJUST_BRIGHTNESS, 0, "Brightness", -100, 100, 100, "%.0f" },
-                 { IE_ADJUST_BRIGHTNESS, 1, "Contrast", -100, 100, 100, "%.0f" },
-                 { IE_ADJUST_LEVELS, 0, "Black point", 0, 255, 255, "%.0f" },
-                 { IE_ADJUST_LEVELS, 1, "White point", 0, 255, 255, "%.0f" },
-                 { IE_ADJUST_LEVELS, 2, "Midtones", 0.1f, 10, 1, "%.2f" },
-                 { IE_ADJUST_LEVELS, 3, "Darkest out", 0, 255, 255, "%.0f" },
-                 { IE_ADJUST_LEVELS, 4, "Lightest out", 0, 255, 255, "%.0f" },
-                 { IE_ADJUST_HUE, 0, "Hue", -180, 180, 1, "%.0f deg" },
-                 { IE_ADJUST_HUE, 1, "Saturation", -100, 100, 100, "%.0f" },
-                 { IE_ADJUST_HUE, 2, "Lightness", -100, 100, 100, "%.0f" },
-                 { IE_ADJUST_THRESHOLD, 0, "Level", 0, 255, 255, "%.0f" },
-                 { IE_ADJUST_POSTERIZE, 0, "Steps", 2, 64, 1, "%.0f" } };
+    if (a->type == IE_ADJUST_CURVES) { curve_editor(d, i, &p); return; }
+    static const struct { int type, v; const char *label; float lo, hi, unit; const char *fmt; } ROWS[] = {
+        { IE_ADJUST_BRIGHTNESS, 0, "Brightness", -100, 100, 100, "%.0f" }, { IE_ADJUST_BRIGHTNESS, 1, "Contrast", -100, 100, 100, "%.0f" },
+        { IE_ADJUST_LEVELS, 0, "Black point", 0, 255, 255, "%.0f" }, { IE_ADJUST_LEVELS, 1, "White point", 0, 255, 255, "%.0f" },
+        { IE_ADJUST_LEVELS, 2, "Midtones", 0.1f, 10, 1, "%.2f" },
+        { IE_ADJUST_LEVELS, 3, "Darkest out", 0, 255, 255, "%.0f" }, { IE_ADJUST_LEVELS, 4, "Lightest out", 0, 255, 255, "%.0f" },
+        { IE_ADJUST_HUE, 0, "Hue", -180, 180, 1, "%.0f deg" }, { IE_ADJUST_HUE, 1, "Saturation", -100, 100, 100, "%.0f" },
+        { IE_ADJUST_HUE, 2, "Lightness", -100, 100, 100, "%.0f" },
+        { IE_ADJUST_THRESHOLD, 0, "Level", 0, 255, 255, "%.0f" }, { IE_ADJUST_POSTERIZE, 0, "Steps", 2, 64, 1, "%.0f" } };
     ImGui::PushItemWidth(ImGui::GetFontSize() * 9.0f);
     for (int k = 0; k < (int)SDL_arraysize(ROWS); k++) {
         if (ROWS[k].type != a->type) continue;
         float v = a->v[ROWS[k].v] * ROWS[k].unit;
         const bool lg = a->type == IE_ADJUST_LEVELS && ROWS[k].v == 2;
-        if (ImGui::SliderFloat(ROWS[k].label, &v, ROWS[k].lo, ROWS[k].hi, ROWS[k].fmt,
-                               ImGuiSliderFlags_AlwaysClamp | (lg ? ImGuiSliderFlags_Logarithmic : 0))) {
+        if (ImGui::SliderFloat(ROWS[k].label, &v, ROWS[k].lo, ROWS[k].hi, ROWS[k].fmt, ImGuiSliderFlags_AlwaysClamp | (lg ? ImGuiSliderFlags_Logarithmic : 0))) {
             a->v[ROWS[k].v] = v / ROWS[k].unit;
             ie_doc_preview_props(d, i, &p);
         }
@@ -1710,18 +1336,11 @@ void ed_layer_panel(Editor *e) {
     if (ie_doc_layer_kind(d, a) == IE_LAYER_ADJUST) adjustment_panel(e, a);
     if (ie_doc_layer_kind(d, a) == IE_LAYER_GROUP) {
         ie_layer_props p = *ie_doc_layer(d, a);
-        if (ImGui::Checkbox("Blend with layers below", &p.pass_through)) {
-            ed_settle(e);
-            ie_doc_set_props(d, a, &p, "Group blending");
-        }
+        if (ImGui::Checkbox("Blend with layers below", &p.pass_through)) { ed_settle(e); ie_doc_set_props(d, a, &p, "Group blending"); }
     }
     const float gap = ImGui::GetStyle().ItemSpacing.x, bw = (ImGui::GetContentRegionAvail().x - gap * 3) / 4;
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                        ImVec2(ImGui::GetStyle().FramePadding.x * 0.5f, ImGui::GetStyle().FramePadding.y));
-    if (ImGui::Button("Group", ImVec2(bw, 0))) {
-        ed_settle(e);
-        ie_doc_add_group(d, "Group");
-    }
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x * 0.5f, ImGui::GetStyle().FramePadding.y));
+    if (ImGui::Button("Group", ImVec2(bw, 0))) { ed_settle(e); ie_doc_add_group(d, "Group"); }
     ImGui::SetItemTooltip("Add an empty group. " KEY_CTRL "+G puts the active layer into a new one.");
     ImGui::SameLine();
     const bool clip = ie_doc_layer(d, a)->clip;
@@ -1737,20 +1356,13 @@ void ed_layer_panel(Editor *e) {
     if (ImGui::Button("Adjust", ImVec2(bw, 0))) ImGui::OpenPopup("adjust");
     ImGui::SetItemTooltip("Add an adjustment layer. With a selection it starts out limited to it.");
     ImGui::PopStyleVar();
-    if (ImGui::BeginPopup("mask")) {
-        mask_items(e);
-        ImGui::EndPopup();
-    }
-    if (ImGui::BeginPopup("adjust")) {
-        adjustment_items(e);
-        ImGui::EndPopup();
-    }
+    if (ImGui::BeginPopup("mask")) { mask_items(e); ImGui::EndPopup(); }
+    if (ImGui::BeginPopup("adjust")) { adjustment_items(e); ImGui::EndPopup(); }
 }
 
 /* Children stand further right than their group, clipped layers than their base. */
 static float row_indent(const ie_doc *d, int i) {
-    return ((float)ie_doc_layer_depth(d, i) + (ie_doc_clip_base(d, i) >= 0 ? 1.0f : 0.0f)) * ImGui::GetFontSize() *
-           0.9f;
+    return ((float)ie_doc_layer_depth(d, i) + (ie_doc_clip_base(d, i) >= 0 ? 1.0f : 0.0f)) * ImGui::GetFontSize() * 0.9f;
 }
 
 void ed_row_begin(Editor *e, int i) {
@@ -1759,8 +1371,7 @@ void ed_row_begin(Editor *e, int i) {
     if (ie_doc_clip_base(e->h.doc, i) < 0) return;
     /* A small arrow down to the layer it is clipped to. */
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    const float x = at.x - em * 0.5f, y = at.y + ImGui::GetFrameHeight() * 0.5f, s = em * 0.22f,
-                line = SDL_max(1.0f, em * 0.09f);
+    const float x = at.x - em * 0.5f, y = at.y + ImGui::GetFrameHeight() * 0.5f, s = em * 0.22f, line = SDL_max(1.0f, em * 0.09f);
     const ImU32 col = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     const ImVec2 bend[3] = { ImVec2(x + s * 1.4f, y - s * 1.2f), ImVec2(x, y - s * 1.2f), ImVec2(x, y + s * 1.6f) };
     const ImVec2 tip[3] = { ImVec2(x - s, y + s * 0.6f), ImVec2(x, y + s * 1.6f), ImVec2(x + s, y + s * 0.6f) };
@@ -1777,7 +1388,7 @@ void ed_row_end(Editor *e, int i) {
     const float kx = right - (mask ? em * 1.8f : 0) - ImGui::CalcTextSize(KIND[kind]).x;
     const float name_end = ImGui::GetCursorPosX() + row_indent(d, i) + ImGui::GetFrameHeightWithSpacing() +
                            ImGui::CalcTextSize(ie_doc_layer(d, i)->name).x + em * 0.5f;
-    if (kind != IE_LAYER_RASTER && name_end < kx) { /* a long name goes first */
+    if (kind != IE_LAYER_RASTER && name_end < kx) {   /* a long name goes first */
         ImGui::SameLine(kx);
         ImGui::TextDisabled("%s", KIND[kind]);
     }
@@ -1785,14 +1396,9 @@ void ed_row_end(Editor *e, int i) {
     ImGui::SameLine(right - em * 1.3f);
     const bool on = i == ie_doc_active(d) && ie_doc_target(d) == IE_TARGET_MASK;
     if (on) theme_push_choice(true);
-    if (ImGui::SmallButton(ie_doc_layer(d, i)->mask_off ? "-" : "M")) {
-        ed_settle(e);
-        ie_doc_set_active(d, i);
-        ie_doc_edit_mask(d, !on);
-    }
+    if (ImGui::SmallButton(ie_doc_layer(d, i)->mask_off ? "-" : "M")) { ed_settle(e); ie_doc_set_active(d, i); ie_doc_edit_mask(d, !on); }
     if (on) theme_pop_choice();
-    ImGui::SetItemTooltip(on ? "Painting changes the mask. Click to paint on the layer."
-                             : "Click to paint on the mask");
+    ImGui::SetItemTooltip(on ? "Painting changes the mask. Click to paint on the layer." : "Click to paint on the mask");
 }
 
 /* ---- per frame ---- */
@@ -1800,14 +1406,11 @@ void ed_row_end(Editor *e, int i) {
 void ed_update(Editor *e, bool idle) {
     idle = idle && !fx_ui_is_open();
     /* The transform tool always has the active layer in hand. */
-    if (idle && e->h.tool == ED_TRANSFORM && !e->s.on && !ie_doc_in_stroke(e->h.doc) && !ImGui::IsAnyMouseDown() &&
-        !ImGui::IsAnyItemActive())
+    if (idle && e->h.tool == ED_TRANSFORM && !e->s.on && !ie_doc_in_stroke(e->h.doc) && !ImGui::IsAnyMouseDown() && !ImGui::IsAnyItemActive())
         session_begin(e, true);
     /* Untouched and by now a very different zoom: take it up again from here. */
     Frame f;
-    if (idle && e->s.on && e->drag == DRAG_NONE && !session_changed(&e->s) &&
-        (!frame(e, &f) || f.k > 16 || f.k < 1.0 / 16))
-        session_end(e, false);
+    if (idle && e->s.on && e->drag == DRAG_NONE && !session_changed(&e->s) && (!frame(e, &f) || f.k > 16 || f.k < 1.0 / 16)) session_end(e, false);
 }
 
 static void two_lines(ImDrawList *dl, const ImVec2 *p, int n, bool closed) {
@@ -1818,13 +1421,12 @@ static void two_lines(ImDrawList *dl, const ImVec2 *p, int n, bool closed) {
 
 static void handles(ImDrawList *dl, ImVec2 c, ImVec2 ax, ImVec2 ay) {
     const float r = handle_size();
-    for (int j = -1; j <= 1; j++)
-        for (int i = -1; i <= 1; i++) {
-            if (!i && !j) continue;
-            const ImVec2 p(c.x + ax.x * (float)i + ay.x * (float)j, c.y + ax.y * (float)i + ay.y * (float)j);
-            dl->AddRectFilled(ImVec2(p.x - r, p.y - r), ImVec2(p.x + r, p.y + r), IM_COL32(255, 255, 255, 255));
-            dl->AddRect(ImVec2(p.x - r, p.y - r), ImVec2(p.x + r, p.y + r), IM_COL32(0, 0, 0, 255));
-        }
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        if (!i && !j) continue;
+        const ImVec2 p(c.x + ax.x * (float)i + ay.x * (float)j, c.y + ax.y * (float)i + ay.y * (float)j);
+        dl->AddRectFilled(ImVec2(p.x - r, p.y - r), ImVec2(p.x + r, p.y + r), IM_COL32(255, 255, 255, 255));
+        dl->AddRect(ImVec2(p.x - r, p.y - r), ImVec2(p.x + r, p.y + r), IM_COL32(0, 0, 0, 255));
+    }
 }
 
 void ed_overlay(Editor *e, float mx, float my, bool over) {
@@ -1836,24 +1438,17 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
     if (fx_ui_centre(&mid.x, &mid.y)) {
         const ImVec2 p = to_win(e, mid.x, mid.y);
         const float r = handle_size() * 2;
-        const ImVec2 h[2] = { ImVec2(p.x - r, p.y), ImVec2(p.x + r, p.y) },
-                     v[2] = { ImVec2(p.x, p.y - r), ImVec2(p.x, p.y + r) };
+        const ImVec2 h[2] = { ImVec2(p.x - r, p.y), ImVec2(p.x + r, p.y) }, v[2] = { ImVec2(p.x, p.y - r), ImVec2(p.x, p.y + r) };
         two_lines(dl, h, 2, false);
         two_lines(dl, v, 2, false);
     }
     if (e->s.on) {
         session_frame(e, &c, &ax, &ay);
-        const ImVec2 q[4] = { ImVec2(c.x - ax.x - ay.x, c.y - ax.y - ay.y),
-                              ImVec2(c.x + ax.x - ay.x, c.y + ax.y - ay.y),
-                              ImVec2(c.x + ax.x + ay.x, c.y + ax.y + ay.y),
-                              ImVec2(c.x - ax.x + ay.x, c.y - ax.y + ay.y) };
-        if (e->s.tex)
-            dl->AddImageQuad((ImTextureID)(intptr_t)e->s.tex, q[0], q[1], q[2], q[3], ImVec2(0, 0), ImVec2(e->s.u, 0),
-                             ImVec2(e->s.u, e->s.v), ImVec2(0, e->s.v));
-        if (e->h.tool == ED_TRANSFORM) {
-            two_lines(dl, q, 4, true);
-            handles(dl, c, ax, ay);
-        }
+        const ImVec2 q[4] = { ImVec2(c.x - ax.x - ay.x, c.y - ax.y - ay.y), ImVec2(c.x + ax.x - ay.x, c.y + ax.y - ay.y),
+                              ImVec2(c.x + ax.x + ay.x, c.y + ax.y + ay.y), ImVec2(c.x - ax.x + ay.x, c.y - ax.y + ay.y) };
+        if (e->s.tex) dl->AddImageQuad((ImTextureID)(intptr_t)e->s.tex, q[0], q[1], q[2], q[3],
+                                       ImVec2(0, 0), ImVec2(e->s.u, 0), ImVec2(e->s.u, e->s.v), ImVec2(0, e->s.v));
+        if (e->h.tool == ED_TRANSFORM) { two_lines(dl, q, 4, true); handles(dl, c, ax, ay); }
     }
     if (e->drag == DRAG_SHAPE && e->far) {
         double b[4];
@@ -1861,18 +1456,10 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
         const ImVec2 p = to_win(e, b[0], b[1]), q = to_win(e, b[2], b[3]);
         ImVec2 pts[64];
         int n = 4;
-        if (e->h.tool == ED_ELLIPSE)
-            for (n = 0; n < 64; n++) {
-                const float t = (float)n * SDL_PI_F / 32;
-                pts[n] = ImVec2((p.x + q.x) / 2 + (q.x - p.x) / 2 * SDL_cosf(t),
-                                (p.y + q.y) / 2 + (q.y - p.y) / 2 * SDL_sinf(t));
-            }
-        else {
-            pts[0] = p;
-            pts[1] = ImVec2(q.x, p.y);
-            pts[2] = q;
-            pts[3] = ImVec2(p.x, q.y);
-        }
+        if (e->h.tool == ED_ELLIPSE) for (n = 0; n < 64; n++) {
+            const float t = (float)n * SDL_PI_F / 32;
+            pts[n] = ImVec2((p.x + q.x) / 2 + (q.x - p.x) / 2 * SDL_cosf(t), (p.y + q.y) / 2 + (q.y - p.y) / 2 * SDL_sinf(t));
+        } else { pts[0] = p; pts[1] = ImVec2(q.x, p.y); pts[2] = q; pts[3] = ImVec2(p.x, q.y); }
         two_lines(dl, pts, n, true);
     }
     if (e->drag == DRAG_LASSO && e->path_n > 1) {
@@ -1885,11 +1472,9 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
     if (e->drag == DRAG_LINE && e->far) {
         const ImVec2 p[2] = { to_win(e, e->from.x, e->from.y), to_win(e, e->to.x, e->to.y) };
         two_lines(dl, p, 2, false);
-        dl->AddCircleFilled(p[0], 5,
-                            IM_COL32(to_byte(e->h.colour[0]), to_byte(e->h.colour[1]), to_byte(e->h.colour[2]), 255));
+        dl->AddCircleFilled(p[0], 5, IM_COL32(to_byte(e->h.colour[0]), to_byte(e->h.colour[1]), to_byte(e->h.colour[2]), 255));
         dl->AddCircle(p[0], 6, IM_COL32(255, 255, 255, 255));
-        dl->AddCircleFilled(p[1], 5,
-                            IM_COL32(to_byte(e->grad_to[0]), to_byte(e->grad_to[1]), to_byte(e->grad_to[2]), 255));
+        dl->AddCircleFilled(p[1], 5, IM_COL32(to_byte(e->grad_to[0]), to_byte(e->grad_to[1]), to_byte(e->grad_to[2]), 255));
         dl->AddCircle(p[1], 6, IM_COL32(255, 255, 255, 255));
     }
     if (e->crop_on) {
@@ -1913,12 +1498,11 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
             const double z = canvas_zoom(e->h.view, e->h.doc) / e->h.density;
             s = ImVec2(mx + (float)(by.x * z), my + (float)(by.y * z));
         }
-        const ImVec2 h[2] = { ImVec2(s.x - 7, s.y), ImVec2(s.x + 7, s.y) },
-                     v[2] = { ImVec2(s.x, s.y - 7), ImVec2(s.x, s.y + 7) };
+        const ImVec2 h[2] = { ImVec2(s.x - 7, s.y), ImVec2(s.x + 7, s.y) }, v[2] = { ImVec2(s.x, s.y - 7), ImVec2(s.x, s.y + 7) };
         two_lines(dl, h, 2, false);
         two_lines(dl, v, 2, false);
     }
-    if (e->text_on) { /* where the text starts */
+    if (e->text_on) {                                /* where the text starts */
         const ImVec2 p[2] = { to_win(e, e->text.x, e->text.y), to_win(e, e->text.x, e->text.y - e->text.size * 0.8) };
         two_lines(dl, p, 2, false);
     }
@@ -1936,31 +1520,21 @@ static void find_outline(Editor *e, const SDL_FRect &area) {
     double ox, oy;
     canvas_to_doc(e->h.view, e->h.doc, area.x + 0.5f, area.y + 0.5f, &ox, &oy);
     const int dw = ie_doc_width(e->h.doc), dh = ie_doc_height(e->h.doc);
-    const bool wrap = ie_doc_mode(e->h.doc) == IE_CANVAS_WRAP; /* show it in every repeat */
+    const bool wrap = ie_doc_mode(e->h.doc) == IE_CANVAS_WRAP;         /* show it in every repeat */
     const ie_tile_store *sel = ie_doc_selection(e->h.doc);
     e->ants_n = 0;
-    uint8_t *seen = NULL; /* infinite: the selection in view */
+    uint8_t *seen = NULL;                                        /* infinite: the selection in view */
     const double seen_x = SDL_floor(ox), seen_y = SDL_floor(oy);
-    const int seen_w = (int)(SDL_floor(ox + (w - 1) / z) - seen_x) + 1,
-              seen_h = (int)(SDL_floor(oy + (h - 1) / z) - seen_y) + 1;
+    const int seen_w = (int)(SDL_floor(ox + (w - 1) / z) - seen_x) + 1, seen_h = (int)(SDL_floor(oy + (h - 1) / z) - seen_y) + 1;
     if (endless(e)) {
         seen = (uint8_t *)SDL_malloc((size_t)seen_w * (size_t)seen_h);
-        if (!seen || !ie_doc_read_selection(e->h.doc, (int64_t)seen_x, (int64_t)seen_y, seen_w, seen_h, seen)) {
-            SDL_free(seen);
-            return;
-        }
+        if (!seen || !ie_doc_read_selection(e->h.doc, (int64_t)seen_x, (int64_t)seen_y, seen_w, seen_h, seen)) { SDL_free(seen); return; }
     }
-    uint8_t *rows = (uint8_t *)SDL_calloc(3, (size_t)w + 2); /* above, this one, below; one clear pixel each side */
+    uint8_t *rows = (uint8_t *)SDL_calloc(3, (size_t)w + 2);     /* above, this one, below; one clear pixel each side */
     int *col = (int *)SDL_malloc((size_t)w * sizeof(int));
     if (rows && col) {
-        if (seen)
-            for (int x = 0; x < w; x++) col[x] = (int)(SDL_floor(ox + x / z) - seen_x);
-        else
-            for (int x = 0; x < w; x++) {
-                double v = SDL_floor(ox + x / z);
-                if (wrap) v -= SDL_floor(v / dw) * dw;
-                col[x] = v >= 0 && v < dw ? (int)v : -1;
-            }
+        if (seen) for (int x = 0; x < w; x++) col[x] = (int)(SDL_floor(ox + x / z) - seen_x);
+        else for (int x = 0; x < w; x++) { double v = SDL_floor(ox + x / z); if (wrap) v -= SDL_floor(v / dw) * dw; col[x] = v >= 0 && v < dw ? (int)v : -1; }
         uint8_t *up = rows, *at = rows + w + 2, *dn = rows + (w + 2) * 2;
         for (int y = -1; y <= h; y++) {
             /* dn becomes row y + 1; afterwards at is row y. */
@@ -2000,10 +1574,7 @@ static void find_outline(Editor *e, const SDL_FRect &area) {
                 }
                 e->ants[e->ants_n++] = SDL_FPoint{ area.x + (float)(x - 1), area.y + (float)y };
             }
-            uint8_t *t = up;
-            up = at;
-            at = dn;
-            dn = t;
+            uint8_t *t = up; up = at; at = dn; dn = t;
         }
     }
     SDL_free(seen);
@@ -2014,32 +1585,24 @@ static void find_outline(Editor *e, const SDL_FRect &area) {
 void ed_draw_selection(Editor *e) {
     if (!ie_doc_has_selection(e->h.doc) || e->s.on) return;
     const float k = e->h.density;
-    const SDL_FRect area = { SDL_roundf(e->h.area.x * k), SDL_roundf(e->h.area.y * k), SDL_roundf(e->h.area.w * k),
-                             SDL_roundf(e->h.area.h * k) };
+    const SDL_FRect area = { SDL_roundf(e->h.area.x * k), SDL_roundf(e->h.area.y * k), SDL_roundf(e->h.area.w * k), SDL_roundf(e->h.area.h * k) };
     double ox, oy;
     canvas_to_doc(e->h.view, e->h.doc, 0, 0, &ox, &oy);
     const double z = canvas_zoom(e->h.view, e->h.doc);
     const uint32_t v = ie_doc_selection_version(e->h.doc);
     const int32_t node = endless(e) ? ie_doc_view(e->h.doc)->node : 0;
-    if (e->ants_node != node || e->ants_doc != e->h.doc || e->ants_version != v || e->ants_ox != ox ||
-        e->ants_oy != oy || e->ants_zoom != z || SDL_memcmp(&area, &e->ants_area, sizeof area)) {
+    if (e->ants_node != node || e->ants_doc != e->h.doc || e->ants_version != v || e->ants_ox != ox || e->ants_oy != oy || e->ants_zoom != z ||
+        SDL_memcmp(&area, &e->ants_area, sizeof area)) {
         find_outline(e, area);
-        e->ants_doc = e->h.doc;
-        e->ants_version = v;
-        e->ants_node = node;
-        e->ants_ox = ox;
-        e->ants_oy = oy;
-        e->ants_zoom = z;
+        e->ants_doc = e->h.doc; e->ants_version = v;
+        e->ants_node = node; e->ants_ox = ox; e->ants_oy = oy; e->ants_zoom = z;
         e->ants_area = area;
     }
     const int phase = (int)(SDL_GetTicks() / 120 % 8);
     int na = 0, nb = 0;
     for (int i = 0; i < e->ants_n; i++) {
         const SDL_FPoint p = e->ants[i];
-        if (((int)p.x + (int)p.y + 8 - phase) % 8 < 4)
-            e->ants_a[na++] = p;
-        else
-            e->ants_b[nb++] = p;
+        if (((int)p.x + (int)p.y + 8 - phase) % 8 < 4) e->ants_a[na++] = p; else e->ants_b[nb++] = p;
     }
     SDL_SetRenderDrawColor(e->h.ren, 0, 0, 0, 255);
     if (na) SDL_RenderPoints(e->h.ren, e->ants_a, na);

@@ -95,6 +95,17 @@ void canvas_zoom_text(const canvas *c, const ie_doc *d, char *out, size_t cap) {
     SDL_snprintf(out, cap, "%.1f x 10^%.0f", m, x);
 }
 
+canvas_place canvas_get_place(const canvas *c) {
+    const canvas_place p = { c->zoom, c->ox, c->oy, c->area.w, c->area.h };
+    return p;
+}
+
+void canvas_set_place(canvas *c, const canvas_place *p) {
+    c->zoom = p->zoom;
+    c->ox = p->ox + (c->area.w - p->w) * 0.5;      /* the window may have another size by now */
+    c->oy = p->oy + (c->area.h - p->h) * 0.5;
+}
+
 void canvas_set_area(canvas *c, ie_doc *d, SDL_FRect a) {
     /* Keep the middle of the view in the middle when panels or the window
      * change size. */

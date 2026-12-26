@@ -18,14 +18,15 @@
 enum { MAX_MODELS = 64 };
 
 typedef struct model {
-    char id[96], name[128], file[160], license[96], version[48];
+    char     id[96], name[128], file[160], license[96], version[48];
+    char     graph[160];        /* describes the network when `file` holds only its weights */
     uint32_t task;
-    int size;     /* fixed square input; 0 = any size */
-    int multiple; /* any size, but a multiple of this */
-    int max, scale;
-    float mean[3], std[3];     /* applied to 0..1 colours */
-    float in_range, out_range; /* 1 or 255 */
-    bool stretch;              /* spread the output over the full range */
+    int      size;              /* fixed square input; 0 = any size */
+    int      multiple;          /* any size, but a multiple of this */
+    int      max, scale;
+    float    mean[3], std[3];   /* applied to 0..1 colours */
+    float    in_range, out_range;       /* 1 or 255 */
+    bool     stretch;           /* spread the output over the full range */
 } model;
 
 static model g_models[MAX_MODELS];
@@ -34,6 +35,8 @@ static uint32_t g_count;
 /* ---- catalogs ---- */
 
 static FILE *open_utf8(const char *path);
+static FILE *create_utf8(const char *path);
+static bool move_utf8(const char *from, const char *to);        /* over what is there */
 
 static yyjson_doc *read_json(const char *path) {
     FILE *f = open_utf8(path);
@@ -50,8 +53,19 @@ static FILE *open_utf8(const char *path) {
     wchar_t w[2048];
     return MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 2048) > 0 ? _wfopen(w, L"rb") : NULL;
 }
+static FILE *create_utf8(const char *path) {
+    wchar_t w[2048];
+    return MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 2048) > 0 ? _wfopen(w, L"wb") : NULL;
+}
+static bool move_utf8(const char *from, const char *to) {
+    wchar_t a[2048], b[2048];
+    return MultiByteToWideChar(CP_UTF8, 0, from, -1, a, 2048) > 0 && MultiByteToWideChar(CP_UTF8, 0, to, -1, b, 2048) > 0 &&
+           MoveFileExW(a, b, MOVEFILE_REPLACE_EXISTING);
+}
 #else
 static FILE *open_utf8(const char *path) { return fopen(path, "rb"); }
+static FILE *create_utf8(const char *path) { return fopen(path, "wb"); }
+static bool move_utf8(const char *from, const char *to) { return rename(from, to) == 0; }
 #endif
 
 static void copy(char *out, size_t cap, yyjson_val *o, const char *key, const char *def) {
@@ -66,19 +80,57 @@ static void three(float out[3], yyjson_val *arr, float def) {
     }
 }
 
-static void model_path(const model *m, char *out, size_t cap) {
-    snprintf(out, cap, "%s/%s", ip_setting("models_dir", "."), m->file);
+static void model_path(const char *file, char *out, size_t cap) { snprintf(out, cap, "%s/%s", ip_setting("models_dir", "."), file); }
+
+static bool in_models_dir(const char *name) {
+    char path[2048];
+    if (!name[0] || strpbrk(name, "/\\:")) return false;
+    model_path(name, path, sizeof path);
+    FILE *f = open_utf8(path);
+    if (f) fclose(f);
+    return f != NULL;
+}
+
+static char *read_all(const char *path, size_t *n) {
+    FILE *f = open_utf8(path);
+    char *data = NULL;
+    *n = 0;
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) == 0) {
+        const long len = ftell(f);
+        if (len > 0 && len < 64 << 20 && fseek(f, 0, SEEK_SET) == 0 && (data = (char *)malloc((size_t)len))) *n = fread(data, 1, (size_t)len, f);
+        if (*n != (size_t)len) { free(data); data = NULL; }
+    }
+    fclose(f);
+    return data;
+}
+
+/* ONNX Runtime wants a network's description in the same folder as its
+ * weights. The editor's own descriptions come with it, in the folder `graphs`
+ * beside the catalog, so put a copy there, and a new one after an update. */
+static void place_graph(const char *graph) {
+    char from[2048], to[2048], part[2060];
+    const char *cat = ip_setting("catalog", "ai_models.json");
+    size_t dir = strlen(cat), n, have;
+    while (dir > 0 && cat[dir - 1] != '/' && cat[dir - 1] != '\\') dir--;
+    snprintf(from, sizeof from, "%.*sgraphs/%s", (int)dir, cat, graph);
+    model_path(graph, to, sizeof to);
+    snprintf(part, sizeof part, "%s.part", to);
+    char *own = read_all(from, &n), *old = own ? read_all(to, &have) : NULL;
+    if (own && (!old || have != n || memcmp(own, old, n) != 0)) {
+        FILE *f = create_utf8(part);
+        if (f) {
+            const bool ok = fwrite(own, 1, n, f) == n;
+            if (fclose(f) == 0 && ok) move_utf8(part, to);
+        }
+    }
+    free(own); free(old);
 }
 
 static void add_catalog(const char *path) {
-    static const struct {
-        const char *name;
-        uint32_t bit;
-    } TASKS[] = { { "inpaint", IE_TASK_INPAINT },
-                  { "upscale", IE_TASK_UPSCALE },
-                  { "background_removal", IE_TASK_BG_REMOVE },
-                  { "depth", IE_TASK_DEPTH },
-                  { "edit", IE_TASK_FILTER } };
+    static const struct { const char *name; uint32_t bit; } TASKS[] = {
+        { "inpaint", IE_TASK_INPAINT }, { "upscale", IE_TASK_UPSCALE }, { "background_removal", IE_TASK_BG_REMOVE },
+        { "depth", IE_TASK_DEPTH }, { "edit", IE_TASK_FILTER } };
     yyjson_doc *d = read_json(path);
     yyjson_val *o;
     size_t i, max;
@@ -89,10 +141,10 @@ static void add_catalog(const char *path) {
         copy(m->id, sizeof m->id, o, "id", "");
         copy(m->name, sizeof m->name, o, "name", m->id);
         copy(m->file, sizeof m->file, o, "file", "");
+        copy(m->graph, sizeof m->graph, o, "graph", "");
         copy(m->license, sizeof m->license, o, "license", "unknown");
         copy(m->version, sizeof m->version, o, "version", "");
-        for (size_t t = 0; t < sizeof TASKS / sizeof TASKS[0]; t++)
-            if (yyjson_equals_str(yyjson_obj_get(o, "task"), TASKS[t].name)) m->task = TASKS[t].bit;
+        for (size_t t = 0; t < sizeof TASKS / sizeof TASKS[0]; t++) if (yyjson_equals_str(yyjson_obj_get(o, "task"), TASKS[t].name)) m->task = TASKS[t].bit;
         m->size = yyjson_get_int(yyjson_obj_get(o, "size"));
         m->multiple = yyjson_get_int(yyjson_obj_get(o, "multiple"));
         m->max = yyjson_get_int(yyjson_obj_get(o, "max_size"));
@@ -104,27 +156,24 @@ static void add_catalog(const char *path) {
         three(m->std, yyjson_obj_get(o, "std"), 1.0f);
         if (m->multiple < 1) m->multiple = 1;
         if (m->size > 0) m->max = m->size;
-        bool ok = m->id[0] && m->file[0] && m->task && !strpbrk(m->file, "/\\:") && m->size >= 0 && m->size <= 8192 &&
-                  m->scale >= 0 && m->scale <= 8;
+        if (!in_models_dir(m->file)) {          /* one from before the weights came from the author */
+            copy(m->file, sizeof m->file, o, "old_file", "");
+            m->graph[0] = 0;
+        }
+        bool ok = m->id[0] && m->task && in_models_dir(m->file) && !strpbrk(m->graph, "/\\:") && m->size >= 0 && m->size <= 8192 && m->scale >= 0 && m->scale <= 8;
         for (int c = 0; c < 3; c++) ok = ok && m->std[c] != 0.0f;
         for (uint32_t k = 0; ok && k < g_count; k++) ok = strcmp(g_models[k].id, m->id) != 0;
-        char file[2048];
-        model_path(m, file, sizeof file);
-        FILE *f = ok ? open_utf8(file) : NULL;
-        if (!f) continue;
-        fclose(f);
-        g_count++;
+        if (ok) g_count++;
     }
     yyjson_doc_free(d);
 }
 
 static bool configure(char *err, size_t errlen) {
-    (void)err;
-    (void)errlen;
+    (void)err; (void)errlen;
     char own[2048];
     g_count = 0;
     snprintf(own, sizeof own, "%s/models.json", ip_setting("models_dir", "."));
-    add_catalog(own); /* the user's descriptions come first */
+    add_catalog(own);                       /* the user's descriptions come first */
     add_catalog(ip_setting("catalog", "ai_models.json"));
     return true;
 }
@@ -150,14 +199,15 @@ static bool model_info(uint32_t i, ie_model_info *out) {
 /* ---- runtime ---- */
 
 typedef struct engine {
-    const OrtApi *ort;
-    OrtEnv *env;
-    OrtSession *session;
-    OrtMemoryInfo *mem;
-    const model *m;
-    size_t inputs;
-    char *in_name[2]; /* image, mask */
-    char *out_name;
+    const OrtApi   *ort;
+    OrtEnv         *env;
+    OrtSession     *session;
+    OrtMemoryInfo  *mem;
+    const model    *m;
+    size_t          inputs;
+    bool            fast;               /* on a graphics card */
+    char           *in_name[2];         /* image, mask */
+    char           *out_name;
 } engine;
 
 /* True when st is an error; copies its text and frees it. */
@@ -168,38 +218,48 @@ static bool bad(const engine *e, OrtStatus *st, char *err, size_t errlen) {
     return true;
 }
 
+#if !defined(IE_ORT_LINKED)
+/* The build for DirectX needs a newer DirectML than Windows has. It takes the
+ * one that is loaded already, so load the one that came with it. */
+static ie_dynlib *load_from(const char *dir, const char *name) {
+    char path[2048];
+#if defined(_WIN32)
+    snprintf(path, sizeof path, "%s/DirectML.dll", dir);
+    ie_dynlib_open(path);
+#endif
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    return ie_dynlib_open(path);
+}
+#endif
+
 static const OrtApi *load_runtime(char *err, size_t errlen) {
-#if defined(IE_ORT_LINKED) /* iPhone: part of the program */
+#if defined(IE_ORT_LINKED)                     /* iPhone: part of the program */
     const OrtApiBase *b = OrtGetApiBase();
 #else
-#  if defined(_WIN32)
+#if defined(_WIN32)
     static const char *const NAME = "onnxruntime.dll";
-#  elif defined(__APPLE__)
+#elif defined(__APPLE__)
     static const char *const NAME = "libonnxruntime.dylib";
-#  else
+#else
     static const char *const NAME = "libonnxruntime.so";
-#  endif
-    char path[2048];
+#endif
     /* Only by full path: Windows has an old copy in its system folder. */
     const char *own = ip_setting("runtime", NULL);
-    if (own)
-        snprintf(path, sizeof path, "%s", own);
-    else
-        snprintf(path, sizeof path, "%s/%s", ip_setting("models_dir", "."), NAME);
-    ie_dynlib *l = ie_dynlib_open(path);
-    if (!l && !own) {
-        snprintf(path, sizeof path, "%s/%s", ip_setting("app_dir", "."), NAME);
-        l = ie_dynlib_open(path);
-    }
-#  if defined(__ANDROID__)
-    if (!l) l = ie_dynlib_open(NAME); /* part of the app */
-#  endif
-    if (!l) {
-        snprintf(err, errlen, "Local models need ONNX Runtime. Put %s into the program's folder or the models folder.",
-                 NAME);
+    ie_dynlib *l = own ? ie_dynlib_open(own) : load_from(ip_setting("models_dir", "."), NAME);
+    if (!l && !own && in_models_dir(NAME)) {
+        snprintf(err, errlen, "ONNX Runtime is there but does not start. %.200s"
+#if defined(_WIN32)
+                 " It needs Microsoft's Visual C++ Redistributable."
+#endif
+                 , ie_dynlib_error());
         return NULL;
     }
-    const OrtApiBase *(ORT_API_CALL * get)(void);
+    if (!l && !own) l = load_from(ip_setting("app_dir", "."), NAME);
+#if defined(__ANDROID__)
+    if (!l) l = ie_dynlib_open(NAME);          /* part of the app */
+#endif
+    if (!l) { snprintf(err, errlen, "Local models need ONNX Runtime. AI > Models and keys can get it, or put %s into the models folder.", NAME); return NULL; }
+    const OrtApiBase *(ORT_API_CALL *get)(void);
     void *s = ie_dynlib_symbol(l, "OrtGetApiBase");
     memcpy(&get, &s, sizeof get);
     const OrtApiBase *b = s ? get() : NULL;
@@ -214,16 +274,14 @@ static const OrtApi *load_runtime(char *err, size_t errlen) {
 }
 
 /* Use a graphics card when the runtime was built for one. */
-static void add_accelerator(const engine *e, OrtSessionOptions *so) {
-    static const struct {
-        const char *provider, *name;
-    } WANT[] = { { "CUDAExecutionProvider", "CUDA" },
-                 { "DmlExecutionProvider", "DML" },
-                 { "CoreMLExecutionProvider", "CoreML" } };
-    if (strcmp(ip_setting("device", "auto"), "cpu") == 0) return;
+static bool add_accelerator(const engine *e, OrtSessionOptions *so) {
+    static const struct { const char *provider, *name; } WANT[] = {
+        { "CUDAExecutionProvider", "CUDA" }, { "DmlExecutionProvider", "DML" }, { "CoreMLExecutionProvider", "CoreML" } };
+    bool any = false;
+    if (strcmp(ip_setting("device", "auto"), "cpu") == 0) return false;
     char **have = NULL;
     int n = 0;
-    if (bad(e, e->ort->GetAvailableProviders(&have, &n), NULL, 0)) return;
+    if (bad(e, e->ort->GetAvailableProviders(&have, &n), NULL, 0)) return false;
     for (size_t w = 0; w < sizeof WANT / sizeof WANT[0]; w++)
         for (int i = 0; i < n; i++) {
             if (strcmp(have[i], WANT[w].provider) != 0) continue;
@@ -232,16 +290,38 @@ static void add_accelerator(const engine *e, OrtSessionOptions *so) {
                 memset(&cuda, 0, sizeof cuda);
                 cuda.gpu_mem_limit = SIZE_MAX;
                 cuda.do_copy_in_default_stream = 1;
-                bad(e, e->ort->SessionOptionsAppendExecutionProvider_CUDA(so, &cuda), NULL, 0);
+                any |= !bad(e, e->ort->SessionOptionsAppendExecutionProvider_CUDA(so, &cuda), NULL, 0);
             } else {
-                if (w == 1) { /* DirectML asks for these two */
+                if (w == 1) {           /* DirectML asks for these two */
                     bad(e, e->ort->DisableMemPattern(so), NULL, 0);
                     bad(e, e->ort->SetSessionExecutionMode(so, ORT_SEQUENTIAL), NULL, 0);
                 }
-                bad(e, e->ort->SessionOptionsAppendExecutionProvider(so, WANT[w].name, NULL, NULL, 0), NULL, 0);
+                any |= !bad(e, e->ort->SessionOptionsAppendExecutionProvider(so, WANT[w].name, NULL, NULL, 0), NULL, 0);
             }
         }
     bad(e, e->ort->ReleaseAvailableProviders(have, n), NULL, 0);
+    return any;
+}
+
+/* Loads the model, on the graphics card if that is wanted and works. */
+static bool start_session(engine *e, bool fast, char *err, size_t errlen) {
+    OrtSessionOptions *so = NULL;
+    char path[2048];
+    model_path(e->m->graph[0] ? e->m->graph : e->m->file, path, sizeof path);
+#if defined(_WIN32)
+    wchar_t file[2048];
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, file, 2048);
+#else
+    const char *file = path;
+#endif
+    if (e->session) e->ort->ReleaseSession(e->session);
+    e->session = NULL;
+    if (bad(e, e->ort->CreateSessionOptions(&so), err, errlen)) return false;
+    bad(e, e->ort->SetSessionGraphOptimizationLevel(so, ORT_ENABLE_ALL), NULL, 0);
+    e->fast = fast && add_accelerator(e, so);
+    const bool ok = !bad(e, e->ort->CreateSession(e->env, file, so, &e->session), err, errlen);
+    e->ort->ReleaseSessionOptions(so);
+    return ok || (e->fast && start_session(e, false, err, errlen));
 }
 
 static void close_model(void *state) {
@@ -250,8 +330,7 @@ static void close_model(void *state) {
     if (e->ort) {
         OrtAllocator *al = NULL;
         bad(e, e->ort->GetAllocatorWithDefaultOptions(&al), NULL, 0);
-        for (int i = 0; al && i < 2; i++)
-            if (e->in_name[i]) bad(e, e->ort->AllocatorFree(al, e->in_name[i]), NULL, 0);
+        for (int i = 0; al && i < 2; i++) if (e->in_name[i]) bad(e, e->ort->AllocatorFree(al, e->in_name[i]), NULL, 0);
         if (al && e->out_name) bad(e, e->ort->AllocatorFree(al, e->out_name), NULL, 0);
         if (e->mem) e->ort->ReleaseMemoryInfo(e->mem);
         if (e->session) e->ort->ReleaseSession(e->session);
@@ -262,55 +341,23 @@ static void close_model(void *state) {
 
 static void *open_model(const char *id, char *err, size_t errlen) {
     engine *e = (engine *)calloc(1, sizeof *e);
-    if (!e) {
-        snprintf(err, errlen, "Out of memory.");
-        return NULL;
-    }
-    for (uint32_t i = 0; i < g_count; i++)
-        if (strcmp(g_models[i].id, id) == 0) e->m = &g_models[i];
-    if (!e->m) {
-        snprintf(err, errlen, "This model is not installed.");
-        free(e);
-        return NULL;
-    }
-    if (!(e->ort = load_runtime(err, errlen))) {
-        free(e);
-        return NULL;
-    }
-    OrtSessionOptions *so = NULL;
+    if (!e) { snprintf(err, errlen, "Out of memory."); return NULL; }
+    for (uint32_t i = 0; i < g_count; i++) if (strcmp(g_models[i].id, id) == 0) e->m = &g_models[i];
+    if (!e->m) { snprintf(err, errlen, "This model is not installed."); free(e); return NULL; }
+    if (!(e->ort = load_runtime(err, errlen))) { free(e); return NULL; }
+    if (e->m->graph[0]) place_graph(e->m->graph);
     OrtAllocator *al = NULL;
-    char path[2048];
-    model_path(e->m, path, sizeof path);
-#if defined(_WIN32)
-    wchar_t file[2048];
-    MultiByteToWideChar(CP_UTF8, 0, path, -1, file, 2048);
-#else
-    const char *file = path;
-#endif
-    bool ok = !bad(e, e->ort->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "ie", &e->env), err, errlen) &&
-              !bad(e, e->ort->CreateSessionOptions(&so), err, errlen);
+    bool ok = !bad(e, e->ort->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "ie", &e->env), err, errlen) && start_session(e, true, err, errlen);
     if (ok) {
-        bad(e, e->ort->SetSessionGraphOptimizationLevel(so, ORT_ENABLE_ALL), NULL, 0);
-        add_accelerator(e, so);
-        ok = !bad(e, e->ort->CreateSession(e->env, file, so, &e->session), err, errlen) &&
-             !bad(e, e->ort->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &e->mem), err, errlen) &&
+        ok = !bad(e, e->ort->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &e->mem), err, errlen) &&
              !bad(e, e->ort->GetAllocatorWithDefaultOptions(&al), err, errlen) &&
              !bad(e, e->ort->SessionGetInputCount(e->session, &e->inputs), err, errlen) &&
              !bad(e, e->ort->SessionGetOutputName(e->session, 0, al, &e->out_name), err, errlen);
     }
-    if (so) e->ort->ReleaseSessionOptions(so);
     const size_t want = e->m->task == IE_TASK_INPAINT ? 2 : 1;
-    if (ok && e->inputs != want) {
-        snprintf(err, errlen, "The model file does not match its description.");
-        ok = false;
-    }
-    for (size_t i = 0; ok && i < want; i++)
-        ok = !bad(e, e->ort->SessionGetInputName(e->session, i, al, &e->in_name[i]), err, errlen);
-    if (ok && want == 2 && strstr(e->in_name[0], "mask")) {
-        char *t = e->in_name[0];
-        e->in_name[0] = e->in_name[1];
-        e->in_name[1] = t;
-    }
+    if (ok && e->inputs != want) { snprintf(err, errlen, "The model file does not match its description."); ok = false; }
+    for (size_t i = 0; ok && i < want; i++) ok = !bad(e, e->ort->SessionGetInputName(e->session, i, al, &e->in_name[i]), err, errlen);
+    if (ok && want == 2 && strstr(e->in_name[0], "mask")) { char *t = e->in_name[0]; e->in_name[0] = e->in_name[1]; e->in_name[1] = t; }
     if (ok) return e;
     close_model(e);
     return NULL;
@@ -322,7 +369,7 @@ static uint8_t to_byte(float v) { return (uint8_t)(!(v > 0.0f) ? 0 : v >= 255.0f
 
 static bool run(const char *id, void *state, const ie_infer_request *q, ip_output *out, char *err, size_t errlen) {
     (void)id;
-    const engine *e = (const engine *)state;
+    engine *e = (engine *)state;
     const model *m = e->m;
     const ie_image in = ip_input(q);
     ie_image sent = { 0, 0, NULL }, wide = { 0, 0, NULL }, got = { 0, 0, NULL };
@@ -333,12 +380,11 @@ static bool run(const char *id, void *state, const ie_infer_request *q, ip_outpu
         if (m->task == IE_TASK_INPAINT && q->mask.data) {
             /* The model does not look under the mask, but resizing would smear
              * what is there across the edge of the mask, so take it out first. */
-            ok = ie_image_copy(&wide, &in) && ie_image_fill_holes(&wide, (const uint8_t *)q->mask.data) &&
-                 ie_image_resize(&sent, &wide, w, h, false);
+            ok = ie_image_copy(&wide, &in) && ie_image_fill_holes(&wide, (const uint8_t *)q->mask.data) && ie_image_resize(&sent, &wide, w, h, false);
             ie_image_free(&wide);
-        } else
-            ok = ie_image_resize(&sent, &in, w, h, false);
-    } else { /* repeat the edges up to the next multiple */
+        } else ok = ie_image_resize(&sent, &in, w, h, false);
+    }
+    else {                      /* repeat the edges up to the next multiple */
         w = (w + m->multiple - 1) / m->multiple * m->multiple;
         h = (h + m->multiple - 1) / m->multiple * m->multiple;
         ok = ie_image_window(&sent, &in, 0, 0, w, h, false);
@@ -351,50 +397,38 @@ static bool run(const char *id, void *state, const ie_infer_request *q, ip_outpu
         mask = (float *)malloc(n * sizeof(float));
         small = (uint8_t *)calloc(n, 1);
         ok = mask && small && q->mask.data;
-        if (ok && m->size > 0)
-            ok = ie_mask_resize(small, w, h, (const uint8_t *)q->mask.data, in.w, in.h);
-        else if (ok)
-            ie_mask_window(small, (const uint8_t *)q->mask.data, in.w, in.h, 0, 0, w, h, false);
+        if (ok && m->size > 0) ok = ie_mask_resize(small, w, h, (const uint8_t *)q->mask.data, in.w, in.h);
+        else if (ok) ie_mask_window(small, (const uint8_t *)q->mask.data, in.w, in.h, 0, 0, w, h, false);
         for (size_t i = 0; ok && i < n; i++) mask[i] = small[i] >= 16 ? 1.0f : 0.0f;
     }
     if (!ok) snprintf(err, errlen, "Out of memory.");
     for (size_t i = 0; ok && i < n; i++)
-        for (size_t c = 0; c < 3; c++)
-            pix[c * n + i] = ((float)sent.px[i * 4 + c] / 255.0f - m->mean[c]) / m->std[c] * m->in_range;
+        for (size_t c = 0; c < 3; c++) pix[c * n + i] = ((float)sent.px[i * 4 + c] / 255.0f - m->mean[c]) / m->std[c] * m->in_range;
 
     OrtValue *iv[2] = { NULL, NULL }, *ov = NULL;
     OrtTensorTypeAndShapeInfo *info = NULL;
     const int64_t shape[4] = { 1, 3, h, w }, mshape[4] = { 1, 1, h, w };
     const char *in_names[2] = { e->in_name[0], e->in_name[1] }, *out_name = e->out_name;
-    ok = ok && !bad(e,
-                    e->ort->CreateTensorWithDataAsOrtValue(e->mem, pix, n * 3 * sizeof(float), shape, 4,
-                                                           ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &iv[0]),
-                    err, errlen);
-    if (ok && mask)
-        ok = !bad(e,
-                  e->ort->CreateTensorWithDataAsOrtValue(e->mem, mask, n * sizeof(float), mshape, 4,
-                                                         ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &iv[1]),
-                  err, errlen);
-    ok = ok &&
-         !bad(e, e->ort->Run(e->session, NULL, in_names, (const OrtValue *const *)iv, mask ? 2 : 1, &out_name, 1, &ov),
-              err, errlen);
+    ok = ok && !bad(e, e->ort->CreateTensorWithDataAsOrtValue(e->mem, pix, n * 3 * sizeof(float), shape, 4, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &iv[0]), err, errlen);
+    if (ok && mask) ok = !bad(e, e->ort->CreateTensorWithDataAsOrtValue(e->mem, mask, n * sizeof(float), mshape, 4, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &iv[1]), err, errlen);
+    if (ok) {
+        ok = !bad(e, e->ort->Run(e->session, NULL, in_names, (const OrtValue *const *)iv, mask ? 2 : 1, &out_name, 1, &ov), err, errlen);
+        /* A graphics card can lack the memory or an operation. The processor is slower, but it can. */
+        if (!ok && e->fast)
+            ok = start_session(e, false, err, errlen) &&
+                 !bad(e, e->ort->Run(e->session, NULL, in_names, (const OrtValue *const *)iv, mask ? 2 : 1, &out_name, 1, &ov), err, errlen);
+    }
     /* Accept [1, C, H, W], [C, H, W] with one channel, and [H, W]. */
     size_t dims = 0, ch = 1, oh = 0, ow = 0;
     int64_t dim[8] = { 0 };
     float *res = NULL;
     ONNXTensorElementDataType type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
-    ok = ok && !bad(e, e->ort->GetTensorTypeAndShape(ov, &info), err, errlen) &&
-         !bad(e, e->ort->GetDimensionsCount(info, &dims), err, errlen) &&
+    ok = ok && !bad(e, e->ort->GetTensorTypeAndShape(ov, &info), err, errlen) && !bad(e, e->ort->GetDimensionsCount(info, &dims), err, errlen) &&
          !bad(e, e->ort->GetTensorElementType(info, &type), err, errlen);
     if (ok) {
-        ok = type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && dims >= 2 && dims <= 4 &&
-             !bad(e, e->ort->GetDimensions(info, dim, dims), NULL, 0) &&
+        ok = type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && dims >= 2 && dims <= 4 && !bad(e, e->ort->GetDimensions(info, dim, dims), NULL, 0) &&
              !bad(e, e->ort->GetTensorMutableData(ov, (void **)&res), NULL, 0);
-        if (ok) {
-            oh = (size_t)dim[dims - 2];
-            ow = (size_t)dim[dims - 1];
-            ch = dims == 4 ? (size_t)dim[1] : 1;
-        }
+        if (ok) { oh = (size_t)dim[dims - 2]; ow = (size_t)dim[dims - 1]; ch = dims == 4 ? (size_t)dim[1] : 1; }
         ok = ok && (ch == 1 || ch == 3) && ie_image_alloc(&got, (int)ow, (int)oh);
         if (!ok) snprintf(err, errlen, "The model's output has an unexpected form.");
     }
@@ -402,51 +436,31 @@ static bool run(const char *id, void *state, const ie_infer_request *q, ip_outpu
         const size_t on = ow * oh;
         float lo = 0.0f, hi = m->out_range;
         if (m->stretch) {
-            lo = INFINITY;
-            hi = -INFINITY;
-            for (size_t i = 0; i < on * ch; i++) {
-                if (res[i] < lo) lo = res[i];
-                if (res[i] > hi) hi = res[i];
-            }
+            lo = INFINITY; hi = -INFINITY;
+            for (size_t i = 0; i < on * ch; i++) { if (res[i] < lo) lo = res[i]; if (res[i] > hi) hi = res[i]; }
             if (!(hi - lo > 1e-9f)) hi = lo + 1.0f;
         }
         for (size_t i = 0; i < on; i++) {
             uint8_t *p = got.px + i * 4;
             for (size_t c = 0; c < 3; c++) p[c] = to_byte((res[(ch == 3 ? c : 0) * on + i] - lo) * 255.0f / (hi - lo));
             p[3] = 255;
-            if (m->task == IE_TASK_BG_REMOVE) p[3] = p[0]; /* a matte */
+            if (m->task == IE_TASK_BG_REMOVE) p[3] = p[0];      /* a matte */
         }
         const int s = m->task == IE_TASK_UPSCALE && m->scale > 0 ? m->scale : 1;
-        if (m->task == IE_TASK_BG_REMOVE)
-            for (size_t i = 0; i < on; i++) {
-                uint8_t *p = got.px + i * 4;
-                p[0] = p[1] = p[2] = 255;
-            }
-        if (m->size > 0)
-            ok = ie_image_resize(&out->image[0], &got, in.w * s, in.h * s, false);
-        else if (ow == (size_t)(w * s) && oh == (size_t)(h * s))
-            ok = ie_image_window(&out->image[0], &got, 0, 0, in.w * s, in.h * s, false);
-        else {
-            ok = ie_image_resize(&wide, &got, w * s, h * s, false) &&
-                 ie_image_window(&out->image[0], &wide, 0, 0, in.w * s, in.h * s, false);
-        }
+        if (m->task == IE_TASK_BG_REMOVE) for (size_t i = 0; i < on; i++) { uint8_t *p = got.px + i * 4; p[0] = p[1] = p[2] = 255; }
+        if (m->size > 0) ok = ie_image_resize(&out->image[0], &got, in.w * s, in.h * s, false);
+        else if (ow == (size_t)(w * s) && oh == (size_t)(h * s)) ok = ie_image_window(&out->image[0], &got, 0, 0, in.w * s, in.h * s, false);
+        else { ok = ie_image_resize(&wide, &got, w * s, h * s, false) && ie_image_window(&out->image[0], &wide, 0, 0, in.w * s, in.h * s, false); }
         if (!ok) snprintf(err, errlen, "Out of memory.");
         out->count = ok;
     }
     if (info) e->ort->ReleaseTensorTypeAndShapeInfo(info);
     if (ov) e->ort->ReleaseValue(ov);
-    for (int i = 0; i < 2; i++)
-        if (iv[i]) e->ort->ReleaseValue(iv[i]);
-    free(pix);
-    free(mask);
-    free(small);
-    ie_image_free(&sent);
-    ie_image_free(&wide);
-    ie_image_free(&got);
+    for (int i = 0; i < 2; i++) if (iv[i]) e->ort->ReleaseValue(iv[i]);
+    free(pix); free(mask); free(small);
+    ie_image_free(&sent); ie_image_free(&wide); ie_image_free(&got);
     return ok;
 }
 
-static const ip_plugin PLUGIN = {
-    "onnx-local", configure, model_count, model_info, open_model, close_model, NULL, run
-};
+static const ip_plugin PLUGIN = { "onnx-local", configure, model_count, model_info, open_model, close_model, NULL, run };
 IP_DEFINE_PLUGIN(PLUGIN)
