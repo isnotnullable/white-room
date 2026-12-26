@@ -300,10 +300,17 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
     static const struct {
         const char *name;
         ie_task task;
-    } NAMES[] = {
-        { "inpaint", IE_TASK_INPAINT }, { "upscale", IE_TASK_UPSCALE },    { "background_removal", IE_TASK_BG_REMOVE },
-        { "depth", IE_TASK_DEPTH },     { "edit", IE_TASK_FILTER },        { "restore", IE_TASK_RESTORE },
-        { "pbr", IE_TASK_PBR_MAPS },    { "colourise", IE_TASK_COLOURISE }
+    } NAMES[] = { { "inpaint", IE_TASK_INPAINT },
+                  { "upscale", IE_TASK_UPSCALE },
+                  { "background_removal", IE_TASK_BG_REMOVE },
+                  { "depth", IE_TASK_DEPTH },
+                  { "edit", IE_TASK_FILTER },
+                  { "restore", IE_TASK_RESTORE },
+                  { "pbr", IE_TASK_PBR_MAPS },
+                  { "colourise", IE_TASK_COLOURISE },
+#if !defined(IE_MOBILE) /* too large for a phone */
+                  { "text_to_image", IE_TASK_TEXT_TO_IMAGE }
+#endif
     };
     char path[1300];
     int n = 0;
@@ -332,6 +339,9 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
                 for (int t = 0; t < AI_TASKS; t++)
                     if (AI_TASK[t].task == NAMES[k].task) m->task = t;
         if (!m->file[0] || SDL_strpbrk(m->file, "/\\:")) continue;
+#if defined(IE_MOBILE)
+        if (task && !SDL_strcmp(task, "text_to_image")) continue;
+#endif
         SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, m->file);
         m->installed = SDL_GetPathInfo(path, NULL);
         const char *old = yyjson_get_str(yyjson_obj_get(o, "old_file"));

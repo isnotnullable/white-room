@@ -2,9 +2,11 @@
 /* Open-weight models on this computer, through ONNX Runtime. The runtime is
  * loaded from the program's folder when a job starts. Which models there are,
  * and how to feed them, is described in JSON catalogs, see
- * docs/AI_MODELS.md; a model shows up once its file is in the models folder.
+ * docs/AI_MODELS.md; a model shows up once its files are in the models
+ * folder.
  * Source: ONNX Runtime C API header and documentation (MIT). */
 #include "../common/provider.h"
+#include "diffusion.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -17,6 +19,11 @@
 
 enum { MAX_MODELS = 64 };
 
+/* Image from text takes several networks, run one after another, and the word
+ * lists of its text encoders. The UNet is the model's own `file` and `graph`. */
+enum { PART_TEXT, PART_TEXT2, PART_VAE, PART_VOCAB, PART_MERGES, PARTS };
+static const char *const ROLE[PARTS] = { "text", "text2", "vae", "vocab", "merges" };
+
 typedef struct model {
     char id[96], name[128], file[160], license[96], version[48];
     char graph[160];   /* describes the network when `file` holds only its weights */
@@ -28,6 +35,7 @@ typedef struct model {
     float mean[3], std[3];     /* applied to 0..1 colours */
     float in_range, out_range; /* 1 or 255 */
     bool stretch;              /* spread the output over the full range */
+    char part[PARTS][96], part_graph[PARTS][96];
 } model;
 
 static model g_models[MAX_MODELS];
@@ -139,10 +147,18 @@ static void add_catalog(const char *path) {
     static const struct {
         const char *name;
         uint32_t bit;
-    } TASKS[] = {
-        { "inpaint", IE_TASK_INPAINT }, { "upscale", IE_TASK_UPSCALE }, { "background_removal", IE_TASK_BG_REMOVE },
-        { "depth", IE_TASK_DEPTH },     { "edit", IE_TASK_FILTER },     { "select", IE_TASK_SELECT },
-        { "restore", IE_TASK_RESTORE }, { "pbr", IE_TASK_PBR_MAPS },    { "colourise", IE_TASK_COLOURISE }
+    } TASKS[] = { { "inpaint", IE_TASK_INPAINT },
+                  { "upscale", IE_TASK_UPSCALE },
+                  { "background_removal", IE_TASK_BG_REMOVE },
+                  { "depth", IE_TASK_DEPTH },
+                  { "edit", IE_TASK_FILTER },
+                  { "select", IE_TASK_SELECT },
+                  { "restore", IE_TASK_RESTORE },
+                  { "pbr", IE_TASK_PBR_MAPS },
+                  { "colourise", IE_TASK_COLOURISE },
+#if !defined(IE_STATIC_PLUGIN) /* too large for a phone */
+                  { "text_to_image", IE_TASK_TEXT_TO_IMAGE }
+#endif
     };
     yyjson_doc *d = read_json(path);
     yyjson_val *o;
@@ -172,8 +188,8 @@ static void add_catalog(const char *path) {
         /* A model in several files is offered only when all of them are here. */
         bool whole = true;
         yyjson_val *part;
-        size_t at, parts;
-        yyjson_arr_foreach(yyjson_obj_get(o, "more"), at, parts, part) {
+        size_t at, count;
+        yyjson_arr_foreach(yyjson_obj_get(o, "more"), at, count, part) {
             char file[160];
             copy(file, sizeof file, part, "file", "");
             whole = whole && in_models_dir(file);
@@ -189,6 +205,18 @@ static void add_catalog(const char *path) {
         for (int c = 0; c < 3; c++) ok = ok && m->std[c] != 0.0f;
         if (m->task == IE_TASK_SELECT) ok = ok && m->size > 0 && in_models_dir(m->decoder);
         for (uint32_t k = 0; ok && k < g_count; k++) ok = strcmp(g_models[k].id, m->id) != 0;
+        yyjson_val *p;
+        size_t j, parts;
+        yyjson_arr_foreach(yyjson_obj_get(o, "parts"), j, parts, p) {
+            for (int r = 0; r < PARTS; r++) {
+                if (!yyjson_equals_str(yyjson_obj_get(p, "role"), ROLE[r])) continue;
+                copy(m->part[r], sizeof m->part[r], p, "file", "");
+                copy(m->part_graph[r], sizeof m->part_graph[r], p, "graph", "");
+            }
+        }
+        for (int r = 0; ok && m->task == IE_TASK_TEXT_TO_IMAGE && r < PARTS; r++)
+            ok = in_models_dir(m->part[r]) && !strpbrk(m->part_graph[r], "/\\:") &&
+                 (r > PART_VAE || m->part_graph[r][0]);
         if (ok) g_count++;
     }
     yyjson_doc_free(d);
@@ -216,7 +244,8 @@ static bool model_info(uint32_t i, ie_model_info *out) {
     out->version = m->version;
     out->task_mask = m->task;
     out->caps = IE_CAP_SEED | (m->task == IE_TASK_INPAINT ? (uint32_t)IE_CAP_MASK : 0u) |
-                (m->task == IE_TASK_PBR_MAPS ? (uint32_t)IE_CAP_WRAP : 0u);
+                (m->task == IE_TASK_PBR_MAPS ? (uint32_t)IE_CAP_WRAP : 0u) |
+                (m->task == IE_TASK_TEXT_TO_IMAGE ? (uint32_t)IE_CAP_PROMPT : 0u);
     out->max_input_size = m->max;
     out->native_scale = m->scale;
     out->kind = IE_KIND_LOCAL_OPEN;
@@ -345,11 +374,11 @@ static bool add_accelerator(const engine *e, OrtSessionOptions *so) {
     return any;
 }
 
-/* Loads the model, on the graphics card if that is wanted and works. */
-static bool start_session(engine *e, bool fast, char *err, size_t errlen) {
+/* Loads a network, on the graphics card if that is wanted and works. */
+static bool start_session(engine *e, const char *name, bool fast, char *err, size_t errlen) {
     OrtSessionOptions *so = NULL;
     char path[2048];
-    model_path(e->m->graph[0] ? e->m->graph : e->m->file, path, sizeof path);
+    model_path(name, path, sizeof path);
 #if defined(_WIN32)
     wchar_t file[2048];
     MultiByteToWideChar(CP_UTF8, 0, path, -1, file, 2048);
@@ -363,7 +392,7 @@ static bool start_session(engine *e, bool fast, char *err, size_t errlen) {
     e->fast = fast && add_accelerator(e, so);
     const bool ok = !bad(e, e->ort->CreateSession(e->env, file, so, &e->session), err, errlen);
     e->ort->ReleaseSessionOptions(so);
-    return ok || (e->fast && start_session(e, false, err, errlen));
+    return ok || (e->fast && start_session(e, name, false, err, errlen));
 }
 
 static bool start_decoder(engine *e, char *err, size_t errlen) {
@@ -420,9 +449,17 @@ static void *open_model(const char *id, char *err, size_t errlen) {
         return NULL;
     }
     if (e->m->graph[0]) place_graph(e->m->graph);
+    for (int r = 0; r <= PART_VAE; r++)
+        if (e->m->part_graph[r][0]) place_graph(e->m->part_graph[r]);
     OrtAllocator *al = NULL;
-    bool ok = !bad(e, e->ort->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "ie", &e->env), err, errlen) &&
-              start_session(e, true, err, errlen);
+    bool ok = !bad(e, e->ort->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "ie", &e->env), err, errlen);
+    if (e->m->task == IE_TASK_TEXT_TO_IMAGE) { /* loads its networks as it goes */
+        ok = ok && !bad(e, e->ort->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &e->mem), err, errlen);
+        if (ok) return e;
+        close_model(e);
+        return NULL;
+    }
+    ok = ok && start_session(e, e->m->graph[0] ? e->m->graph : e->m->file, true, err, errlen);
     if (ok) {
         ok = !bad(e, e->ort->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &e->mem), err, errlen) &&
              !bad(e, e->ort->GetAllocatorWithDefaultOptions(&al), err, errlen) &&
@@ -454,7 +491,7 @@ static uint8_t to_byte(float v) { return (uint8_t)(!(v > 0.0f) ? 0 : v >= 255.0f
 /* ---- one picture in, one tensor out ---- */
 
 /* `pix` is [1, 3, h, w]; `*out` gets what the model makes of it. */
-static bool infer(engine *e, float *pix, int w, int h, OrtValue **out, char *err, size_t errlen) {
+static bool run_picture(engine *e, float *pix, int w, int h, OrtValue **out, char *err, size_t errlen) {
     const int64_t shape[4] = { 1, 3, h, w };
     const char *in_name = e->in_name[0], *out_name = e->out_name;
     OrtValue *iv = NULL;
@@ -466,7 +503,7 @@ static bool infer(engine *e, float *pix, int w, int h, OrtValue **out, char *err
     bool ok = !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, &out_name, 1, out), err,
                    errlen);
     if (!ok && e->fast) /* as for the other models: the processor can */
-        ok = start_session(e, false, err, errlen) &&
+        ok = start_session(e, e->m->graph[0] ? e->m->graph : e->m->file, false, err, errlen) &&
              !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, &out_name, 1, out), err,
                   errlen);
     e->ort->ReleaseValue(iv);
@@ -507,7 +544,7 @@ static bool run_pbr(engine *e, const ie_infer_request *q, ip_output *out, char *
             if (!ok) snprintf(err, errlen, "Out of memory.");
             for (size_t i = 0; ok && i < n; i++)
                 for (size_t c = 0; c < 3; c++) pix[c * n + i] = (float)part.px[i * 4 + c] / 255.0f;
-            ok = ok && infer(e, pix, w, h, &ov, err, errlen) &&
+            ok = ok && run_picture(e, pix, w, h, &ov, err, errlen) &&
                  !bad(e, e->ort->GetTensorMutableData(ov, (void **)&res), err, errlen);
             for (int y = 0; ok && y < ch; y++)
                 for (int x = 0; x < cw; x++) {
@@ -584,7 +621,7 @@ static bool run_colourise(engine *e, const ie_infer_request *q, ip_output *out, 
         lightness(linear, small.px + i * 4, &y);
         pix[i] = pix[n + i] = pix[2 * n + i] = to_srgb(y);
     }
-    ok = ok && infer(e, pix, side, side, &ov, err, errlen) &&
+    ok = ok && run_picture(e, pix, side, side, &ov, err, errlen) &&
          !bad(e, e->ort->GetTensorMutableData(ov, (void **)&ab), err, errlen);
     for (int y = 0; ok && y < in.h; y++) {
         float fy = ((float)y + 0.5f) * (float)side / (float)in.h - 0.5f;
@@ -665,7 +702,7 @@ static bool read_picture(engine *e, const ie_image *in, char *err, size_t errlen
         ok = !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, GIVES, 3, e->seen), err,
                   errlen);
         if (!ok && e->fast)
-            ok = start_session(e, false, err, errlen) &&
+            ok = start_session(e, m->graph[0] ? m->graph : m->file, false, err, errlen) &&
                  !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, GIVES, 3, e->seen),
                       err, errlen);
     }
@@ -835,12 +872,217 @@ static bool select_object(engine *e, const ie_infer_request *q, const ie_image *
     return ok;
 }
 
+/* ---- image from text ---- */
+
+typedef struct tensor {
+    const char *name;
+    void *data;
+    int64_t dim[4];
+    size_t dims;
+    bool whole; /* 64-bit integers rather than 32-bit floats */
+} tensor;
+
+static size_t tensor_size(const tensor *t) {
+    size_t n = 1;
+    for (size_t i = 0; i < t->dims; i++) n *= (size_t)t->dim[i];
+    return n;
+}
+
+/* Runs the loaded network. The results, of the sizes given, are copied out. */
+static bool infer(const engine *e, const tensor *in, size_t n_in, const tensor *out, size_t n_out, char *err,
+                  size_t errlen) {
+    OrtValue *iv[5] = { NULL }, *ov[2] = { NULL };
+    const char *in_names[5], *out_names[2];
+    bool ok = n_in <= 5 && n_out <= 2;
+    for (size_t i = 0; ok && i < n_in; i++) {
+        in_names[i] = in[i].name;
+        ok = !bad(e,
+                  e->ort->CreateTensorWithDataAsOrtValue(
+                      e->mem, in[i].data, tensor_size(&in[i]) * (in[i].whole ? 8 : 4), in[i].dim, in[i].dims,
+                      in[i].whole ? ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64 : ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &iv[i]),
+                  err, errlen);
+    }
+    for (size_t i = 0; ok && i < n_out; i++) out_names[i] = out[i].name;
+    ok = ok && !bad(e, e->ort->Run(e->session, NULL, in_names, (const OrtValue *const *)iv, n_in, out_names, n_out, ov),
+                    err, errlen);
+    for (size_t i = 0; ok && i < n_out; i++) {
+        OrtTensorTypeAndShapeInfo *info = NULL;
+        size_t got = 0;
+        ONNXTensorElementDataType type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+        void *data = NULL;
+        ok = !bad(e, e->ort->GetTensorTypeAndShape(ov[i], &info), err, errlen) &&
+             !bad(e, e->ort->GetTensorShapeElementCount(info, &got), err, errlen) &&
+             !bad(e, e->ort->GetTensorElementType(info, &type), err, errlen) &&
+             !bad(e, e->ort->GetTensorMutableData(ov[i], &data), err, errlen);
+        if (ok && (type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || got != tensor_size(&out[i]))) {
+            snprintf(err, errlen, "The model's output has an unexpected form.");
+            ok = false;
+        }
+        if (ok) memcpy(out[i].data, data, got * sizeof(float));
+        if (info) e->ort->ReleaseTensorTypeAndShapeInfo(info);
+    }
+    for (size_t i = 0; i < n_in && i < 5; i++)
+        if (iv[i]) e->ort->ReleaseValue(iv[i]);
+    for (size_t i = 0; i < n_out && i < 2; i++)
+        if (ov[i]) e->ort->ReleaseValue(ov[i]);
+    return ok;
+}
+
+/* infer() on the loaded network `name`, and once more on the processor when the
+ * graphics card cannot do it. */
+static bool infer_or_retry(engine *e, const char *name, const tensor *in, size_t n_in, const tensor *out, size_t n_out,
+                           char *err, size_t errlen) {
+    if (infer(e, in, n_in, out, n_out, err, errlen)) return true;
+    return e->fast && start_session(e, name, false, err, errlen) && infer(e, in, n_in, out, n_out, err, errlen);
+}
+
+static void end_session(engine *e) { /* makes room for the next network */
+    if (e->session) e->ort->ReleaseSession(e->session);
+    e->session = NULL;
+}
+
+static df_words *load_words(const model *m) {
+    char path[2048];
+    size_t vn, mn;
+    model_path(m->part[PART_VOCAB], path, sizeof path);
+    char *vocab = read_all(path, &vn);
+    model_path(m->part[PART_MERGES], path, sizeof path);
+    char *merges = read_all(path, &mn);
+    df_words *w = vocab && merges ? df_words_new(vocab, vn, merges, mn) : NULL;
+    free(vocab);
+    free(merges);
+    return w;
+}
+
+enum { WIDE1 = 768, WIDE2 = 1280, CONTEXT_WIDTH = WIDE1 + WIDE2 };
+
+/* What the two text encoders make of two descriptions, the wanted one and the
+ * unwanted one. Nothing unwanted is all zeros, as SDXL was trained. */
+static bool encode_text(engine *e, const char *prompt, const char *unwanted, float *context[2], float *pooled[2],
+                        char *err, size_t errlen) {
+    const char *text[2] = { prompt, unwanted };
+    df_words *words = load_words(e->m);
+    if (!words) {
+        snprintf(err, errlen, "The model's word lists could not be read. Remove its files and get it again.");
+        return false;
+    }
+    float *hidden = (float *)malloc((size_t)DF_TOKENS * WIDE2 * sizeof(float));
+    bool ok = hidden != NULL;
+    if (!ok) snprintf(err, errlen, "Out of memory.");
+    for (int second = 0; ok && second < 2; second++) {
+        const int role = second ? PART_TEXT2 : PART_TEXT, wide = second ? WIDE2 : WIDE1, at = second ? WIDE1 : 0;
+        ok = start_session(e, e->m->part_graph[role], true, err, errlen);
+        for (int k = 0; ok && k < 2; k++) {
+            if (!text[k][0]) continue;
+            int64_t ids[DF_TOKENS];
+            df_tokens(words, text[k], second ? 0 : DF_END, ids);
+            const tensor in = { "input_ids", ids, { 1, DF_TOKENS }, 2, true };
+            const tensor got[2] = { { "hidden", hidden, { 1, DF_TOKENS, wide }, 3, false },
+                                    { "pooled", pooled[k], { 1, WIDE2 }, 2, false } };
+            ok = infer_or_retry(e, e->m->part_graph[role], &in, 1, got, second ? 2 : 1, err, errlen);
+            for (int t = 0; ok && t < DF_TOKENS; t++)
+                memcpy(context[k] + t * CONTEXT_WIDTH + at, hidden + t * wide, (size_t)wide * sizeof(float));
+        }
+        end_session(e);
+    }
+    free(hidden);
+    df_words_free(words);
+    return ok;
+}
+
+static bool generate(engine *e, const ie_infer_request *q, ip_output *out, char *err, size_t errlen) {
+    int w, h;
+    df_size(q->input.width, q->input.height, &w, &h);
+    /* For tests and the curious: smaller and quicker, at a loss of quality. */
+    const int side = (int)ip_param_f(q, "size", 0.0f);
+    if (side >= 64 && side <= 2048) w = h = side / 8 * 8;
+    int steps = (int)ip_param_f(q, "steps", 25.0f);
+    steps = steps < 1 ? 1 : steps > DF_MAX_STEPS ? DF_MAX_STEPS : steps;
+    const float guidance = ip_param_f(q, "guidance", 8.0f);
+    const int lw = w / 8, lh = h / 8;
+    const size_t n = (size_t)lw * (size_t)lh * 4;
+
+    float *context[2], *pooled[2];
+    for (int k = 0; k < 2; k++) {
+        context[k] = (float *)calloc((size_t)DF_TOKENS * CONTEXT_WIDTH, sizeof(float));
+        pooled[k] = (float *)calloc(WIDE2, sizeof(float));
+    }
+    float *latent = (float *)malloc(n * sizeof(float)), *scaled = (float *)malloc(n * sizeof(float));
+    float *noise = (float *)malloc(n * sizeof(float)), *other = (float *)malloc(n * sizeof(float));
+    float *pix = (float *)malloc((size_t)w * (size_t)h * 3 * sizeof(float));
+    bool ok = context[0] && context[1] && pooled[0] && pooled[1] && latent && scaled && noise && other && pix;
+    if (!ok) snprintf(err, errlen, "Out of memory.");
+    ok = ok &&
+         encode_text(e, q->prompt ? q->prompt : "", ip_param(q, "negative_prompt", ""), context, pooled, err, errlen);
+
+    float time[DF_MAX_STEPS], sigma[DF_MAX_STEPS + 1];
+    df_schedule(steps, time, sigma);
+    ok = ok && start_session(e, e->m->graph, true, err, errlen);
+    if (ok) {
+        df_noise(q->seed, latent, n);
+        const float first = sqrtf(sigma[0] * sigma[0] + 1.0f);
+        for (size_t i = 0; i < n; i++) latent[i] *= first;
+    }
+    float ids[6] = { (float)h, (float)w, 0.0f, 0.0f, (float)h, (float)w };
+    for (int s = 0; ok && s < steps; s++) {
+        const float shrink = 1.0f / sqrtf(sigma[s] * sigma[s] + 1.0f);
+        for (size_t i = 0; i < n; i++) scaled[i] = latent[i] * shrink;
+        for (int k = 0; ok && k < 2; k++) {
+            if (k == 1 && guidance == 1.0f) break; /* the unwanted one would count for nothing */
+            const tensor in[5] = { { "sample", scaled, { 1, 4, lh, lw }, 4, false },
+                                   { "timestep", &time[s], { 1 }, 1, false },
+                                   { "context", context[k], { 1, DF_TOKENS, CONTEXT_WIDTH }, 3, false },
+                                   { "pooled", pooled[k], { 1, WIDE2 }, 2, false },
+                                   { "time_ids", ids, { 6 }, 1, false } };
+            const tensor got = { "noise", k ? other : noise, { 1, 4, lh, lw }, 4, false };
+            ok = infer_or_retry(e, e->m->graph, in, 5, &got, 1, err, errlen);
+        }
+        const float by = sigma[s + 1] - sigma[s];
+        for (size_t i = 0; ok && i < n; i++) {
+            const float eps = guidance == 1.0f ? noise[i] : other[i] + guidance * (noise[i] - other[i]);
+            latent[i] += by * eps;
+        }
+    }
+    end_session(e);
+
+    ok = ok && start_session(e, e->m->part_graph[PART_VAE], true, err, errlen);
+    if (ok) {
+        for (size_t i = 0; i < n; i++) latent[i] /= 0.13025f; /* SDXL's scale of latents */
+        const tensor in = { "latent", latent, { 1, 4, lh, lw }, 4, false };
+        const tensor got = { "image", pix, { 1, 3, h, w }, 4, false };
+        ok = infer_or_retry(e, e->m->part_graph[PART_VAE], &in, 1, &got, 1, err, errlen);
+    }
+    end_session(e);
+    if (ok) {
+        ok = ie_image_alloc(&out->image[0], w, h);
+        if (!ok) snprintf(err, errlen, "Out of memory.");
+        const size_t on = (size_t)w * (size_t)h;
+        for (size_t i = 0; ok && i < on; i++) {
+            uint8_t *p = out->image[0].px + i * 4;
+            for (size_t c = 0; c < 3; c++) p[c] = to_byte((pix[c * on + i] + 1.0f) * 127.5f);
+            p[3] = 255;
+        }
+        out->count = ok;
+    }
+    for (int k = 0; k < 2; k++) {
+        free(context[k]);
+        free(pooled[k]);
+    }
+    free(latent);
+    free(scaled);
+    free(noise);
+    free(other);
+    free(pix);
+    return ok;
+}
+
 static bool run(const char *id, void *state, const ie_infer_request *q, ip_output *out, char *err, size_t errlen) {
     (void)id;
     engine *e = (engine *)state;
     const model *m = e->m;
     if (m->task == IE_TASK_PBR_MAPS) return run_pbr(e, q, out, err, errlen);
     if (m->task == IE_TASK_COLOURISE) return run_colourise(e, q, out, err, errlen);
+    if (m->task == IE_TASK_TEXT_TO_IMAGE) return generate(e, q, out, err, errlen);
     const ie_image in = ip_input(q);
     if (m->task == IE_TASK_SELECT) return select_object(e, q, &in, out, err, errlen);
     ie_image sent = { 0, 0, NULL }, wide = { 0, 0, NULL }, got = { 0, 0, NULL };
@@ -899,7 +1141,7 @@ static bool run(const char *id, void *state, const ie_infer_request *q, ip_outpu
                   err, errlen);
         /* A graphics card can lack the memory or an operation. The processor is slower, but it can. */
         if (!ok && e->fast)
-            ok = start_session(e, false, err, errlen) &&
+            ok = start_session(e, m->graph[0] ? m->graph : m->file, false, err, errlen) &&
                  !bad(e,
                       e->ort->Run(e->session, NULL, in_names, (const OrtValue *const *)iv, mask ? 2 : 1, &out_name, 1,
                                   &ov),
