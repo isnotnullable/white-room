@@ -4,6 +4,7 @@
 #include "ie/ie_canvas.h"
 #include "ie/ie_doc.h"
 #include "ie/ie_edit.h"
+#include "ie/ie_examples.h"
 #include "ie/ie_export.h"
 #include "ie/ie_io.h"
 #include "ie/ie_mesh.h"
@@ -566,7 +567,49 @@ static void test_channel_tree(void) {
     free(px);
 }
 
+/* Example materials: complete, seamless, and with nothing to undo. */
+static void test_examples(void) {
+    CHECK(ie_example_count() == 10 && !ie_example_at(-1) && !ie_example_at(ie_example_count()) && !ie_example_new(-1));
+    for (int i = 0; i < ie_example_count(); i++) {
+        const ie_example *e = ie_example_at(i);
+        ie_doc *d = ie_example_new(i);
+        CHECK(d != NULL);
+        if (!d) continue;
+        const int w = ie_doc_width(d), h = ie_doc_height(d);
+        CHECK(w == e->width && h == e->height && ie_doc_mode(d) == IE_CANVAS_WRAP);
+        CHECK(!ie_doc_can_undo(d) && !ie_doc_modified(d) && ie_doc_layer_channel(d, ie_doc_active(d)) == e->show);
+        CHECK(ie_material_has_channel(d, IE_CH_COLOUR) && ie_material_has_channel(d, IE_CH_NORMAL) && ie_material_has_channel(d, IE_CH_HEIGHT));
+        uint8_t *px = (uint8_t *)malloc((size_t)w * (size_t)h * 4);
+        CHECK(px && ie_material_flatten(d, IE_CH_NORMAL, px));
+        /* Normals are unit vectors that point out, lean both ways alike and differ from place to place. */
+        double sum[2] = { 0, 0 };
+        int wrong = 0, lean = 0;
+        for (int k = 0; px && k < w * h; k++) {
+            const double x = px[k * 4] - 128.0, y = px[k * 4 + 1] - 128.0, z = px[k * 4 + 2] - 128.0;
+            if (fabs(sqrt(x * x + y * y + z * z) - 127.0) > 2.0 || z <= 0) wrong++;
+            if (fabs(x) + fabs(y) > 12) lean++;
+            sum[0] += x; sum[1] += y;
+        }
+        CHECK(wrong == 0 && lean > w * h / 50 && fabs(sum[0]) < w * h && fabs(sum[1]) < w * h);
+        /* No seam: the step across the edges is like the steps inside. */
+        for (int c = 0; px && c < 2; c++) {
+            CHECK(ie_material_flatten(d, c ? IE_CH_HEIGHT : IE_CH_COLOUR, px));
+            double edge[2] = { 0, 0 }, in[2] = { 0, 0 };
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                const int here = px[(y * w + x) * 4], right = px[(y * w + (x + 1) % w) * 4], down = px[((y + 1) % h * w + x) * 4];
+                *(x == w - 1 ? &edge[0] : &in[0]) += abs(here - right) / (double)(x == w - 1 ? h : h * (w - 1));
+                *(y == h - 1 ? &edge[1] : &in[1]) += abs(here - down) / (double)(y == h - 1 ? w : w * (h - 1));
+            }
+            if (edge[0] > in[0] * 4 + 3 || edge[1] > in[1] * 4 + 3) fprintf(stderr, "seam in %s: %g %g, inside %g %g\n", e->name, edge[0], edge[1], in[0], in[1]);
+            CHECK(edge[0] <= in[0] * 4 + 3 && edge[1] <= in[1] * 4 + 3);
+        }
+        free(px);
+        ie_doc_free(d);
+    }
+}
+
 int main(void) {
+    test_examples();
     test_export();
     test_channel_tree();
     test_shader_text();

@@ -28,6 +28,7 @@
 #include "titlebar.h"
 #include "print_ui.h"
 #include "ie/ie_doc.h"
+#include "ie/ie_examples.h"
 #include "ie/ie_io.h"
 #include "ie/ie_print.h"
 #include "ie/ie_run.h"
@@ -115,7 +116,7 @@ static const struct { const char *part; ie_blend mode; } BLEND_LIST[] = {
 static_assert(SDL_arraysize(BLEND_LIST) == IE_BLEND_COUNT, "every blend mode is in the list once");
 
 /* What to do once unsaved changes have been dealt with. */
-enum Next { NEXT_NONE, NEXT_NEW, NEXT_OPEN, NEXT_OPEN_PATH, NEXT_INFINITE, NEXT_AI_RESULT, NEXT_RECOVER, NEXT_QUIT };
+enum Next { NEXT_NONE, NEXT_NEW, NEXT_OPEN, NEXT_OPEN_PATH, NEXT_INFINITE, NEXT_AI_RESULT, NEXT_RECOVER, NEXT_EXAMPLE, NEXT_QUIT };
 enum Dialog { DIALOG_NONE, DIALOG_OPEN, DIALOG_SAVE, DIALOG_IMPORT };
 enum Popup { POPUP_NONE, POPUP_NEW, POPUP_UNSAVED, POPUP_ERROR, POPUP_PATH, POPUP_OVERWRITE, POPUP_ABOUT, POPUP_RECOVER };
 
@@ -151,6 +152,7 @@ struct App {
     char    *next_path;
     int      next_copy;            /* for NEXT_RECOVER, see autosave_found_at */
     int      deleting;             /* the copy that Delete was pressed for once, or -1 */
+    int      next_example;
     Dialog   dialog;               /* a system file dialog is showing */
     Popup    want_popup;
     char     message[512];
@@ -451,6 +453,12 @@ static void do_next(App *a) {
     case NEXT_AI_RESULT: if (ie_doc *d = ai_ui_take_doc()) { use_doc(a, d, NULL); set_status(a, "Opened the result. It is not saved yet."); } break;
     case NEXT_INFINITE: make_infinite(a); break;
     case NEXT_RECOVER: open_copy(a, a->next_copy); break;
+    case NEXT_EXAMPLE:
+        if (ie_doc *d = matws_example(a->material, a->next_example)) {
+            use_doc(a, d, NULL);
+            set_status(a, "%s", ie_example_at(a->next_example)->about);
+        } else show_error(a, "Out of memory.");
+        break;
     case NEXT_QUIT: autosave_forget(); a->running = false; break;
     case NEXT_NONE: break;
     }
@@ -470,6 +478,13 @@ static void request(App *a, Next n, const char *path) {
     matws_flush(a->material, a->doc);
     if (ie_doc_modified(a->doc)) a->want_popup = POPUP_UNSAVED;
     else do_next(a);
+}
+
+static void open_example(void *user, int i) {
+    App *a = (App *)user;
+    if (a->next != NEXT_NONE) return;      /* still asking about something else */
+    a->next_example = i;
+    request(a, NEXT_EXAMPLE, NULL);
 }
 
 static void dialog_result(App *a, char *path, int filter, bool failed) {
@@ -541,7 +556,7 @@ static matws_host material_host(App *a) {
     h.can_paint = a->tool == TOOL_BRUSH || a->tool == TOOL_ERASER;
     h.busy = a->dialog != DIALOG_NONE || a->save_path;
     h.pressure = a->pen_pressure;
-    h.status = host_status; h.error = host_error; h.user = a;
+    h.status = host_status; h.error = host_error; h.example = open_example; h.user = a;
     return h;
 }
 
@@ -816,6 +831,11 @@ static void menu_bar(App *a) {
         if (ImGui::MenuItem("New...", KEY_CTRL "+N", false, idle)) request(a, NEXT_NEW, NULL);
         if (ImGui::MenuItem("Open...", KEY_CTRL "+O", false, idle)) request(a, NEXT_OPEN, NULL);
         if (ImGui::MenuItem("Recover unsaved work...", NULL, false, idle && autosave_found_count() > 0)) a->want_popup = POPUP_RECOVER;
+        if (ImGui::BeginMenu("Example materials", idle)) {
+            const int i = matws_example_menu();
+            if (i >= 0) open_example(a, i);
+            ImGui::EndMenu();
+        }
         if (ImGui::MenuItem("Import as layer...", NULL, false, idle)) start_dialog(a, DIALOG_IMPORT);
         ImGui::Separator();
         if (ImGui::MenuItem("Save", KEY_CTRL "+S", false, idle)) save(a, false);
