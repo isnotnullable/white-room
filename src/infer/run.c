@@ -113,6 +113,7 @@ static bool invoke(runner *k, ie_task task, const ie_image *in, const uint8_t *m
     const ie_job_id id = v->submit(k->session, &q);
     if (!id) return fail(k, "The model did not accept the job.");
     bool ok = false;
+    float told = 0.0f;
     for (unsigned wait = 5;; wait = wait < 200 ? wait * 2 : 200) {
         ie_job_status st;
         memset(&st, 0, sizeof st);
@@ -143,6 +144,10 @@ static bool invoke(runner *k, ie_task task, const ie_image *in, const uint8_t *m
             v->cancel(k->session, id);
             fail(k, "Cancelled.");
             break;
+        }
+        if (st.progress > told) { /* it is getting on: ask again soon */
+            told = st.progress;
+            wait = 5;
         }
         ie_sleep_ms(wait);
     }

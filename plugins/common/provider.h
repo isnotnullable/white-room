@@ -24,6 +24,10 @@ typedef struct ip_plugin {
     void (*close)(void *state);
     bool (*estimate)(const char *model, const ie_infer_request *q, ie_cost_estimate *out); /* NULL = free */
     bool (*run)(const char *model, void *state, const ie_infer_request *q, ip_output *out, char *err, size_t errlen);
+    /* For long jobs that report how far they are; may be NULL. When run()
+     * succeeds without giving an image, this is called until it returns other
+     * than 1: 0 = the images are in `out`, -1 = failed. */
+    int (*step)(void *state, ip_output *out, float *progress, char *err, size_t errlen);
 } ip_plugin;
 
 bool ip_entry(const ip_plugin *desc, uint32_t host_api_version, ie_provider *out);
