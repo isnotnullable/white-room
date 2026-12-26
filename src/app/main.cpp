@@ -2883,6 +2883,64 @@ static int fatal(const char *what) {
     return 1;
 }
 
+static int by_time(const void *a, const void *b) {
+    const double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+
+/* ---- --shader-time: whole frames with each example shader on show ---- */
+
+static void shader_time(App *a, const char *to) {
+    char report[8192];
+    size_t n = 0;
+    SDL_MaximizeWindow(a->win);
+    SDL_SyncWindow(a->win);
+    SDL_SetRenderVSync(a->ren, 0);
+    for (int i = 0; i < ie_example_count() && n < sizeof report - 200; i++) {
+        const ie_example *e = ie_example_at(i);
+        if (!e->group) continue; /* the materials all use the standard shader */
+        ie_doc *d = matws_example(a->material, i);
+        if (!d) continue;
+        replace_doc(a, d, NULL);
+        int state = 0;
+        for (const Uint64 end = SDL_GetTicks() + 30000; !state && SDL_GetTicks() < end;) {
+            SDL_PumpEvents();
+            SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+            frame(a);
+            state = matws_preview_state(a->material);
+            SDL_Delay(1);
+        }
+        double ms[120], sum = 0;
+        int w = 0, h = 0, over = 0, k = 0;
+        /* Some frames first, so the graphics card is at its working speed. Two
+         * seconds of measuring at most, for a slow shader. */
+        for (int f = 0; state == 1 && f < 30; f++) {
+            matws_preview_redraw(a->material, &w, &h);
+            frame(a);
+        }
+        const Uint64 until = SDL_GetTicks() + 2000;
+        while (state == 1 && k < 120 && (k < 10 || SDL_GetTicks() < until)) {
+            SDL_PumpEvents();
+            SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+            matws_preview_redraw(a->material, &w, &h);
+            const Uint64 t = SDL_GetTicksNS();
+            frame(a);
+            ms[k] = (double)(SDL_GetTicksNS() - t) / 1e6;
+            sum += ms[k];
+            over += ms[k++] > 1000.0 / 60;
+        }
+        if (k) {
+            SDL_qsort(ms, (size_t)k, sizeof *ms, by_time);
+            n += (size_t)SDL_snprintf(report + n, sizeof report - n,
+                                      "%s\t%d x %d\taverage %.1f ms\t95%% %.1f ms\tover 16.7 ms: %d of %d\n", e->name,
+                                      w, h, sum / k, ms[k * 95 / 100], over, k);
+        } else
+            n += (size_t)SDL_snprintf(report + n, sizeof report - n, "%s\t%s\n", e->name,
+                                      state < 0 ? "FAILED to draw" : "not ready after 30 s");
+        SDL_SaveFile(to, report, n); /* as far as it got */
+    }
+}
+
 /* ---- --paint-time: whole frames while painting, in the real window ---- */
 
 enum { TIMED_FRAMES = 240 };
@@ -2912,11 +2970,6 @@ static ie_doc *paint_time_picture(ie_format fmt) {
     if (ok) return d;
     ie_doc_free(d);
     return NULL;
-}
-
-static int by_time(const void *a, const void *b) {
-    const double x = *(const double *)a, y = *(const double *)b;
-    return (x > y) - (x < y);
 }
 
 /* Frames until nothing is left to compute. */
@@ -2999,7 +3052,7 @@ int main(int argc, char **argv) {
     /* Models run in a second process of this program, see src/infer/host.c. */
     if (argc > 1 && !SDL_strcmp(argv[1], "--ai-host")) return ie_host_main();
     startup_step("program loaded");
-    const char *time_to = NULL, *paint_to = NULL;
+    const char *time_to = NULL, *paint_to = NULL, *shader_to = NULL;
     const char *driver = NULL;
     static App app;
     int phone_w = 0, phone_h = 0; /* a window that looks like a phone, for trying that layout */
@@ -3010,6 +3063,8 @@ int main(int argc, char **argv) {
             time_to = argv[++i];
         else if (!SDL_strcmp(argv[i], "--paint-time") && i + 1 < argc)
             paint_to = argv[++i];
+        else if (!SDL_strcmp(argv[i], "--shader-time") && i + 1 < argc)
+            shader_to = argv[++i];
         else if (!SDL_strcmp(argv[i], "--phone") && i + 2 < argc) {
             phone_w = SDL_atoi(argv[i + 1]);
             phone_h = SDL_atoi(argv[i + 2]);
@@ -3160,12 +3215,12 @@ int main(int argc, char **argv) {
     if (gfx_note())
         set_status(a, "%s Now using %s. See View > Graphics.", gfx_note(), gfx_name(SDL_GetRendererName(a->ren)));
 
-    if (!time_to && !paint_to) autosave_start(folder);
+    if (!time_to && !paint_to && !shader_to) autosave_start(folder);
     a->tabs[0].kept = autosave_new();
     if (!a->tabs[0].kept) return fatal("Out of memory.");
     autosave_use(a->tabs[0].kept);
     autosave_file_is(a->path);
-    bool offer = !paint_to && autosave_found_count() > 0;
+    bool offer = !paint_to && !shader_to && autosave_found_count() > 0;
 #if defined(IE_MOBILE)
     if (offer && !file) {
         open_copies(a);
@@ -3213,6 +3268,10 @@ int main(int argc, char **argv) {
         }
         if (paint_to && !waiting) {
             paint_time(a, paint_to);
+            break;
+        }
+        if (shader_to && !waiting) {
+            shader_time(a, shader_to);
             break;
         }
         if (time_to && !waiting) { /* write how long it took, then end */

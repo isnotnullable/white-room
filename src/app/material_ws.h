@@ -27,6 +27,11 @@ matws *matws_new(SDL_Window *w, SDL_Renderer *r);
 void matws_free(matws *m);
 
 bool matws_is_open(const matws *m);
+/* For --shader-time: 0 while the shader is being made, 1 when the preview shows
+ * it, -1 when it cannot. */
+int matws_preview_state(const matws *m);
+/* Draw the preview again in the next frame; returns its size. */
+void matws_preview_redraw(matws *m, int *w, int *h);
 bool matws_waiting(const matws *m); /* for the path of a file */
 void matws_toggle(matws *m);
 /* Another document took the place of the old one. Call right after. */
