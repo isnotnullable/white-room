@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* A material at a larger size, channel by channel. */
+#include "ie/ie_layout.h"
 #include "ie/ie_canvas.h"
 #include "ie/ie_doc.h"
 #include "ie/ie_material.h"
@@ -167,6 +168,10 @@ ie_doc *ie_material_upscaled(const ie_doc *d, int scale, const uint8_t *const ma
         const void *data = ie_doc_attachment(d, name, &n);
         ok = ie_doc_load_attachment(out, name, data, n);
     }
+    ie_guide guides[IE_MAX_GUIDES];
+    const int nguides = ie_doc_guides(d, guides, IE_MAX_GUIDES);
+    for (int i = 0; i < nguides; i++) guides[i].at *= guides[i].vertical ? (double)w / sw : (double)h / sh;
+    if (ok && nguides) ok = ie_doc_load_guides(out, guides, nguides);
     ie_doc *done = NULL;
     if (ok) {
         ie_doc_set_srgb_blending(out, ie_doc_srgb_blending(d));

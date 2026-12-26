@@ -38,6 +38,7 @@ typedef struct layer_item {
     ie_layer_kind kind;
     int depth;
     ie_layer_props props;
+    bool picked; /* besides the active one, see ie_layout.h */
 } layer_item;
 
 typedef struct layer_list {
@@ -126,6 +127,7 @@ struct ie_doc {
     bool edit_mask;
     bool lift_on, lift_sel; /* entries lift_lo..lift_hi are taken out; only what is selected */
     int lift_lo, lift_hi;
+    uint8_t lifted[IE_DOC_MAX_LAYERS]; /* which of lift_lo..lift_hi */
     adjust_slot adjust[ADJUST_SLOTS];
     uint64_t adjust_clock;
     /* manage.c */
@@ -376,6 +378,18 @@ const uint8_t *doc_sel_tile(const ie_doc *d, int64_t tx, int64_t ty);
 bool doc_sel_record(ie_doc *d, layer_px *sel);
 /* The whole selection as w*h bytes. Bounded documents only. */
 void doc_sel_flat(const ie_doc *d, uint8_t *cov);
+
+/* layout.c */
+void doc_unpick(ie_doc *d);
+/* Marks the picked entries and their children; returns how many picked ones
+ * are not inside another. */
+int doc_moving(const ie_doc *d, uint8_t mark[IE_DOC_MAX_LAYERS]);
+/* The guides after the canvas changed by m to w x h. Inside a structural edit. */
+bool doc_guides_follow(ie_doc *d, const double m[6], int w, int h);
+/* doc.c: ie_doc_set_attachment inside a structural edit. */
+bool doc_attachment_record(ie_doc *d, const char *name, const void *data, size_t len);
+/* doc.c: a copy of entry i above it, inside a structural edit. */
+bool doc_duplicate_entry(ie_doc *d, int i);
 
 /* geometry.c */
 typedef struct doc_rect {

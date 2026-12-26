@@ -372,13 +372,21 @@ bool ie_doc_apply_filters(ie_doc *d, int i) {
 
 /* ---- geometry ---- */
 
+/* Moving several picked layers at once is not something that an action can make
+ * again: it would move the active one only. Such a step stays without a note. */
+static bool several(const ie_doc *d) {
+    uint8_t moved[IE_DOC_MAX_LAYERS];
+    return doc_moving(d, moved) > 1;
+}
+
 bool ie_doc_transform(ie_doc *d, const double m6[6], ie_filter f) {
     const mark m = before(d, -1);
     double cx = 0, cy = 0;
     const bool middle = d->recorder && action_middle(d, &cx, &cy);
+    const bool many = several(d);
     const bool ok = doc_do_transform(d, m6, f);
     action_step *s = fresh(d, &m, ok);
-    if (!s) return ok;
+    if (!s || many) return ok;
     name_step(d, &m, s, "transform");
     /* Where the middle goes, so that turning and scaling stay about the middle
      * in a picture of another size. */
@@ -394,9 +402,10 @@ bool ie_doc_warp(ie_doc *d, const ie_warp *w, ie_filter f) {
     const mark m = before(d, -1);
     double cx = 0, cy = 0;
     const bool middle = d->recorder && action_middle(d, &cx, &cy);
+    const bool many = several(d);
     const bool ok = doc_do_warp(d, w, f);
     action_step *s = fresh(d, &m, ok);
-    if (!s) return ok;
+    if (!s || many) return ok;
     name_step(d, &m, s, "warp");
     const int n = w->curved ? 16 : 4;
     char line[1200];

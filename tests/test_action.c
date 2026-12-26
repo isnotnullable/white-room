@@ -4,6 +4,7 @@
 #include "ie/ie_canvas.h"
 #include "ie/ie_edit.h"
 #include "ie/ie_effects.h"
+#include "ie/ie_layout.h"
 #include "ie/ie_shape.h"
 
 #include <stdio.h>
@@ -153,6 +154,23 @@ static void record_and_play(void) {
     ie_doc_free(clean);
 }
 
+/* Several picked layers moved together cannot be replayed, and say so. */
+static void several_moved(void) {
+    ie_doc *d = picture(64, 48, 1);
+    CHECK(ie_doc_duplicate_layer(d, 0));
+    ie_recorder *r = ie_record_start(d);
+    ie_doc_pick_layer(d, 0, true);
+    CHECK(ie_doc_picked_count(d) == 2);
+    const double m[6] = { 1, 0, 5, 0, 1, 3 };
+    CHECK(ie_doc_transform(d, m, IE_FILTER_SMOOTH));
+    CHECK(ie_record_count(r) == 1 && !ie_record_can_replay(r, 0));
+    int left = 0;
+    ie_action *a = ie_record_stop(r, &left);
+    CHECK(left == 1 && ie_action_count(a) == 0);
+    ie_action_free(a);
+    ie_doc_free(d);
+}
+
 static void undo_while_recording(void) {
     ie_doc *d = picture(32, 32, 0);
     ie_recorder *r = ie_record_start(d);
@@ -250,6 +268,7 @@ static void batch_names(void) {
 int main(void) {
     record_and_play();
     undo_while_recording();
+    several_moved();
     other_sizes();
     failures_change_nothing();
     batch_names();

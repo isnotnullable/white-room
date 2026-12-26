@@ -684,9 +684,21 @@ static void set_parts(layer_item *it, layer_px *px, layer_px *mask, layer_text *
 
 /* ---- moving the active entry ---- */
 
+/* The entries that a move takes along, lowest first, into at[]. */
+static int moving(const ie_doc *d, int at[IE_DOC_MAX_LAYERS]) {
+    uint8_t mark[IE_DOC_MAX_LAYERS];
+    doc_moving(d, mark);
+    int n = 0;
+    for (int i = 0; i < d->list.count; i++)
+        if (mark[i]) at[n++] = i;
+    return n;
+}
+
 static bool partial(const ie_doc *d) { /* move selected pixels only? */
     const layer_item *it = &d->list.items[d->list.active];
-    return d->sel && (it->kind == IE_LAYER_RASTER || it->kind == IE_LAYER_TEXT || it->kind == IE_LAYER_SHAPE);
+    uint8_t mark[IE_DOC_MAX_LAYERS];
+    return d->sel && doc_moving(d, mark) == 1 &&
+           (it->kind == IE_LAYER_RASTER || it->kind == IE_LAYER_TEXT || it->kind == IE_LAYER_SHAPE);
 }
 
 typedef struct split {
@@ -775,7 +787,9 @@ static layer_px *empty_to_null(layer_px *sel) {
 }
 
 static bool transform_infinite(ie_doc *d, const double m[6], ie_filter f, const char *label) {
-    const int a = d->list.active, lo = ie_doc_layer_first(d, a), n = a - lo + 1;
+    const int a = d->list.active;
+    int at[IE_DOC_MAX_LAYERS];
+    const int n = moving(d, at);
     double inv[6];
     for (int i = 0; i < 6; i++)
         if (!(fabs(m[i]) < 1e12)) return false;
@@ -810,7 +824,7 @@ static bool transform_infinite(ie_doc *d, const double m[6], ie_filter f, const 
     if (!p) return false;
     bool ok = true, any = false;
     for (int i = 0; ok && i < n; i++) {
-        const layer_item *it = &d->list.items[lo + i];
+        const layer_item *it = &d->list.items[at[i]];
         double q[6];
         any = any || ie_tile_store_count(it->px->store) || (it->mask && ie_tile_store_count(it->mask->store));
         p[i].px = space_transform(d, it->px, m, f);
@@ -821,7 +835,7 @@ static bool transform_infinite(ie_doc *d, const double m[6], ie_filter f, const 
     ok = ok && any && doc_edit_begin(d, label);
     if (ok) {
         doc_invalidate_entry(d, a);
-        for (int i = 0; i < n; i++) set_parts(&d->list.items[lo + i], p[i].px, p[i].mask, p[i].text, p[i].shape);
+        for (int i = 0; i < n; i++) set_parts(&d->list.items[at[i]], p[i].px, p[i].mask, p[i].text, p[i].shape);
         doc_invalidate_all(d);
         doc_edit_commit(d);
     } else
@@ -838,7 +852,8 @@ static bool transform_infinite(ie_doc *d, const double m[6], ie_filter f, const 
 /* On a finite canvas, once the document is ready for it. */
 static bool apply_map(ie_doc *d, const mapping *map, ie_filter f, const char *label) {
     const int a = d->list.active;
-    const int lo = ie_doc_layer_first(d, a), n = a - lo + 1;
+    int at[IE_DOC_MAX_LAYERS];
+    const int n = moving(d, at);
     if (partial(d)) {
         layer_px *rest = NULL, *in = selected_px(d, d->list.items[a].px, &rest), *moved = NULL, *sel = NULL;
         doc_rect r;
@@ -873,7 +888,7 @@ static bool apply_map(ie_doc *d, const mapping *map, ie_filter f, const char *la
     if (!p) return false;
     bool ok = true, any = false;
     for (int i = 0; ok && i < n; i++) {
-        const layer_item *it = &d->list.items[lo + i];
+        const layer_item *it = &d->list.items[at[i]];
         doc_rect r;
         if (doc_px_bounds(it->px, &r)) {
             any = true;
@@ -894,9 +909,10 @@ static bool apply_map(ie_doc *d, const mapping *map, ie_filter f, const char *la
     }
     ok = ok && any && doc_edit_begin(d, label);
     if (ok) {
-        doc_invalidate_entry(d, a);
-        for (int i = 0; i < n; i++) set_parts(&d->list.items[lo + i], p[i].px, p[i].mask, p[i].text, p[i].shape);
-        doc_invalidate_entry(d, a);
+        /* Where the entries were, and where they are now. */
+        for (int i = 0; i < n; i++) doc_invalidate_entry(d, at[i]);
+        for (int i = 0; i < n; i++) set_parts(&d->list.items[at[i]], p[i].px, p[i].mask, p[i].text, p[i].shape);
+        for (int i = 0; i < n; i++) doc_invalidate_entry(d, at[i]);
         doc_edit_commit(d);
     } else
         for (int i = 0; i < n; i++) {
@@ -945,18 +961,28 @@ bool doc_do_warp(ie_doc *d, const ie_warp *w, ie_filter f) {
 
 bool ie_doc_lifted(const ie_doc *d) { return d->lift_on; }
 
+/* Redraw what the lifted entries show in. */
+static void lift_changed(ie_doc *d) {
+    for (int i = d->lift_lo; i <= d->lift_hi; i++)
+        if (d->lifted[i]) doc_invalidate_entry(d, i);
+}
+
 bool ie_doc_lift_begin(ie_doc *d) {
     if (d->list.active < 0 || doc_busy(d)) return false;
     ie_doc_commit_preview(d, NULL);
-    d->lift_hi = d->list.active;
-    d->lift_lo = ie_doc_layer_first(d, d->lift_hi);
     d->lift_sel = partial(d);
+    int at[IE_DOC_MAX_LAYERS];
+    const int n = moving(d, at);
+    memset(d->lifted, 0, sizeof d->lifted);
+    for (int i = 0; i < n; i++) d->lifted[at[i]] = 1;
+    d->lift_lo = at[0];
+    d->lift_hi = at[n - 1];
     int b[4];
     doc_px_unref(d->lift_px);
     d->lift_px = d->space && d->lift_sel ? space_selected(d, d->list.items[d->lift_hi].px, d->sel, false) : NULL;
     if (!ie_doc_lift_bounds(d, &b[0], &b[1], &b[2], &b[3])) return false;
     d->lift_on = true;
-    doc_invalidate_entry(d, d->lift_hi);
+    lift_changed(d);
     return true;
 }
 
@@ -965,7 +991,7 @@ void ie_doc_lift_end(ie_doc *d) {
     d->lift_on = false;
     doc_px_unref(d->lift_px);
     d->lift_px = NULL;
-    doc_invalidate_entry(d, d->lift_hi);
+    lift_changed(d);
 }
 
 static void join(doc_rect *r, const doc_rect *q) {
@@ -980,6 +1006,7 @@ bool ie_doc_lift_bounds(const ie_doc *d, int *x0, int *y0, int *x1, int *y1) {
     if (d->space) {
         space_rect s, t = { 1e18, 1e18, -1e18, -1e18 };
         for (int i = d->lift_sel ? d->lift_hi : d->lift_lo; i <= d->lift_hi; i++) {
+            if (!d->lifted[i]) continue;
             const layer_px *px = d->lift_sel ? d->lift_px : d->list.items[i].px;
             if (!px || !space_bounds((ie_doc *)(uintptr_t)d, px, &s)) continue;
             t.x0 = fmin(t.x0, s.x0);
@@ -1000,7 +1027,7 @@ bool ie_doc_lift_bounds(const ie_doc *d, int *x0, int *y0, int *x1, int *y1) {
         doc_px_unref(in);
     } else
         for (int i = d->lift_lo; i <= d->lift_hi; i++) {
-            if (doc_px_bounds(d->list.items[i].px, &q)) join(&r, &q);
+            if (d->lifted[i] && doc_px_bounds(d->list.items[i].px, &q)) join(&r, &q);
         }
     if (r.x0 >= r.x1) return false;
     *x0 = (int)r.x0;
@@ -1073,7 +1100,7 @@ static uint8_t *lift_infinite(ie_doc *d, const int b[4], int max_side, int *w, i
     return NULL;
 }
 
-uint8_t *ie_doc_lift_image(ie_doc *d, int max_side, int *w, int *h, int *k) {
+static uint8_t *lift_picture(ie_doc *d, int max_side, int *w, int *h, int *k) {
     int x0, y0, x1, y1;
     if (!d->lift_on || max_side < 1 || !ie_doc_lift_bounds(d, &x0, &y0, &x1, &y1)) return NULL;
     if (d->space) {
@@ -1115,6 +1142,52 @@ uint8_t *ie_doc_lift_image(ie_doc *d, int max_side, int *w, int *h, int *k) {
     }
     d->lift_on = true;
     free(tile);
+    return out;
+}
+
+uint8_t *ie_doc_lift_image(ie_doc *d, int max_side, int *w, int *h, int *k) {
+    uint8_t mark[IE_DOC_MAX_LAYERS];
+    if (!d->lift_on || doc_moving(d, mark) <= 1) return lift_picture(d, max_side, w, h, k);
+    /* Several picked layers need not be neighbours: compose a list of only them,
+     * each as if it were at the top level. */
+    layer_item *only = (layer_item *)malloc((size_t)d->list.count * sizeof *only);
+    if (!only) return NULL;
+    int n = 0, root = 0;
+    for (int i = d->list.count - 1; i >= 0; i--) {
+        if (!mark[i]) continue;
+        if (!(i + 1 < d->list.count && mark[i + 1] && d->list.items[i].depth > root)) root = d->list.items[i].depth;
+        only[n] = d->list.items[i];
+        only[n].depth -= root;
+        const int base = ie_doc_clip_base(d, i);
+        if (base < 0 || !mark[base]) only[n].props.clip = false;
+        n++;
+    }
+    for (int i = 0; i < n / 2; i++) { /* bottom first again */
+        const layer_item t = only[i];
+        only[i] = only[n - 1 - i];
+        only[n - 1 - i] = t;
+    }
+    /* The bounds come from the real list; compose from the short one. */
+    int b[4];
+    uint8_t *out = NULL;
+    if (ie_doc_lift_bounds(d, &b[0], &b[1], &b[2], &b[3])) {
+        const layer_list was = d->list;
+        const int lo = d->lift_lo, hi = d->lift_hi;
+        uint8_t lifted[IE_DOC_MAX_LAYERS];
+        memcpy(lifted, d->lifted, sizeof lifted);
+        d->list.items = only;
+        d->list.count = d->list.cap = n;
+        d->list.active = n - 1;
+        d->lift_lo = 0;
+        d->lift_hi = n - 1;
+        memset(d->lifted, 1, (size_t)n);
+        out = lift_picture(d, max_side, w, h, k);
+        d->list = was;
+        d->lift_lo = lo;
+        d->lift_hi = hi;
+        memcpy(d->lifted, lifted, sizeof lifted);
+    }
+    free(only);
     return out;
 }
 
@@ -1212,6 +1285,10 @@ static bool change_canvas(ie_doc *d, int w, int h, const char *label, map_fn map
     }
     doc_invalidate_all(d);
     for (int i = 0; i < n; i++) d->list.items[i].px->wide = doc_px_outside(d, d->list.items[i].px);
+    if (m && !doc_guides_follow(d, m, w, h)) {
+        doc_px_unref(sel);
+        return doc_edit_abort(d);
+    }
     if (d->sel && !doc_sel_record(d, sel)) return doc_edit_abort(d);
     return doc_edit_commit(d);
 }
