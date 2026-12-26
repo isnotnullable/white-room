@@ -21,7 +21,7 @@ enum { MAX_MODELS = 64 };
 
 /* Image from text takes several networks, run one after another, and the word
  * lists of its text encoders. The UNet is the model's own `file` and `graph`. */
-enum { TEXT, TEXT2, VAE, VOCAB, MERGES, PARTS };
+enum { PART_TEXT, PART_TEXT2, PART_VAE, PART_VOCAB, PART_MERGES, PARTS };
 static const char *const ROLE[PARTS] = { "text", "text2", "vae", "vocab", "merges" };
 
 typedef struct model {
@@ -199,7 +199,8 @@ static void add_catalog(const char *path) {
             }
         }
         for (int r = 0; ok && m->task == IE_TASK_TEXT_TO_IMAGE && r < PARTS; r++)
-            ok = in_models_dir(m->part[r]) && !strpbrk(m->part_graph[r], "/\\:") && (r > VAE || m->part_graph[r][0]);
+            ok = in_models_dir(m->part[r]) && !strpbrk(m->part_graph[r], "/\\:") &&
+                 (r > PART_VAE || m->part_graph[r][0]);
         if (ok) g_count++;
     }
     yyjson_doc_free(d);
@@ -407,7 +408,7 @@ static void *open_model(const char *id, char *err, size_t errlen) {
         return NULL;
     }
     if (e->m->graph[0]) place_graph(e->m->graph);
-    for (int r = 0; r <= VAE; r++)
+    for (int r = 0; r <= PART_VAE; r++)
         if (e->m->part_graph[r][0]) place_graph(e->m->part_graph[r]);
     OrtAllocator *al = NULL;
     bool ok = !bad(e, e->ort->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "ie", &e->env), err, errlen);
@@ -517,9 +518,9 @@ static void end_session(engine *e) { /* makes room for the next network */
 static df_words *load_words(const model *m) {
     char path[2048];
     size_t vn, mn;
-    model_path(m->part[VOCAB], path, sizeof path);
+    model_path(m->part[PART_VOCAB], path, sizeof path);
     char *vocab = read_all(path, &vn);
-    model_path(m->part[MERGES], path, sizeof path);
+    model_path(m->part[PART_MERGES], path, sizeof path);
     char *merges = read_all(path, &mn);
     df_words *w = vocab && merges ? df_words_new(vocab, vn, merges, mn) : NULL;
     free(vocab);
@@ -527,7 +528,7 @@ static df_words *load_words(const model *m) {
     return w;
 }
 
-enum { WIDE1 = 768, WIDE2 = 1280, CONTEXT = WIDE1 + WIDE2 };
+enum { WIDE1 = 768, WIDE2 = 1280, CONTEXT_WIDTH = WIDE1 + WIDE2 };
 
 /* What the two text encoders make of two descriptions, the wanted one and the
  * unwanted one. Nothing unwanted is all zeros, as SDXL was trained. */
@@ -543,7 +544,7 @@ static bool encode_text(engine *e, const char *prompt, const char *unwanted, flo
     bool ok = hidden != NULL;
     if (!ok) snprintf(err, errlen, "Out of memory.");
     for (int second = 0; ok && second < 2; second++) {
-        const int role = second ? TEXT2 : TEXT, wide = second ? WIDE2 : WIDE1, at = second ? WIDE1 : 0;
+        const int role = second ? PART_TEXT2 : PART_TEXT, wide = second ? WIDE2 : WIDE1, at = second ? WIDE1 : 0;
         ok = start_session(e, e->m->part_graph[role], true, err, errlen);
         for (int k = 0; ok && k < 2; k++) {
             if (!text[k][0]) continue;
@@ -554,7 +555,7 @@ static bool encode_text(engine *e, const char *prompt, const char *unwanted, flo
                                     { "pooled", pooled[k], { 1, WIDE2 }, 2, false } };
             ok = infer_or_retry(e, e->m->part_graph[role], &in, 1, got, second ? 2 : 1, err, errlen);
             for (int t = 0; ok && t < DF_TOKENS; t++)
-                memcpy(context[k] + t * CONTEXT + at, hidden + t * wide, (size_t)wide * sizeof(float));
+                memcpy(context[k] + t * CONTEXT_WIDTH + at, hidden + t * wide, (size_t)wide * sizeof(float));
         }
         end_session(e);
     }
@@ -577,7 +578,7 @@ static bool generate(engine *e, const ie_infer_request *q, ip_output *out, char 
 
     float *context[2], *pooled[2];
     for (int k = 0; k < 2; k++) {
-        context[k] = (float *)calloc((size_t)DF_TOKENS * CONTEXT, sizeof(float));
+        context[k] = (float *)calloc((size_t)DF_TOKENS * CONTEXT_WIDTH, sizeof(float));
         pooled[k] = (float *)calloc(WIDE2, sizeof(float));
     }
     float *latent = (float *)malloc(n * sizeof(float)), *scaled = (float *)malloc(n * sizeof(float));
@@ -604,7 +605,7 @@ static bool generate(engine *e, const ie_infer_request *q, ip_output *out, char 
             if (k == 1 && guidance == 1.0f) break; /* the unwanted one would count for nothing */
             const tensor in[5] = { { "sample", scaled, { 1, 4, lh, lw }, 4, false },
                                    { "timestep", &time[s], { 1 }, 1, false },
-                                   { "context", context[k], { 1, DF_TOKENS, CONTEXT }, 3, false },
+                                   { "context", context[k], { 1, DF_TOKENS, CONTEXT_WIDTH }, 3, false },
                                    { "pooled", pooled[k], { 1, WIDE2 }, 2, false },
                                    { "time_ids", ids, { 6 }, 1, false } };
             const tensor got = { "noise", k ? other : noise, { 1, 4, lh, lw }, 4, false };
@@ -618,12 +619,12 @@ static bool generate(engine *e, const ie_infer_request *q, ip_output *out, char 
     }
     end_session(e);
 
-    ok = ok && start_session(e, e->m->part_graph[VAE], true, err, errlen);
+    ok = ok && start_session(e, e->m->part_graph[PART_VAE], true, err, errlen);
     if (ok) {
         for (size_t i = 0; i < n; i++) latent[i] /= 0.13025f; /* SDXL's scale of latents */
         const tensor in = { "latent", latent, { 1, 4, lh, lw }, 4, false };
         const tensor got = { "image", pix, { 1, 3, h, w }, 4, false };
-        ok = infer_or_retry(e, e->m->part_graph[VAE], &in, 1, &got, 1, err, errlen);
+        ok = infer_or_retry(e, e->m->part_graph[PART_VAE], &in, 1, &got, 1, err, errlen);
     }
     end_session(e);
     if (ok) {
