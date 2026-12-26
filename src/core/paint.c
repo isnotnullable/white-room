@@ -82,8 +82,15 @@ static void grow(touched *t, int x0, int y0, int x1, int y1) {
     if (y1 > t->y1) t->y1 = y1;
 }
 
-/* Raise the coverage of [ax,bx) x [ay,by) in the tile whose corner is (ox, oy). */
-static void dab_tile(uint16_t *cov, const dab *b, double ox, double oy, int ax, int ay, int bx, int by) {
+/* Raise the coverage of [ax,bx) x [ay,by) in the tile whose corner is (ox, oy).
+ * `raised` gets the rectangle of what changed, which is much less when the dab
+ * before was nearly in the same place; its x0 >= x1 when nothing did. */
+static void dab_tile(uint16_t *cov, const dab *b, double ox, double oy, int ax, int ay, int bx, int by, int raised[4]) {
+    raised[0] = bx;
+    raised[1] = by;
+    raised[2] = ax;
+    raised[3] = ay;
+
     for (int y = ay; y < by; y++) {
         const float dy = (float)(oy + y + 0.5 - b->y);
         uint16_t *row = cov + (size_t)y * IE_TILE_SIZE;
@@ -97,7 +104,12 @@ static void dab_tile(uint16_t *cov, const dab *b, double ox, double oy, int ax, 
                 k = k * k * (3.0f - 2.0f * k);
                 v = (uint16_t)(k * b->peak * 65535.0f + 0.5f);
             }
-            if (v > row[x]) row[x] = v;
+            if (v <= row[x]) continue;
+            row[x] = v;
+            if (x < raised[0]) raised[0] = x;
+            if (x >= raised[2]) raised[2] = x + 1;
+            if (y < raised[1]) raised[1] = y;
+            raised[3] = y + 1;
         }
     }
 }
@@ -120,8 +132,12 @@ static void dab_bounded(ie_doc *d, stroke *s, const dab *b) {
             const int ax = x0 > ox ? x0 - ox : 0, ay = y0 > oy ? y0 - oy : 0;
             const int bx = x1 - ox < IE_TILE_SIZE ? x1 - ox : IE_TILE_SIZE;
             const int by = y1 - oy < IE_TILE_SIZE ? y1 - oy : IE_TILE_SIZE;
-            dab_tile(cov, b, ox, oy, ax, ay, bx, by);
-            grow(t, ax, ay, bx, by);
+            int raised[4];
+            dab_tile(cov, b, ox, oy, ax, ay, bx, by, raised);
+            if (s->mode != IE_BRUSH_PAINT) /* the others change pixels that are covered already, too */
+                grow(t, ax, ay, bx, by);
+            else if (raised[0] < raised[2])
+                grow(t, raised[0], raised[1], raised[2], raised[3]);
         }
     }
 }
@@ -150,7 +166,8 @@ static void dab_infinite(stroke *s, const dab *b) {
             const int bx = x1 - ox < IE_TILE_SIZE ? x1 - ox : IE_TILE_SIZE;
             const int by = y1 - oy < IE_TILE_SIZE ? y1 - oy : IE_TILE_SIZE;
             uint16_t *cov = space_paint_cover(s->space, tx, ty, ax, ay, bx, by);
-            if (cov) dab_tile(cov, b, ox, oy, ax, ay, bx, by);
+            int raised[4];
+            if (cov) dab_tile(cov, b, ox, oy, ax, ay, bx, by, raised);
         }
     }
 }

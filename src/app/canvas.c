@@ -2,7 +2,7 @@
 #include "canvas.h"
 
 #define CACHE_SLOTS     1024        /* 256 MB of textures at most */
-#define FRAME_BUDGET_NS 10000000ull /* compositing time per frame */
+#define FRAME_BUDGET_NS 8000000ull /* compositing time per frame */
 #define MIN_ZOOM        0.01
 #define MAX_ZOOM        64.0
 #define NODE_LEVEL      1 /* slots with this level hold nodes of an infinite document */
@@ -282,6 +282,9 @@ static bool refresh(canvas *c, ie_doc *d, slot *s, uint64_t deadline) {
     }
     const uint32_t v = ie_doc_view_version(d, s->level, s->tx, s->ty);
     if (s->version == v) return true;
+    /* While painting, a frame on time matters more than every tile being new:
+     * one that has something to show can wait. */
+    if (s->version && ie_doc_in_stroke(d) && SDL_GetTicksNS() > deadline) return false;
     for (;;) {
         int budget = 2;
         if (ie_doc_view_prepare(d, s->level, s->tx, s->ty, &budget)) break;
