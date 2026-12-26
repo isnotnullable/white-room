@@ -55,6 +55,10 @@ typedef enum ie_blend {
 /* sRGB transfer functions (IEC 61966-2-1). */
 float ie_srgb_to_linear(float v);
 float ie_linear_to_srgb(float v);
+/* The same curves to within 2e-6 and several times faster, for whole pictures
+ * of floats. */
+float ie_srgb_to_linear_quick(float v);
+float ie_linear_to_srgb_quick(float v);
 
 /* The same as tables: [256] sRGB byte to linear, and [65536] linear * 65535
  * to sRGB byte. */
