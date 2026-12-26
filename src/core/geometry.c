@@ -1082,6 +1082,23 @@ uint8_t *ie_doc_lift_image(ie_doc *d, int max_side, int *w, int *h, int *k) {
 
 typedef layer_px *(*map_fn)(const layer_px *src, const void *how);
 
+/* The settings of a filter that are lengths, in pixels. */
+static void scale_filter(ie_effect *e, float by) {
+    switch (e->type) {
+    case IE_EFFECT_SHARPEN: e->v[1] *= by; break;
+    case IE_EFFECT_RIPPLE:
+    case IE_EFFECT_WAVES: e->v[1] *= by; /* fall through */
+    case IE_EFFECT_GAUSSIAN:
+    case IE_EFFECT_BOX:
+    case IE_EFFECT_MOTION:
+    case IE_EFFECT_LENS:
+    case IE_EFFECT_HIGH_PASS:
+    case IE_EFFECT_MEDIAN:
+    case IE_EFFECT_PIXELATE: e->v[0] *= by; break;
+    default: break;
+    }
+}
+
 /* Give the document a new size and run every pixel store through `map`.
  * `m` says where positions go, for text and shapes; NULL turns them into pixels.
  * `effects` is what the sizes of layer effects are multiplied by. */
@@ -1138,6 +1155,9 @@ static bool change_canvas(ie_doc *d, int w, int h, const char *label, map_fn map
             if (e != IE_STYLE_BEVEL) q->item[e].distance *= effects; /* the bevel's is an angle */
         }
         *q = ie_style_clean(q);
+        ie_filters *fl = &d->list.items[i].props.filters;
+        for (int k = 0; k < fl->count; k++) scale_filter(&fl->item[k].effect, effects);
+        *fl = ie_filters_clean(fl);
     }
     if (!doc_size_change(d, &size)) {
         doc_px_unref(sel);

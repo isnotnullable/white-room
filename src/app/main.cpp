@@ -19,6 +19,7 @@
 #include "colour_panel.h"
 #include "colour_ui.h"
 #include "style_ui.h"
+#include "effects_ui.h"
 #include "edit_tools.h"
 #include "files.h"
 #include "font_list.h"
@@ -2007,6 +2008,7 @@ static void layer_panel(App *a) {
                                       recipe ? "\n" : "");
                 ed_row_end(a->ed, i);
             }
+            fx_ui_rows(ed_host(a->ed), i);
             ImGui::PopID();
         }
     }

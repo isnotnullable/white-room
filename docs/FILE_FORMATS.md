@@ -169,3 +169,13 @@ position or kind, opacity, size, distance (bevel: height of the light), angle,
 spread (bevel: depth), soften, shadow opacity, shadow blend mode, then the
 colour and the bevel's shadow colour as red, green and blue from 0 to 255.
 Unknown names are skipped.
+
+## Editable filters in projects
+
+A layer's filters are in the attribute `iem:filters` of its `<layer>`, in the
+order they are applied, separated by `; `. Each is a name (`gaussian`, `box`,
+`motion`, `spin`, `zoom`, `lens`, `surface`, `sharpen`, `high-pass`, `noise`,
+`denoise`, `median`, `twirl`, `bulge`, `ripples`, `waves`, `polar`, `pixelate`),
+then 1 if it is switched off and 0 if not, then its 6 settings. Unknown names are
+skipped. The layer's picture in the file is the one without the filters. PSD files
+get the filtered pixels.

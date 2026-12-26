@@ -1471,7 +1471,8 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
         im.fmt = fmt;
         uint8_t *px = NULL, *mx = NULL;
         if (kind == IE_LAYER_RASTER || kind == IE_LAYER_TEXT || kind == IE_LAYER_SHAPE)
-            ok = (im.px = px = io_store_pixels(d, ie_doc_layer_store(d, i), &im.x, &im.y, &im.w, &im.h)) != NULL;
+            ok = (im.px = px = io_store_pixels(d, ie_doc_layer_filtered((ie_doc *)(uintptr_t)d, i), &im.x, &im.y, &im.w,
+                                               &im.h)) != NULL;
         if (px && real) fmt_light_rows(&light, (float *)(void *)px, (size_t)im.w * (size_t)im.h);
         if (ok && ie_doc_has_mask(d, i))
             ok = (mask.px = mx = io_store_pixels(d, ie_doc_mask_store(d, i), &mask.x, &mask.y, &mask.w, &mask.h)) !=
