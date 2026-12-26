@@ -19,7 +19,11 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
+#ifdef _WIN32
+#  include <windows.h>
+#else
+#  include <time.h>
+#endif
 
 #define T IE_TILE_SIZE
 /* Tiles are made a block of BLOCK x BLOCK at a time, for the threads' sake. */
@@ -60,9 +64,16 @@ struct doc_filtered {
 };
 
 static double now_ms(void) {
+#ifdef _WIN32
+    LARGE_INTEGER at, rate;
+    QueryPerformanceFrequency(&rate);
+    QueryPerformanceCounter(&at);
+    return (double)at.QuadPart * 1000.0 / (double)rate.QuadPart;
+#else
     struct timespec t;
     timespec_get(&t, TIME_UTC);
     return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
+#endif
 }
 
 /* ---- the list ---- */
