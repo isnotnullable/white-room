@@ -56,7 +56,7 @@ bool doc_px_outside(const ie_doc *d, const layer_px *p) {
 }
 
 /* n pixels from (x0, y) as floats, repeating the edge of `box` outside it. */
-static void fetch(const ie_tile_store *s, const doc_rect *box, int64_t x0, int64_t y, int n, float *out) {
+void doc_px_fetch(const ie_tile_store *s, const doc_rect *box, int64_t x0, int64_t y, int n, float *out) {
     const ie_format fmt = ie_tile_store_format(s);
     const bool a8 = fmt == IE_FMT_A8;
     const size_t bpp = ie_format_bpp(fmt);
@@ -98,14 +98,18 @@ static void fetch(const ie_tile_store *s, const doc_rect *box, int64_t x0, int64
     }
 }
 
-/* Write one finished tile, unless it is empty. `k` is a coverage factor per pixel. */
-static bool put_tile(layer_px *out, int64_t tx, int64_t ty, const float *px, const float *k) {
-    const ie_format fmt = ie_tile_store_format(out->store);
+/* One finished tile, or NULL with *ok when nothing is in it. `k` is a coverage
+ * factor per pixel. */
+ie_tile *doc_px_tile(ie_format fmt, const float *px, const float *k, bool *ok) {
+    *ok = true;
     const bool a8 = fmt == IE_FMT_A8;
     const size_t bpp = ie_format_bpp(fmt);
     const float most = fmt == IE_FMT_RGBA32F ? 1e9f : 1.0f; /* times alpha */
     ie_tile *t = ie_tile_new(fmt);
-    if (!t) return false;
+    if (!t) {
+        *ok = false;
+        return NULL;
+    }
     uint8_t *o = (uint8_t *)(uintptr_t)ie_tile_data(t);
     bool any = false;
     for (int i = 0; i < IE_TILE_PIXELS; i++) {
@@ -133,10 +137,22 @@ static bool put_tile(layer_px *out, int64_t tx, int64_t ty, const float *px, con
     }
     if (!any) {
         ie_tile_unref(t);
-        return true;
+        return NULL;
     }
+    return t;
+}
+
+/* Put such a tile, which may be NULL, into the store. */
+bool doc_px_place(layer_px *out, int64_t tx, int64_t ty, ie_tile *t) {
+    if (!t) return true;
     ie_tile_unref(ie_tile_store_swap(out->store, ie_key(0, tx, ty), t));
     return ie_tile_store_get(out->store, ie_key(0, tx, ty)) != NULL;
+}
+
+bool doc_px_put(layer_px *out, int64_t tx, int64_t ty, const float *px, const float *k) {
+    bool ok;
+    ie_tile *t = doc_px_tile(ie_tile_store_format(out->store), px, k, &ok);
+    return ok && doc_px_place(out, tx, ty, t);
 }
 
 /* ---- copying: whole-pixel moves, flips and quarter turns ---- */
@@ -348,7 +364,7 @@ static layer_px *scale_px(const layer_px *src, const doc_rect *box, double fx, d
                     const float wy = v.w[y * v.n + j];
                     if (wy == 0) continue;
                     if (!ready) { /* this source row, scaled sideways */
-                        fetch(src->store, box, sx0, sy, (int)(sx1 - sx0), in);
+                        doc_px_fetch(src->store, box, sx0, sy, (int)(sx1 - sx0), in);
                         memset(line, 0, (size_t)IE_TILE_SIZE * (size_t)ch * sizeof(float));
                         for (int x = 0; x < IE_TILE_SIZE; x++) {
                             const float *w = h.w + x * h.n, *p = in + (h.first[x] - sx0) * ch;
@@ -371,7 +387,7 @@ static layer_px *scale_px(const layer_px *src, const doc_rect *box, double fx, d
                     cover[y * IE_TILE_SIZE + x] = c;
                 }
             }
-            ok = put_tile(out, tx, ty, acc, cover);
+            ok = doc_px_put(out, tx, ty, acc, cover);
             free(h.w);
         }
         free(v.w);
@@ -383,6 +399,11 @@ static layer_px *scale_px(const layer_px *src, const doc_rect *box, double fx, d
     if (ok) return out;
     doc_px_unref(out);
     return NULL;
+}
+
+layer_px *doc_px_scale(const layer_px *src, const doc_rect *box, double fx, double tx, double fy, double ty,
+                       ie_filter filter) {
+    return scale_px(src, box, fx, tx, fy, ty, filter, NULL);
 }
 
 /* ---- any matrix ---- */
@@ -452,7 +473,7 @@ static layer_px *sample_px(const layer_px *src, const doc_rect *box, const doubl
                 }
             }
             for (int y = 0; y < rh; y++)
-                fetch(src->store, box, rx, ry + y, rw, in + (size_t)y * (size_t)rw * (size_t)ch);
+                doc_px_fetch(src->store, box, rx, ry + y, rw, in + (size_t)y * (size_t)rw * (size_t)ch);
             for (int y = 0; y < IE_TILE_SIZE; y++)
                 for (int x = 0; x < IE_TILE_SIZE; x++) {
                     const int i = y * IE_TILE_SIZE + x;
@@ -488,7 +509,7 @@ static layer_px *sample_px(const layer_px *src, const doc_rect *box, const doubl
                         o[c] = s;
                     }
                 }
-            ok = put_tile(out, tx, ty, acc, cover);
+            ok = doc_px_put(out, tx, ty, acc, cover);
         }
     }
     free(acc);
@@ -542,6 +563,16 @@ static layer_px *transform_px(const layer_px *src, const double m[6], ie_filter 
     return out;
 }
 
+/* What a transform does: a matrix, or else a warp. */
+typedef struct mapping {
+    const double *m;
+    const ie_warp *w;
+} mapping;
+
+static layer_px *map_px(const layer_px *src, const mapping *map, ie_filter f) {
+    return map->w ? doc_px_warp(src, map->w, f) : transform_px(src, map->m, f);
+}
+
 /* Keep pixel positions sane: tiles far from the canvas help nobody. */
 static bool sane(const double m[6], const doc_rect *box) {
     double q[6], x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
@@ -558,6 +589,20 @@ static bool sane(const double m[6], const doc_rect *box) {
     const double far = 4.0 * IE_DOC_MAX_SIDE;
     return invert(m, q) && x0 > -far && y0 > -far && x1 < far && y1 < far &&
            (x1 - x0) * (y1 - y0) <= 2.0 * IE_DOC_MAX_PIXELS;
+}
+
+static bool sane_map(const mapping *map, const doc_rect *box) {
+    if (!map->w) return sane(map->m, box);
+    const ie_warp *w = map->w;
+    const double far = 4.0 * IE_DOC_MAX_SIDE;
+    double x0 = 1e30, x1 = -1e30, y0 = 1e30, y1 = -1e30;
+    for (int i = 0; i < (w->curved ? 16 : 4); i++) {
+        x0 = fmin(x0, w->p[i][0]);
+        x1 = fmax(x1, w->p[i][0]);
+        y0 = fmin(y0, w->p[i][1]);
+        y1 = fmax(y1, w->p[i][1]);
+    }
+    return x0 > -far && y0 > -far && x1 < far && y1 < far && (x1 - x0) * (y1 - y0) <= 2.0 * IE_DOC_MAX_PIXELS;
 }
 
 /* Can the text object follow the matrix? Only moves and even scaling. */
@@ -669,8 +714,8 @@ static void over_visit(ie_tile_key k, const ie_tile *t, void *user) {
 }
 
 /* Like the smooth filters, but for the selection: it must stay on the canvas. */
-static layer_px *move_selection(const ie_doc *d, const double m[6], ie_filter f) {
-    layer_px *t = transform_px(d->sel, m, f);
+static layer_px *move_selection(const ie_doc *d, const mapping *map, ie_filter f) {
+    layer_px *t = map_px(d->sel, map, f);
     if (!t || !doc_px_outside(d, t)) return t;
     const imat same = { 1, 0, 0, 1, 0, 0 };
     const doc_rect canvas = { 0, 0, d->w, d->h };
@@ -746,19 +791,15 @@ static bool transform_infinite(ie_doc *d, const double m[6], ie_filter f, const 
     return ok;
 }
 
-bool ie_doc_transform(ie_doc *d, const double m[6], ie_filter f) {
+/* On a finite canvas, once the document is ready for it. */
+static bool apply_map(ie_doc *d, const mapping *map, ie_filter f, const char *label) {
     const int a = d->list.active;
-    if (a < 0 || doc_busy(d)) return false;
-    ie_doc_commit_preview(d, NULL);
-    const bool move = unit(m[0]) && m[0] > 0 && unit(m[4]) && m[4] > 0 && fabs(m[1]) < 1e-9 && fabs(m[3]) < 1e-9;
-    const char *label = move ? "Move" : "Transform";
-    if (d->space) return transform_infinite(d, m, f, label);
     const int lo = ie_doc_layer_first(d, a), n = a - lo + 1;
     if (partial(d)) {
         layer_px *rest = NULL, *in = selected_px(d, d->list.items[a].px, &rest), *moved = NULL, *sel = NULL;
         doc_rect r;
-        bool ok = in && doc_px_bounds(in, &r) && sane(m, &r);
-        ok = ok && (moved = transform_px(in, m, f)) != NULL && (sel = move_selection(d, m, f)) != NULL;
+        bool ok = in && doc_px_bounds(in, &r) && sane_map(map, &r);
+        ok = ok && (moved = map_px(in, map, f)) != NULL && (sel = move_selection(d, map, f)) != NULL;
         if (ok) {
             over o = { rest->store, true };
             ie_tile_store_foreach(moved->store, over_visit, &o);
@@ -791,16 +832,16 @@ bool ie_doc_transform(ie_doc *d, const double m[6], ie_filter f) {
         doc_rect r;
         if (doc_px_bounds(it->px, &r)) {
             any = true;
-            ok = sane(m, &r);
+            ok = sane_map(map, &r);
         }
         if (ok && it->mask && doc_px_bounds(it->mask, &r)) {
             any = true;
-            ok = sane(m, &r);
+            ok = sane_map(map, &r);
         }
         if (!ok) break;
-        p[i].px = transform_px(it->px, m, f);
-        p[i].mask = it->mask ? transform_px(it->mask, m, f) : NULL;
-        p[i].text = it->text ? move_text(it->text, m) : NULL;
+        p[i].px = map_px(it->px, map, f);
+        p[i].mask = it->mask ? map_px(it->mask, map, f) : NULL;
+        p[i].text = it->text && map->m ? move_text(it->text, map->m) : NULL;
         ok = p[i].px && (!it->mask || p[i].mask);
         if (ok) p[i].px->wide = doc_px_outside(d, p[i].px);
     }
@@ -818,6 +859,38 @@ bool ie_doc_transform(ie_doc *d, const double m[6], ie_filter f) {
         }
     free(p);
     return ok;
+}
+
+bool ie_doc_transform(ie_doc *d, const double m[6], ie_filter f) {
+    const int a = d->list.active;
+    if (a < 0 || doc_busy(d)) return false;
+    ie_doc_commit_preview(d, NULL);
+    const bool move = unit(m[0]) && m[0] > 0 && unit(m[4]) && m[4] > 0 && fabs(m[1]) < 1e-9 && fabs(m[3]) < 1e-9;
+    const char *label = move ? "Move" : "Transform";
+    if (d->space) return transform_infinite(d, m, f, label);
+    const mapping map = { m, NULL };
+    return apply_map(d, &map, f, label);
+}
+
+bool ie_doc_warp(ie_doc *d, const ie_warp *w, ie_filter f) {
+    if (!ie_warp_valid(w)) return false;
+    const double x0 = w->box[0], y0 = w->box[1], bw = w->box[2] - x0, bh = w->box[3] - y0;
+    if (!w->curved) { /* a parallelogram is a matrix */
+        const double(*p)[2] = w->p;
+        const double slack = 1e-7 * (bw + bh);
+        if (fabs(p[0][0] + p[2][0] - p[1][0] - p[3][0]) < slack &&
+            fabs(p[0][1] + p[2][1] - p[1][1] - p[3][1]) < slack) {
+            double m[6] = { (p[1][0] - p[0][0]) / bw, (p[3][0] - p[0][0]) / bh, 0,
+                            (p[1][1] - p[0][1]) / bw, (p[3][1] - p[0][1]) / bh, 0 };
+            m[2] = p[0][0] - m[0] * x0 - m[1] * y0;
+            m[5] = p[0][1] - m[3] * x0 - m[4] * y0;
+            return ie_doc_transform(d, m, f);
+        }
+    }
+    if (d->list.active < 0 || doc_busy(d) || d->space) return false;
+    ie_doc_commit_preview(d, NULL);
+    const mapping map = { NULL, w };
+    return apply_map(d, &map, f, "Transform");
 }
 
 /* ---- live preview ---- */

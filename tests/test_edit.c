@@ -1140,6 +1140,152 @@ static void test_select_mask(void) {
     ie_doc_free(d);
 }
 
+/* Control points that leave the box as it is. */
+static void flat_patch(ie_warp *w) {
+    w->curved = true;
+    for (int j = 0; j < 4; j++)
+        for (int i = 0; i < 4; i++) {
+            w->p[j * 4 + i][0] = w->box[0] + (w->box[2] - w->box[0]) * i / 3.0;
+            w->p[j * 4 + i][1] = w->box[1] + (w->box[3] - w->box[1]) * j / 3.0;
+        }
+}
+
+static ie_warp quad_of(double x0, double y0, double x1, double y1, const double c[8]) {
+    ie_warp w = { { x0, y0, x1, y1 }, false, { { 0 } } };
+    for (int i = 0; i < 4; i++) {
+        w.p[i][0] = c[i * 2];
+        w.p[i][1] = c[i * 2 + 1];
+    }
+    return w;
+}
+
+static void test_warp(void) {
+    /* 200 x 200 layer of red with a blue left half, on white. */
+    ie_doc *d = solid(600, 500, WHITE);
+    box(d, "Box", 100, 100, 200, 200, RED);
+    uint8_t *half = malloc(100 * 200 * 4);
+    for (int i = 0; i < 100 * 200; i++) memcpy(half + i * 4, BLUE, 4);
+    CHECK(ie_doc_select_rect(d, 100, 100, 200, 300, IE_SEL_REPLACE) && ie_doc_select_none(d));
+    CHECK(ie_doc_add_image_layer(d, "Half", 100, 100, 100, 200, half) && ie_doc_merge_down(d, 2));
+    free(half);
+    CHECK(ie_doc_layer_count(d) == 2);
+    uint8_t *start = flat(d);
+
+    /* Perspective: a narrow top. */
+    const double trap[8] = { 150, 100, 250, 100, 300, 300, 100, 300 };
+    ie_warp w = quad_of(100, 100, 300, 300, trap);
+    CHECK(ie_warp_valid(&w));
+    double x, y;
+    ie_warp_point(&w, 0.5, 0.5, &x, &y); /* where the diagonals cross */
+    CHECK(fabs(x - 200) < 1e-9 && fabs(y - (100 + 200 / 3.0)) < 1e-9);
+    CHECK(ie_doc_warp(d, &w, IE_FILTER_SMOOTH));
+    CHECK(px_is(d, 120, 110, WHITE, 0) && px_is(d, 280, 110, WHITE, 0) && px_is(d, 170, 110, BLUE, 0) &&
+          px_is(d, 230, 110, RED, 0) && px_is(d, 110, 295, BLUE, 0) && px_is(d, 290, 295, RED, 0));
+    /* Two triangles make it: no seam along the diagonals. */
+    for (int i = 0; i < 180; i++) {
+        const int sx = 200 + (i % 2 ? 20 : -20), sy = 110 + i;
+        CHECK(px_is(d, sx, sy, i % 2 ? RED : BLUE, 0));
+    }
+    /* The halfway line of the old picture is now a third of the way down. */
+    CHECK(ie_doc_undo(d) && worst(d, start) == 0);
+
+    /* A patch that changes nothing gives the same picture. */
+    ie_warp same = { { 100, 100, 300, 300 }, false, { { 0 } } };
+    flat_patch(&same);
+    CHECK(ie_doc_warp(d, &same, IE_FILTER_SMOOTH) && worst(d, start) <= 1);
+    CHECK(ie_doc_undo(d));
+    CHECK(ie_doc_warp(d, &same, IE_FILTER_NEAREST) && worst(d, start) == 0);
+    CHECK(ie_doc_undo(d));
+
+    /* Bulge the top edge upwards. */
+    ie_warp bend = same;
+    bend.p[1][1] -= 60;
+    bend.p[2][1] -= 60;
+    CHECK(ie_doc_warp(d, &bend, IE_FILTER_SMOOTH) && px_is(d, 180, 62, BLUE, 0) && px_is(d, 220, 62, RED, 0) &&
+          px_is(d, 110, 70, WHITE, 0) && px_is(d, 150, 298, BLUE, 0));
+    CHECK(ie_doc_undo(d) && worst(d, start) == 0);
+
+    /* A parallelogram is the affine transform. */
+    const double lean[8] = { 140, 100, 340, 100, 300, 300, 100, 300 };
+    ie_warp skew = quad_of(100, 100, 300, 300, lean);
+    CHECK(ie_doc_warp(d, &skew, IE_FILTER_SMOOTH));
+    uint8_t *a = flat(d);
+    const double m[6] = { 1, -0.2, 60, 0, 1, 0 };
+    CHECK(ie_doc_undo(d) && ie_doc_transform(d, m, IE_FILTER_SMOOTH) && worst(d, a) == 0 && ie_doc_undo(d));
+    free(a);
+
+    /* Shapes that cannot be. */
+    const double bow[8] = { 100, 100, 300, 100, 100, 300, 300, 300 },
+                 dent[8] = { 100, 100, 300, 100, 160, 160, 100, 300 };
+    ie_warp bad = quad_of(100, 100, 300, 300, bow);
+    CHECK(!ie_warp_valid(&bad) && !ie_doc_warp(d, &bad, IE_FILTER_SMOOTH));
+    bad = quad_of(100, 100, 300, 300, dent);
+    CHECK(!ie_warp_valid(&bad) && !ie_doc_warp(d, &bad, IE_FILTER_SMOOTH));
+    bad = w;
+    bad.p[2][0] = 1e8;
+    CHECK(!ie_doc_warp(d, &bad, IE_FILTER_SMOOTH) && worst(d, start) == 0);
+
+    /* Only the selected pixels, and the selection follows. */
+    CHECK(ie_doc_select_rect(d, 100, 100, 200, 300, IE_SEL_REPLACE));
+    const double away[8] = { 370, 100, 430, 100, 460, 300, 340, 300 };
+    ie_warp part = quad_of(100, 100, 200, 300, away);
+    int b[4];
+    CHECK(ie_doc_warp(d, &part, IE_FILTER_SMOOTH) && px_is(d, 150, 200, WHITE, 0) && px_is(d, 250, 200, RED, 0) &&
+          px_is(d, 400, 200, BLUE, 0));
+    CHECK(ie_doc_selection_bounds(d, &b[0], &b[1], &b[2], &b[3]) && b[0] == 340 && b[1] == 100 && b[2] == 460 &&
+          b[3] == 300);
+    CHECK(ie_doc_undo(d) && ie_doc_select_none(d) && worst(d, start) == 0);
+
+    /* Shrinking a long way keeps the average: thin stripes turn to an even grey. */
+    ie_doc *s = solid(600, 600, WHITE);
+    uint8_t *stripes = malloc(512 * 512 * 4);
+    for (int i = 0; i < 512 * 512; i++) memcpy(stripes + i * 4, (i % 512) & 1 ? WHITE : BLACK, 4);
+    CHECK(ie_doc_add_image_layer(s, "Stripes", 0, 0, 512, 512, stripes));
+    free(stripes);
+    const double far[8] = { 30, 0, 90, 0, 100, 80, 20, 80 };
+    ie_warp small = quad_of(0, 0, 512, 512, far);
+    CHECK(ie_doc_warp(s, &small, IE_FILTER_SMOOTH));
+    const uint8_t grey[4] = { 188, 188, 188, 255 }; /* half the light */
+    for (int i = 0; i < 30; i++) CHECK(px_is(s, 45 + i, 40, grey, 6));
+    ie_doc_free(s);
+
+    /* 16 and 32 bits per channel keep their depth. */
+    const ie_format deep[2] = { IE_FMT_RGBA16, IE_FMT_RGBA32F };
+    for (int k = 0; k < 2; k++) {
+        CHECK(ie_doc_set_format(d, deep[k]) && ie_doc_warp(d, &w, IE_FILTER_SMOOTH) && ie_doc_format(d) == deep[k]);
+        CHECK(px_is(d, 170, 110, BLUE, 1) && px_is(d, 290, 295, RED, 1) && px_is(d, 120, 110, WHITE, 1));
+        CHECK(ie_doc_warp(d, &bend, IE_FILTER_SMOOTH));
+        CHECK(ie_doc_undo(d) && ie_doc_undo(d) && ie_doc_undo(d));
+    }
+
+    /* A fold lies with its later columns on top. */
+    ie_warp fold = same;
+    for (int j = 0; j < 4; j++) {
+        fold.p[j * 4 + 1][0] = 400;
+        fold.p[j * 4 + 2][0] = 360;
+        fold.p[j * 4 + 3][0] = 200;
+    }
+    CHECK(ie_doc_warp(d, &fold, IE_FILTER_SMOOTH) && px_is(d, 250, 200, RED, 0) && px_is(d, 110, 200, BLUE, 0));
+    CHECK(ie_doc_undo(d) && worst(d, start) == 0);
+
+    /* An infinite canvas takes a slant but no perspective yet. */
+    ie_doc *e = ie_doc_new_infinite(WHITE);
+    CHECK(e != NULL);
+    box(e, "Box", 100, 100, 200, 200, RED);
+    CHECK(!ie_doc_warp(e, &w, IE_FILTER_SMOOTH) && !ie_doc_warp(e, &bend, IE_FILTER_SMOOTH));
+    CHECK(ie_doc_warp(e, &skew, IE_FILTER_SMOOTH) && px_is(e, 320, 110, RED, 0) && px_is(e, 120, 110, WHITE, 0));
+    ie_doc_free(e);
+
+    /* A mask bends with its layer. */
+    CHECK(ie_doc_select_rect(d, 100, 100, 300, 200, IE_SEL_REPLACE) && ie_doc_add_mask(d, 1, IE_MASK_FROM_SELECTION) &&
+          ie_doc_select_none(d));
+    CHECK(px_is(d, 250, 250, WHITE, 0));
+    CHECK(ie_doc_warp(d, &w, IE_FILTER_SMOOTH) && px_is(d, 230, 130, RED, 0) && px_is(d, 230, 200, WHITE, 0));
+    CHECK(ie_doc_undo(d) && ie_doc_undo(d));
+    free(start);
+    ie_doc_free(d);
+}
+
 int main(void) {
     test_select_mask();
     test_groups();
@@ -1148,6 +1294,7 @@ int main(void) {
     test_selection();
     test_gradient_clone();
     test_transform();
+    test_warp();
     test_canvas();
     test_text();
     test_font_looks();
