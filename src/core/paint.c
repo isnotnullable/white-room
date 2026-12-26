@@ -200,16 +200,24 @@ static void stamp(ie_doc *d, stroke *s, pt c) {
 /* How much is hidden where paint of this colour ends up: light shows, dark hides. */
 static float hides(const uint8_t rgb[3]) { return 255.0f - (0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2]); }
 
-/* 16-bit pixels: s, premultiplied and linear, over b with weight a. */
-static void mix16(ie_channel ch, uint8_t *o, const uint8_t *b, const float s[4], float a) {
+/* Pixels with more than 8 bits: s, premultiplied and linear, over b with weight a. */
+static void mix_deep(ie_format fmt, ie_channel ch, uint8_t *o, const uint8_t *b, const float s[4], float a) {
     float v[4];
-    ie_channel_load(ch, IE_FMT_RGBA16, v, b, 1);
+    ie_channel_load(ch, fmt, v, b, 1);
     const float keep = 1.0f - s[3] * a;
     for (int c = 0; c < 4; c++) v[c] = s[c] * a + v[c] * keep;
-    ie_channel_store(ch, IE_FMT_RGBA16, o, v, 1);
+    ie_channel_store(ch, fmt, o, v, 1);
 }
 
-static void erase16(uint8_t *o, const uint8_t *b, float a) {
+static void erase_deep(ie_format fmt, uint8_t *o, const uint8_t *b, float a) {
+    if (fmt == IE_FMT_RGBA32F) {
+        float f[4];
+        memcpy(f, b, 16);
+        f[3] *= 1.0f - a;
+        if (!(f[3] > 0.0f)) memset(f, 0, 16);
+        memcpy(o, f, 16);
+        return;
+    }
     uint16_t q[4];
     memcpy(q, b, 8);
     q[3] = (uint16_t)lrintf((float)q[3] * (1.0f - a));
@@ -228,7 +236,8 @@ void paint_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0, 
     float cr = lin[br->rgb[0]], cg = lin[br->rgb[1]], cb = lin[br->rgb[2]];
     float to_hide = br->erase ? 255.0f : hides(br->rgb);
     const float scale = br->opacity / 65535.0f;
-    const bool deep = in->fmt == IE_FMT_RGBA16;
+    const bool deep = in->fmt != IE_FMT_RGBA8;
+    const size_t bpp = ie_format_bpp(in->fmt);
     float ink[4] = { cr, cg, cb, 1.0f };
     for (int y = y0; y < y1; y++) {
         const size_t row = (size_t)(in->cy + (y >> in->k)) * IE_TILE_SIZE + (size_t)in->cx;
@@ -238,16 +247,16 @@ void paint_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0, 
             float a = (float)in->cov[c] * scale;
             if (in->sel) a *= (float)in->sel[i] / 255.0f;
             if (deep) {
-                uint8_t *o = out + i * 8;
-                const uint8_t *b = base + i * 8;
+                uint8_t *o = out + i * bpp;
+                const uint8_t *b = base + i * bpp;
                 if (in->colour)
-                    ie_channel_load(IE_CH_COLOUR, IE_FMT_RGBA16, ink, in->colour + (in->own_colour ? i : c) * 8, 1);
+                    ie_channel_load(IE_CH_COLOUR, in->fmt, ink, in->colour + (in->own_colour ? i : c) * bpp, 1);
                 if (br->erase)
-                    erase16(o, b, a);
+                    erase_deep(in->fmt, o, b, a);
                 else if (a * ink[3] == 0.0f)
-                    memcpy(o, b, 8);
+                    memcpy(o, b, bpp);
                 else
-                    mix16(IE_CH_COLOUR, o, b, ink, a);
+                    mix_deep(in->fmt, IE_CH_COLOUR, o, b, ink, a);
                 continue;
             }
             if (in->colour) {
@@ -395,7 +404,7 @@ static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched 
     if (!out) return;
     const uint8_t *base = was->base ? (const uint8_t *)ie_tile_data(was->base) : NULL;
     if (s->brush.mode) {
-        static const uint16_t EMPTY[IE_TILE_PIXELS * 4];
+        static const float EMPTY[IE_TILE_PIXELS * 4];
         const paint_in in = { &s->brush,
                               s->mask,
                               cov,
@@ -413,9 +422,10 @@ static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched 
     }
     int64_t from_tx = INT64_MIN, from_ty = 0; /* clone: the tile `from` belongs to */
     const uint8_t *from = NULL;
-    const bool deep = ie_tile_store_format(on->store) == IE_FMT_RGBA16;
-    const size_t bpp = deep ? 8 : 4;
-    static const uint8_t clear[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    const ie_format fmt = ie_tile_store_format(on->store);
+    const bool deep = !s->mask && fmt != IE_FMT_RGBA8;
+    const size_t bpp = ie_format_bpp(fmt);
+    static const uint8_t clear[PX_MOST] = { 0 };
     for (int y = t->y0; y < t->y1; y++) {
         for (int x = t->x0; x < t->x1; x++) {
             const size_t i = (size_t)y * IE_TILE_SIZE + (size_t)x;
@@ -429,7 +439,7 @@ static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched 
             uint8_t *o = out + i * bpp;
             const uint8_t *b = base ? base + i * bpp : clear;
             if (deep && s->brush.erase) {
-                erase16(o, b, a);
+                erase_deep(fmt, o, b, a);
                 continue;
             }
             const float ab = (float)b[3] / 255.0f;
@@ -463,8 +473,8 @@ static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched 
                 }
                 if (deep) {
                     float ink[4];
-                    ie_channel_load(on->channel, IE_FMT_RGBA16, ink, c, 1);
-                    mix16(on->channel, o, b, ink, a);
+                    ie_channel_load(on->channel, fmt, ink, c, 1);
+                    mix_deep(fmt, on->channel, o, b, ink, a);
                     continue;
                 }
                 pr = lin[c[0]];
@@ -474,7 +484,7 @@ static void resolve_tile(ie_doc *d, const stroke *s, painted *on, const touched 
             }
             if (deep) {
                 const float ink[4] = { cr, cg, cb, 1.0f };
-                mix16(on->channel, o, b, ink, a);
+                mix_deep(fmt, on->channel, o, b, ink, a);
                 continue;
             }
             const float kb = ab * (1.0f - pa), ao = pa + kb;
@@ -610,7 +620,11 @@ static bool add_target(ie_doc *d, stroke *s, int layer, ie_tile_store *store, co
     if (!d->space && !(on->tiles = (before *)calloc((size_t)d->nx * (size_t)d->ny, sizeof(before)))) return false;
     on->store = store;
     on->channel = ie_doc_layer_channel(d, layer);
-    memcpy(on->rgb, rgb, 3);
+    if (s->mask)
+        memcpy(on->rgb, rgb, 3);
+    else
+        doc_rgb_in(d, on->channel, on->rgb, rgb);
+    if (!s->count) memcpy(s->brush.rgb, on->rgb, 3);
     s->count++;
     return true;
 }
@@ -884,7 +898,8 @@ bool doc_paint(ie_doc *d, const char *label, const uint8_t *cover, doc_shade_fn 
             const int ox = tx * IE_TILE_SIZE, oy = ty * IE_TILE_SIZE;
             const int w = d->w - ox < IE_TILE_SIZE ? d->w - ox : IE_TILE_SIZE;
             const int h = d->h - oy < IE_TILE_SIZE ? d->h - oy : IE_TILE_SIZE;
-            uint8_t *out = NULL, line[IE_TILE_SIZE * 8];
+            float line_f[IE_TILE_SIZE * 4]; /* any format fits */
+            uint8_t *out = NULL, *const line = (uint8_t *)line_f;
             for (int y = 0; ok && y < h; y++) {
                 const uint8_t *cv = cover ? cover + (size_t)(oy + y) * (size_t)d->w + (size_t)ox : NULL;
                 const uint8_t *sl = sel ? sel + (size_t)y * IE_TILE_SIZE : NULL;
@@ -962,11 +977,17 @@ static bool paint_rect(ie_doc *d, const char *label, int x0, int y0, int w, int 
     return ok;
 }
 
+/* A colour as the active layer or mask takes it. */
+static void colour_in(const ie_doc *d, ie_target target, uint8_t out[4], const uint8_t rgba[4]) {
+    memcpy(out, rgba, 4);
+    if (target != IE_TARGET_MASK) doc_rgb_in(d, ie_doc_layer_channel(d, d->list.active), out, rgba);
+}
+
 static void shade_solid(void *user, int x, int y, int n, ie_format fmt, void *out) {
     (void)x;
     (void)y;
     const size_t bpp = ie_format_bpp(fmt);
-    uint8_t one[8];
+    uint8_t one[PX_MOST];
     ie_rgba_convert(fmt, one, IE_FMT_RGBA8, user, 1);
     for (int i = 0; i < n; i++) memcpy((uint8_t *)out + (size_t)i * bpp, one, bpp);
 }
@@ -1008,7 +1029,7 @@ bool ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) 
     if (rgba[3] == 0) return true;
     if (d->space) {
         uint8_t c[4];
-        memcpy(c, rgba, 4);
+        colour_in(d, target, c, rgba);
         return fill_view(d, x, y, c, tolerance);
     }
     const size_t W = (size_t)d->w, H = (size_t)d->h;
@@ -1041,7 +1062,7 @@ bool ie_doc_fill(ie_doc *d, int x, int y, const uint8_t rgba[4], int tolerance) 
     for (size_t i = 0; ok && i < W * H; i++)
         if (hit[i]) hit[i] = 255;
     uint8_t c[4];
-    memcpy(c, rgba, 4);
+    colour_in(d, target, c, rgba);
     ok = ok && doc_paint(d, "Fill", hit, shade_solid, c);
     free(hit);
     return ok;
@@ -1059,8 +1080,8 @@ static void shade_gradient(void *user, int x, int y, int n, ie_format fmt, void 
     const ie_gradient *g = &q->g;
     /* Colours mix premultiplied, so fading to clear does not turn grey. They
      * mix as sRGB values because equal steps there look even. */
-    const bool deep = fmt == IE_FMT_RGBA16;
-    const float unit = deep ? 257.0f : 1.0f, most = 255.0f * unit;
+    const bool real = fmt == IE_FMT_RGBA32F, deep = fmt == IE_FMT_RGBA16;
+    const float unit = real ? 1.0f / 255.0f : deep ? 257.0f : 1.0f, most = 255.0f * unit;
     const float af = (float)g->from[3] * g->opacity, at = (float)g->to[3] * g->opacity;
     for (int i = 0; i < n; i++) {
         const double px = x + i + 0.5 - g->x0, py = y + 0.5 - g->y0;
@@ -1069,7 +1090,7 @@ static void shade_gradient(void *user, int x, int y, int n, ie_format fmt, void 
         if (g->shape == IE_GRADIENT_MIRROR) t = fabs(t);
         const float k = clamp01((float)t), a = af + (at - af) * k;
         /* Less than one step of noise hides the bands of 8-bit colour. */
-        const float noise = ie_noise(x + i, y);
+        const float noise = real ? 0.0f : ie_noise(x + i, y);
         float p[4];
         for (int c = 0; c < 3; c++) {
             const float v = a > 0 ? (g->from[c] * af * (1 - k) + g->to[c] * at * k) / a : 0;
@@ -1077,7 +1098,9 @@ static void shade_gradient(void *user, int x, int y, int n, ie_format fmt, void 
         }
         p[3] = fminf(a * unit + noise, most);
         for (int c = 0; c < 4; c++) {
-            if (deep)
+            if (real)
+                ((float *)out)[i * 4 + c] = p[c];
+            else if (deep)
                 ((uint16_t *)out)[i * 4 + c] = (uint16_t)p[c];
             else
                 ((uint8_t *)out)[i * 4 + c] = (uint8_t)p[c];
@@ -1089,6 +1112,10 @@ bool ie_doc_gradient(ie_doc *d, const ie_gradient *g) {
     grad q;
     q.g = *g;
     q.g.opacity = clamp01(g->opacity);
+    ie_target target;
+    if (!doc_target_px(d, &target)) return false;
+    colour_in(d, target, q.g.from, g->from);
+    colour_in(d, target, q.g.to, g->to);
     q.dx = g->x1 - g->x0;
     q.dy = g->y1 - g->y0;
     const double len2 = q.dx * q.dx + q.dy * q.dy;

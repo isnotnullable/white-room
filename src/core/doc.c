@@ -45,6 +45,12 @@ static bool set_recipe(layer_px *l, const char *text) {
     return n == 0 || copy;
 }
 
+bool doc_px_like(layer_px *px, const layer_px *was) {
+    px->wide = was->wide;
+    px->outside = was->outside;
+    return set_recipe(px, was->recipe);
+}
+
 void doc_text_unref(layer_text *t) {
     if (t && --t->refs == 0) free(t);
 }
@@ -216,6 +222,20 @@ static bool lone_tile(const ie_doc *d, ie_tile_key k) {
 
 static bool composite_tile(ie_doc *d, int tx, int ty) {
     const ie_tile_key k = ie_key(0, tx, ty);
+    if (!doc_plain_view(d, d->channel)) {
+        ie_tile *own = ie_tile_new(d->fmt), *t = NULL;
+        if (!own) return false;
+        const uint8_t *px = (const uint8_t *)ie_tile_data(own);
+        const bool any = d->list.count &&
+                         doc_compose(d, 0, d->list.count, k, true, d->channel, false, d->fmt, (void *)(uintptr_t)px);
+        if (any && (t = ie_tile_new(IE_FMT_RGBA8)) != NULL)
+            for (int y = 0; y < IE_TILE_SIZE; y++)
+                doc_show(d, d->channel, (uint8_t *)(uintptr_t)ie_tile_data(t) + (size_t)y * IE_TILE_SIZE * 4, d->fmt,
+                         px + (size_t)y * IE_TILE_SIZE * ie_format_bpp(d->fmt), IE_TILE_SIZE, 0, y);
+        ie_tile_unref(own);
+        ie_tile_unref(ie_tile_store_swap(d->view, k, t));
+        return !any || ie_tile_store_get(d->view, k) != NULL;
+    }
     if (doc_needs_tree(d) || (d->fmt != IE_FMT_RGBA8 && !lone_tile(d, k))) {
         ie_tile *t = ie_tile_new(IE_FMT_RGBA8);
         if (!t) return false;
@@ -249,9 +269,9 @@ static bool composite_tile(ie_doc *d, int tx, int ty) {
             ie_tile *t = ie_tile_new(IE_FMT_RGBA8);
             if (!t) return false;
             for (int y = 0; y < IE_TILE_SIZE; y++)
-                ie_rgba16_dither((uint8_t *)(uintptr_t)ie_tile_data(t) + (size_t)y * IE_TILE_SIZE * 4,
-                                 (const uint16_t *)ie_tile_data(only) + (size_t)y * IE_TILE_SIZE * 4, IE_TILE_SIZE, 0,
-                                 y);
+                ie_rgba_dither((uint8_t *)(uintptr_t)ie_tile_data(t) + (size_t)y * IE_TILE_SIZE * 4, d->fmt,
+                               (const uint8_t *)ie_tile_data(only) + (size_t)y * IE_TILE_SIZE * ie_format_bpp(d->fmt),
+                               IE_TILE_SIZE, 0, y);
             ie_tile_unref(ie_tile_store_swap(d->view, k, t));
             return ie_tile_store_get(d->view, k) != NULL;
         }
@@ -545,6 +565,7 @@ void ie_doc_free(ie_doc *d) {
     ie_tile_store_free(d->view);
     extra_free(&d->extra);
     space_free(d->space);
+    doc_colours_free(d);
     for (int l = 0; l < d->nlevels; l++) {
         free(d->levels[l].valid);
         free(d->levels[l].version);
@@ -705,8 +726,6 @@ bool ie_doc_set_wrap(ie_doc *d, bool on) {
 
 /* ---- bits per channel ---- */
 
-static bool colour_format(ie_format fmt) { return fmt == IE_FMT_RGBA8 || fmt == IE_FMT_RGBA16; }
-
 typedef struct recast {
     ie_tile_store *out;
     bool ok;
@@ -720,13 +739,10 @@ static void recast_visit(ie_tile_key k, const ie_tile *t, void *user) {
         r->ok = false;
         return;
     }
-    if (ie_tile_store_format(r->out) == IE_FMT_RGBA16) {
-        ie_rgba_convert(IE_FMT_RGBA16, o, IE_FMT_RGBA8, ie_tile_data(t), IE_TILE_PIXELS);
-        return;
-    }
+    const ie_format to = ie_tile_store_format(r->out), from = ie_tile_format(t);
+    const size_t row = IE_TILE_SIZE * ie_format_bpp(to), was = IE_TILE_SIZE * ie_format_bpp(from);
     for (size_t y = 0; y < IE_TILE_SIZE; y++)
-        ie_rgba16_dither(o + y * IE_TILE_SIZE * 4, (const uint16_t *)ie_tile_data(t) + y * IE_TILE_SIZE * 4,
-                         IE_TILE_SIZE, 0, (int)y);
+        px_to(to, o + y * row, from, (const uint8_t *)ie_tile_data(t) + y * was, IE_TILE_SIZE, 0, (int)y);
 }
 
 /* Replaces the pixels of all layers. On failure the caller goes back. */
@@ -735,8 +751,7 @@ static bool recast_layers(ie_doc *d, ie_format fmt) {
         layer_item *it = &d->list.items[i];
         layer_px *px = doc_px_new(fmt);
         if (!px) return false;
-        recast r = { px->store, set_recipe(px, it->px->recipe) };
-        px->wide = it->px->wide;
+        recast r = { px->store, doc_px_like(px, it->px) };
         ie_tile_store_foreach(it->px->store, recast_visit, &r);
         if (!r.ok) {
             doc_px_unref(px);
@@ -748,9 +763,16 @@ static bool recast_layers(ie_doc *d, ie_format fmt) {
     return true;
 }
 
-static void format_flip(void *p) {
-    ie_doc *d = (ie_doc *)p;
-    d->fmt = d->fmt == IE_FMT_RGBA8 ? IE_FMT_RGBA16 : IE_FMT_RGBA8;
+typedef struct format_cmd {
+    ie_doc *doc;
+    ie_format other;
+} format_cmd;
+
+static void format_swap(void *p) {
+    format_cmd *c = (format_cmd *)p;
+    const ie_format t = c->doc->fmt;
+    c->doc->fmt = c->other;
+    c->other = t;
 }
 
 static void format_tables(ie_format fmt) {
@@ -760,7 +782,7 @@ static void format_tables(ie_format fmt) {
 }
 
 bool ie_doc_set_format(ie_doc *d, ie_format fmt) {
-    static const ie_undo_command FLIP = { format_flip, format_flip, NULL };
+    static const ie_undo_command SWAP = { format_swap, format_swap, free };
     if (!colour_format(fmt) || doc_busy(d)) return false;
     if (d->fmt == fmt) return true;
     format_tables(fmt);
@@ -768,8 +790,17 @@ bool ie_doc_set_format(ie_doc *d, ie_format fmt) {
         d->fmt = fmt;
         return true;
     }
-    if (!doc_edit_begin(d, fmt == IE_FMT_RGBA16 ? "16 bits per channel" : "8 bits per channel")) return false;
-    if (!ie_undo_record_command(d->undo, &FLIP, d)) return doc_edit_abort(d);
+    format_cmd *c = (format_cmd *)malloc(sizeof *c);
+    if (!c) return false;
+    c->doc = d;
+    c->other = d->fmt;
+    if (!doc_edit_begin(d, fmt == IE_FMT_RGBA32F  ? "32 bits per channel"
+                           : fmt == IE_FMT_RGBA16 ? "16 bits per channel"
+                                                  : "8 bits per channel")) {
+        free(c);
+        return false;
+    }
+    if (!ie_undo_record_command(d->undo, &SWAP, c)) return doc_edit_abort(d);
     d->fmt = fmt;
     if (!recast_layers(d, fmt)) return doc_edit_abort(d);
     doc_invalidate_all(d);
@@ -851,8 +882,21 @@ bool ie_doc_add_layer(ie_doc *d, const char *name) {
     return false;
 }
 
+/* sRGB pixels in the document's own numbers and format. */
+static void *srgb_in(ie_doc *d, int w, int h, const uint8_t *rgba) {
+    const size_t n = (size_t)w, bpp = ie_format_bpp(d->fmt);
+    uint8_t *px = (uint8_t *)malloc(n * (size_t)h * bpp);
+    for (size_t y = 0; px && y < (size_t)h; y++) doc_in_srgb(d, IE_CH_COLOUR, px + y * n * bpp, rgba + y * n * 4, n);
+    return px;
+}
+
 bool ie_doc_add_image_layer(ie_doc *d, const char *name, int x, int y, int w, int h, const uint8_t *rgba) {
-    return ie_doc_add_image_layer_px(d, name, x, y, w, h, IE_FMT_RGBA8, rgba);
+    if (!rgba || !doc_managed(d, ie_channel_of_layer(name)) || !ie_doc_size_ok(w, h))
+        return ie_doc_add_image_layer_px(d, name, x, y, w, h, IE_FMT_RGBA8, rgba);
+    void *px = srgb_in(d, w, h, rgba);
+    const bool ok = px && ie_doc_add_image_layer_px(d, name, x, y, w, h, d->fmt, px);
+    free(px);
+    return ok;
 }
 
 bool ie_doc_add_image_layer_px(ie_doc *d, const char *name, int x, int y, int w, int h, ie_format fmt,
@@ -892,7 +936,7 @@ bool ie_doc_load_solid_layer(ie_doc *d, const char *name, const uint8_t rgba[4])
     if (!px) return false;
     bool ok = true;
     const size_t bpp = ie_format_bpp(d->fmt);
-    uint8_t one[8];
+    uint8_t one[PX_MOST];
     ie_rgba_convert(d->fmt, one, IE_FMT_RGBA8, rgba, 1);
     if (rgba[3]) {
         /* Edge tiles stay transparent outside the canvas. */
@@ -1048,7 +1092,7 @@ static void merge_visit(ie_tile_key k, const ie_tile *lower, void *user) {
         }
         if (upper) {
             doc_to_f32(m->d, ch, fmt, src, (const uint8_t *)ie_tile_data(upper) + row, IE_TILE_SIZE);
-            ie_composite_row(acc, src, IE_TILE_SIZE, m->up.blend, m->up.opacity, doc_mix_encoded(m->d, ch), (int)y);
+            doc_blend_row(m->d, acc, src, IE_TILE_SIZE, m->up.blend, m->up.opacity, doc_mix_encoded(m->d, ch), (int)y);
         }
         doc_from_f32(m->d, ch, fmt, out + row, acc, IE_TILE_SIZE);
     }
@@ -1267,8 +1311,12 @@ bool ie_doc_add_generated(ie_doc *d, const ie_generated *g, int count, bool hide
         /* What was made from the normal map stays in the normal map. */
         if (d->channel != IE_CH_COLOUR && ie_channel_plain_name(it.props.name) == it.props.name)
             ie_channel_layer_name(it.props.name, sizeof it.props.name, d->channel, g[i].name);
-        if (!doc_px_fill(d, px, g[i].x, g[i].y, g[i].w, g[i].h, IE_FMT_RGBA8, g[i].rgba) ||
-            !set_recipe(px, g[i].recipe) || !doc_list_insert(&d->list, at + i, &it)) {
+        const bool own = doc_managed(d, ie_channel_of_layer(it.props.name)) && ie_doc_size_ok(g[i].w, g[i].h);
+        void *conv = own ? srgb_in(d, g[i].w, g[i].h, g[i].rgba) : NULL;
+        const bool filled = (!own || conv) && doc_px_fill(d, px, g[i].x, g[i].y, g[i].w, g[i].h,
+                                                          own ? d->fmt : IE_FMT_RGBA8, own ? conv : g[i].rgba);
+        free(conv);
+        if (!filled || !set_recipe(px, g[i].recipe) || !doc_list_insert(&d->list, at + i, &it)) {
             doc_px_unref(px);
             return doc_edit_abort(d);
         }
@@ -1382,6 +1430,7 @@ ie_doc *ie_doc_snapshot(const ie_doc *d) {
     ie_doc *c = d->space ? ie_doc_new_infinite(d->paper) : ie_doc_new(d->w, d->h);
     if (!c) return NULL;
     c->fmt = d->fmt;
+    c->profile = ie_profile_ref(d->profile);
     c->wrap = d->wrap;
     c->channel = d->channel;
     c->dpi = d->dpi;
@@ -1420,6 +1469,19 @@ bool ie_doc_pick(ie_doc *d, int x, int y, uint8_t rgba[4]) {
         y = (int)ie_floormod(y, d->h);
     }
     if (x < 0 || y < 0 || x >= d->w || y >= d->h) return false;
+    if (!doc_plain_view(d, d->channel)) { /* the colour itself, not how it is shown */
+        ie_tile *own = ie_tile_new(d->fmt);
+        if (!own) return false;
+        const size_t at = (size_t)(y % IE_TILE_SIZE) * IE_TILE_SIZE + (size_t)(x % IE_TILE_SIZE);
+        const uint8_t *px = (const uint8_t *)ie_tile_data(own);
+        if (d->list.count && doc_compose(d, 0, d->list.count, ie_key(0, x / IE_TILE_SIZE, y / IE_TILE_SIZE), true,
+                                         d->channel, false, d->fmt, (void *)(uintptr_t)px))
+            doc_out_srgb(d, d->channel, IE_FMT_RGBA8, rgba, d->fmt, px + at * ie_format_bpp(d->fmt), 1, x, y);
+        else
+            memset(rgba, 0, 4);
+        ie_tile_unref(own);
+        return true;
+    }
     int budget = 1;
     if (!ie_doc_view_prepare(d, 0, x / IE_TILE_SIZE, y / IE_TILE_SIZE, &budget)) return false;
     const uint8_t *t = ie_doc_view_tile(d, 0, x / IE_TILE_SIZE, y / IE_TILE_SIZE);
@@ -1430,13 +1492,38 @@ bool ie_doc_pick(ie_doc *d, int x, int y, uint8_t rgba[4]) {
     return true;
 }
 
-bool ie_doc_flatten(ie_doc *d, uint8_t *rgba) { return ie_doc_flatten_px(d, IE_FMT_RGBA8, rgba); }
+bool ie_doc_flatten(ie_doc *d, uint8_t *rgba) {
+    if (!doc_managed(d, d->channel)) return ie_doc_flatten_px(d, IE_FMT_RGBA8, rgba);
+    const size_t bpp = ie_format_bpp(d->fmt);
+    ie_tile *t = ie_tile_new(d->fmt);
+    if (!t) return false;
+    const uint8_t *px = (const uint8_t *)ie_tile_data(t);
+    for (int ty = 0; ty < d->ny; ty++)
+        for (int tx = 0; tx < d->nx; tx++) {
+            const int ox = tx * IE_TILE_SIZE, oy = ty * IE_TILE_SIZE;
+            const int w = d->w - ox < IE_TILE_SIZE ? d->w - ox : IE_TILE_SIZE;
+            const bool any = d->list.count && doc_compose(d, 0, d->list.count, ie_key(0, tx, ty), true, d->channel,
+                                                          false, d->fmt, (void *)(uintptr_t)px);
+            for (int y = 0; y < IE_TILE_SIZE && oy + y < d->h; y++) {
+                uint8_t *o = rgba + ((size_t)(oy + y) * (size_t)d->w + (size_t)ox) * 4;
+                if (any)
+                    doc_out_srgb(d, d->channel, IE_FMT_RGBA8, o, d->fmt, px + (size_t)y * IE_TILE_SIZE * bpp, (size_t)w,
+                                 0, y);
+                else
+                    memset(o, 0, (size_t)w * 4);
+            }
+        }
+    ie_tile_unref(t);
+    return true;
+}
 
 bool ie_doc_flatten_px(ie_doc *d, ie_format fmt, void *px) {
     if (!colour_format(fmt)) return false;
-    /* The view has 8 bits, so more than that has to be made again. */
-    ie_tile *t = fmt == d->fmt && fmt != IE_FMT_RGBA8 ? ie_tile_new(fmt) : NULL;
-    if (!t && fmt == d->fmt && fmt != IE_FMT_RGBA8) return false;
+    /* The view has 8 bits, so more than that has to be made again. So does
+     * everything when the view shows other colours. */
+    const bool deep = (fmt != IE_FMT_RGBA8 && d->fmt != IE_FMT_RGBA8) || !doc_plain_view(d, d->channel);
+    ie_tile *t = deep ? ie_tile_new(fmt) : NULL;
+    if (deep && !t) return false;
     for (int ty = 0; ty < d->ny; ty++) {
         for (int tx = 0; tx < d->nx; tx++) {
             const ie_tile_key k = ie_key(0, tx, ty);

@@ -42,7 +42,7 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
 
 ## What to try
 
-1. Open a photo (PNG, JPEG, WebP, TIFF, PSD, GIF, BMP, TGA, SVG or a raw photo),
+1. Open a photo (PNG, JPEG, WebP, TIFF, PSD, EXR, HDR, GIF, BMP, TGA, SVG or a raw photo),
    scroll to zoom, hold Space and drag to move. What each type can hold is in
    [FILE_FORMATS.md](FILE_FORMATS.md).
    Choose several files at once, or drop them on the window: each gets a tab.
@@ -77,8 +77,8 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    layer has pixels. Several layers, adjustments and groups can be clipped to one.
 12. Add a mask and paint: light colours show the layer, dark ones hide it. The M
    in the layer list switches between painting the layer and its mask. Put layers in a group with Ctrl+G.
-13. Save all of that as `.ora` and reopen it. Do it once with 16 bits per
-   channel as well (File > New, or Image > Colour depth).
+13. Save all of that as `.ora` and reopen it. Do it once with 16 and once
+   with 32 bits per channel as well (File > New, or Image > Colour depth).
 14. Try a very large image. The limit is 16384 pixels on a side and 134
    megapixels in total.
 15. AI > Texture maps, Make seamless and Upscale work without any model. For
@@ -179,6 +179,8 @@ File > New offers three, and the Image menu changes an open image.
 - An `.iem` file with clipped layers, or blended as sRGB values, does not open in
   version 0.16.1 or older. Those versions open such `.ora` files, but show them
   without clipping and with unknown blend modes as Normal.
+- An `.iem` file with 32 bits or a colour profile does not open in version 0.16.1 or
+  older. Those versions open such `.ora` files with 8 bits, and as sRGB.
 - "Turn into infinite canvas" starts a new undo history.
 - On a seamless texture, selections, fills, gradients and clone work across the
   edges. Moved, transformed or pasted pixels and text are cut off there.
@@ -226,7 +228,7 @@ File > New offers three, and the Image menu changes an open image.
 - Turning or mirroring a normal map layer moves its pixels, but does not turn
   the directions stored in them.
 - Texture export writes PNG with the depth of the image, or uncompressed KTX2 with
-  8 bits. No EXR.
+  8 bits. A 32-bit image exports 16 bits. No EXR.
 - A shader that takes very long can make the graphics driver stop. The editor
   then offers to start the 3D view again.
 - A0 at 300 DPI is larger than an image can be. Use 200 DPI, or a smaller paper.
@@ -236,10 +238,14 @@ File > New offers three, and the Image menu changes an open image.
 - PDF export writes one flat page, and PDF files cannot be opened.
 - On Linux and macOS printing uses CUPS. The preview does not know the blank
   edges of the printer.
-- 8 or 16 bits per channel, not 32. In 16-bit images, layer masks, selections, brush
-  colours, the picture on the screen, AI results, shader results and textures baked
+- In 16-bit and 32-bit images, layer masks, selections, brush colours, the picture on the screen, AI results, shader results and textures baked
   from a model still have 8 bits.
-- Colour profiles and photo metadata are dropped on save.
+- The screen shows nothing brighter than white, also on an HDR screen, and brushes
+  cannot paint brighter than white.
+- Images are always edited in RGB. CMYK, Lab and grey files are converted when they
+  open, and Export for print converts them back. There are no CMYK plates to paint on.
+- On phones there is no Export for print, and no profile from a file.
+- Photo metadata is dropped on save.
 - Saving a large image blocks the window for some seconds.
 - Layer names outside Latin scripts show as question marks, but save correctly.
 - Layers of new images are blended as sRGB values, as in most editors. Projects

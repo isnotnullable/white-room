@@ -15,6 +15,7 @@
 #include "canvas.h"
 #include "clipboard.h"
 #include "colour_panel.h"
+#include "colour_ui.h"
 #include "edit_tools.h"
 #include "files.h"
 #include "font_list.h"
@@ -185,6 +186,7 @@ struct Tab {
     bool given_up;           /* quitting: its changes are not wanted */
     bool material;           /* the material workspace was open */
     canvas_place place;
+    colour_ui_view colours; /* * */
     ai_ui_doc *ai;
     autosave_doc *kept; /* always right */
 };
@@ -294,7 +296,9 @@ static bool in_canvas(const App *a, float x, float y) {
     return x >= a->area.x && y >= a->area.y && x < a->area.x + a->area.w && y < a->area.y + a->area.h;
 }
 
-static bool doc_is_flat(const App *a) { return ie_doc_is_flat(a->doc); }
+/* Flat enough for a picture file. With 32 bits the project comes first, because
+ * common picture files hold less. */
+static bool doc_is_flat(const App *a) { return ie_doc_is_flat(a->doc) && ie_doc_format(a->doc) != IE_FMT_RGBA32F; }
 static bool endless(const App *a) { return ie_doc_mode(a->doc) == IE_CANVAS_INFINITE; }
 /* The extension that keeps everything there is. */
 static const char *full_ext(const App *a) { return endless(a) ? ".iem" : doc_is_flat(a) ? ".png" : ".ora"; }
@@ -328,8 +332,38 @@ static void end_stroke(App *a);
 static void request(App *a, Next n);
 static bool ask_about_rest(App *a);
 
-static bool deep(const App *a) { return ie_doc_format(a->doc) == IE_FMT_RGBA16; }
-static ie_format format_for_new(void) { return settings()->new_bits == 16 ? IE_FMT_RGBA16 : IE_FMT_RGBA8; }
+static const struct {
+    ie_format fmt;
+    int bits;
+    const char *name, *help;
+} DEPTHS[3] = { { IE_FMT_RGBA8, 8, "8 bits per channel", "Smaller and faster, and enough for most pictures" },
+                { IE_FMT_RGBA16, 16, "16 bits per channel",
+                  "Smooth gradients through many edits. Takes twice the memory." },
+                { IE_FMT_RGBA32F, 32, "32 bits per channel (HDR)",
+                  "Light brighter than white, for HDR photos and renderings. Takes four times the memory." } };
+static int bits_of(const ie_doc *d) {
+    for (const auto &k : DEPTHS)
+        if (k.fmt == ie_doc_format(d)) return k.bits;
+    return 8;
+}
+static ie_format format_for_new(void) {
+    for (const auto &k : DEPTHS)
+        if (k.bits == settings()->new_bits) return k.fmt;
+    return IE_FMT_RGBA8;
+}
+/* The most bits per channel that this kind of file keeps. */
+static int bits_in_file(ie_file_kind kind) {
+    switch (kind) {
+    case IE_FILE_ORA:
+    case IE_FILE_IEM:
+    case IE_FILE_PSD:
+    case IE_FILE_TIFF:
+    case IE_FILE_EXR:
+    case IE_FILE_HDR: return 32;
+    case IE_FILE_PNG: return 16;
+    default: return 8;
+    }
+}
 
 static ie_doc *make_endless(bool transparent) {
     const uint8_t white[4] = { 255, 255, 255, 255 }, clear[4] = { 0, 0, 0, 0 };
@@ -339,7 +373,7 @@ static ie_doc *make_endless(bool transparent) {
         d = NULL;
     }
     if (d) {
-        ie_doc_set_srgb_blending(d, true);
+        ie_doc_set_srgb_blending(d, ie_doc_format(d) != IE_FMT_RGBA32F); /* as other programs do */
         ie_doc_mark_saved(d);
     }
     return d;
@@ -354,7 +388,7 @@ static ie_doc *make_doc(int w, int h, bool transparent, bool wrap) {
         d = NULL;
     }
     if (d) {
-        ie_doc_set_srgb_blending(d, true);
+        ie_doc_set_srgb_blending(d, ie_doc_format(d) != IE_FMT_RGBA32F); /* as other programs do */
         ie_doc_mark_saved(d);
     }
     return d;
@@ -402,6 +436,7 @@ static void doc_shows(App *a) {
 /* Put this document in the place of the one that shows, which is gone then. */
 static void replace_doc(App *a, ie_doc *d, const char *path) {
     ed_reset(a->ed, d);
+    colour_ui_doc_closes(a->doc);
     ie_doc_free(a->doc);
     a->doc = a->tabs[a->tab].doc = d;
     a->tabs[a->tab].fresh = false;
@@ -409,6 +444,7 @@ static void replace_doc(App *a, ie_doc *d, const char *path) {
     set_path(&a->path, path);
     a->simplified = false;
     ai_ui_doc_replaced();
+    colour_ui_set_view(NULL);
     doc_shows(a);
     a->fit_wanted = !endless(a); /* infinite documents open where they were left */
     autosave_forget();
@@ -458,6 +494,7 @@ static void put_away(App *a) {
     t->fit_wanted = a->fit_wanted;
     t->material = matws_is_open(a->material);
     t->place = canvas_get_place(a->view);
+    t->colours = colour_ui_get_view();
     t->ai = ai_ui_doc_take();
 }
 
@@ -473,6 +510,7 @@ static void bring_back(App *a, int i) {
     ed_reset(a->ed, a->doc);
     ai_ui_doc_back(t->ai);
     t->ai = NULL;
+    colour_ui_set_view(&t->colours);
     autosave_use(t->kept);
     doc_shows(a);
     if (matws_is_open(a->material) != t->material) matws_toggle(a->material);
@@ -552,6 +590,7 @@ static void drop_tab(App *a, int i) {
         a->tab--;
     ai_ui_doc_free(t.ai);
     autosave_free(t.kept);
+    colour_ui_doc_closes(t.doc);
     ie_doc_free(t.doc);
     SDL_free(t.path);
 }
@@ -719,38 +758,41 @@ static void paste_new(App *a) {
 }
 
 static const SDL_DialogFileFilter OPEN_FILTERS[] = {
-    { "Images and projects", "ora;iem;psd;psb;png;jpg;jpeg;webp;tif;tiff;svg;svgz;gif;bmp;tga;"
+    { "Images and projects", "ora;iem;psd;psb;png;jpg;jpeg;webp;tif;tiff;exr;hdr;svg;svgz;gif;bmp;tga;"
                              "dng;cr2;cr3;nef;nrw;arw;sr2;raf;orf;rw2;pef;srw;3fr;iiq;x3f;mrw;erf;kdc;rwl" },
     { "Raw photos", "dng;cr2;cr3;nef;nrw;arw;sr2;raf;orf;rw2;pef;srw;3fr;iiq;x3f;mrw;erf;kdc;rwl" },
     { "All files", "*" }
 };
 /* The list repeats its first entry at the end. Documents with layers use
- * entries 0-9 (project first), flat ones 1-10 (PNG first), so that the type
+ * entries 0-11 (project first), flat ones 1-12 (PNG first), so that the type
  * shown in the dialog matches the suggested name. */
 static const SDL_DialogFileFilter SAVE_FILTERS[] = { { "OpenRaster project, keeps layers (*.ora)", "ora" },
                                                      { "PNG image (*.png)", "png" },
                                                      { "JPEG image (*.jpg)", "jpg;jpeg" },
                                                      { "PSD document, keeps layers (*.psd)", "psd" },
                                                      { "TIFF image (*.tif)", "tif;tiff" },
+                                                     { "OpenEXR image, 32-bit light (*.exr)", "exr" },
+                                                     { "Radiance HDR image (*.hdr)", "hdr" },
                                                      { "WebP image, lossless (*.webp)", "webp" },
                                                      { "GIF image, 256 colours (*.gif)", "gif" },
                                                      { "BMP image (*.bmp)", "bmp" },
                                                      { "TGA image (*.tga)", "tga" },
                                                      { "PDF document, one page (*.pdf)", "pdf" },
                                                      { "OpenRaster project, keeps layers (*.ora)", "ora" } };
-static const char *const SAVE_EXT[] = { ".ora", ".png", ".jpg", ".psd", ".tif", ".webp",
-                                        ".gif", ".bmp", ".tga", ".pdf", ".ora" };
-enum { SAVE_TYPES = 10 };
+static const char *const SAVE_EXT[] = { ".ora",  ".png", ".jpg", ".psd", ".tif", ".exr", ".hdr",
+                                        ".webp", ".gif", ".bmp", ".tga", ".pdf", ".ora" };
+enum { SAVE_TYPES = 12 };
 /* Infinite canvases: the project, or a picture of the current view. */
 static const SDL_DialogFileFilter SAVE_FILTERS_ENDLESS[] = {
-    { "Infinite canvas project (*.iem)", "iem" },     { "PNG image of the view (*.png)", "png" },
-    { "JPEG image of the view (*.jpg)", "jpg;jpeg" }, { "PSD image of the view (*.psd)", "psd" },
-    { "TIFF image of the view (*.tif)", "tif;tiff" }, { "WebP image of the view (*.webp)", "webp" },
-    { "GIF image of the view (*.gif)", "gif" },       { "BMP image of the view (*.bmp)", "bmp" },
-    { "TGA image of the view (*.tga)", "tga" },       { "PDF document of the view (*.pdf)", "pdf" }
+    { "Infinite canvas project (*.iem)", "iem" },        { "PNG image of the view (*.png)", "png" },
+    { "JPEG image of the view (*.jpg)", "jpg;jpeg" },    { "PSD image of the view (*.psd)", "psd" },
+    { "TIFF image of the view (*.tif)", "tif;tiff" },    { "OpenEXR image of the view (*.exr)", "exr" },
+    { "Radiance HDR image of the view (*.hdr)", "hdr" }, { "WebP image of the view (*.webp)", "webp" },
+    { "GIF image of the view (*.gif)", "gif" },          { "BMP image of the view (*.bmp)", "bmp" },
+    { "TGA image of the view (*.tga)", "tga" },          { "PDF document of the view (*.pdf)", "pdf" }
 };
-static const char *const SAVE_EXT_ENDLESS[] = { ".iem",  ".png", ".jpg", ".psd", ".tif",
-                                                ".webp", ".gif", ".bmp", ".tga", ".pdf" };
+static const char *const SAVE_EXT_ENDLESS[] = { ".iem", ".png",  ".jpg", ".psd", ".tif", ".exr",
+                                                ".hdr", ".webp", ".gif", ".bmp", ".tga", ".pdf" };
 
 /* Dialog results may arrive on another thread, so they travel as events:
  * code = filter index, data1 = path (NULL when cancelled), data2 = failed.
@@ -884,16 +926,18 @@ static void write_file(App *a, const char *path) {
     } else {
         /* The layers or the transparency exist only in memory still, so this
          * does not count as saving the document. */
-        const bool holds16 = kind == IE_FILE_PNG || kind == IE_FILE_TIFF || kind == IE_FILE_PSD ||
-                             kind == IE_FILE_ORA || kind == IE_FILE_IEM;
-        set_status(a,
-                   deep(a) && !holds16
-                       ? "Exported %s with 8 bits per channel, all that it can hold. Save as %s to keep everything."
-                   : endless(a) ? "Exported the view to %s. Save as %s to keep everything."
-                   : kind == IE_FILE_PSD
-                       ? "Exported a copy to %s, without what a PSD cannot hold. Save as %s to keep everything."
-                       : "Exported a flat copy to %s. Save as %s to keep everything.",
-                   app_basename(path), kind == IE_FILE_PSD && !endless(a) ? ".ora" : full_ext(a));
+        const int most = bits_in_file(kind);
+        set_status(
+            a,
+            bits_of(a->doc) > most
+                ? most == 8
+                      ? "Exported %s with 8 bits per channel, all that it can hold. Save as %s to keep everything."
+                      : "Exported %s with 16 bits per channel, all that it can hold. Save as %s to keep everything."
+            : endless(a) ? "Exported the view to %s. Save as %s to keep everything."
+            : kind == IE_FILE_PSD
+                ? "Exported a copy to %s, without what a PSD cannot hold. Save as %s to keep everything."
+                : "Exported a flat copy to %s. Save as %s to keep everything.",
+            app_basename(path), kind == IE_FILE_PSD && !endless(a) ? ".ora" : full_ext(a));
         if (a->next != NEXT_NONE) a->want_popup = POPUP_UNSAVED;
     }
 }
@@ -923,8 +967,9 @@ static void save_chosen(App *a, const char *chosen, int filter) {
 static bool file_keeps_all(const ie_doc *d, const char *path, bool simplified) {
     const ie_file_kind kind = path ? ie_io_kind_from_path(path) : IE_FILE_UNKNOWN;
     /* Ctrl+S writes straight to the file only when nothing would be lost. */
-    const bool keeps_flat = kind == IE_FILE_PNG || kind == IE_FILE_TIFF ||
-                            (kind == IE_FILE_WEBP && ie_doc_format(d) != IE_FMT_RGBA16);
+    const bool keeps_flat = bits_of(d) <= bits_in_file(kind) &&
+                            (kind == IE_FILE_PNG || kind == IE_FILE_TIFF || kind == IE_FILE_WEBP ||
+                             (kind == IE_FILE_EXR && !ie_doc_profile(d)));
     const bool keeps = ie_doc_mode(d) == IE_CANVAS_INFINITE
                            ? kind == IE_FILE_IEM
                            : kind == IE_FILE_ORA || kind == IE_FILE_PSD || (keeps_flat && ie_doc_is_flat(d));
@@ -1196,7 +1241,7 @@ static void set_depth(App *a, ie_format fmt) {
         show_error(a, "There is not enough memory to change the colour depth of this image.");
         return;
     }
-    set_status(a, "Changed to %d bits per channel. Undo goes back.", fmt == IE_FMT_RGBA16 ? 16 : 8);
+    set_status(a, "Changed to %d bits per channel. Undo goes back.", bits_of(a->doc));
 }
 
 static void undo(App *a) {
@@ -1457,6 +1502,7 @@ static void use_renderer(App *a, SDL_Renderer *ren) {
 }
 
 static void handle_event(App *a, const SDL_Event *e) {
+    colour_ui_event(e);
     if (e->type >= SDL_EVENT_FINGER_DOWN && e->type <= SDL_EVENT_FINGER_CANCELED) {
         int w = 0, h = 0;
         SDL_GetWindowSize(a->win, &w, &h);
@@ -1613,6 +1659,11 @@ static void menus(App *a) {
         if (ImGui::MenuItem("Save as / Export...", KEY_CTRL "+Shift+S", false, idle)) save(a, true);
         if (ImGui::MenuItem("Close", KEY_CTRL "+W", false, idle)) a->close_tab = a->tabs[a->tab].id;
 #if !defined(IE_MOBILE)
+        if (ImGui::MenuItem("Export for print...", NULL, false, idle)) {
+            ed_settle(a->ed);
+            colour_ui_open_print();
+        }
+        ImGui::SetItemTooltip("A TIFF file in CMYK, Lab or another profile");
         ImGui::Separator();
         if (ImGui::MenuItem("Print...", KEY_CTRL "+P", false, idle)) start_print(a);
         ImGui::Separator();
@@ -1644,12 +1695,13 @@ static void menus(App *a) {
         ImGui::SetItemTooltip("Join the edges, so that painting and filling carry on across them");
         if (ImGui::MenuItem("Turn into infinite canvas", NULL, false, !endless(a))) request(a, NEXT_INFINITE);
         if (ImGui::BeginMenu("Colour depth")) {
-            if (ImGui::MenuItem("8 bits per channel", NULL, !deep(a))) set_depth(a, IE_FMT_RGBA8);
-            ImGui::SetItemTooltip("Smaller and faster, and enough for most pictures");
-            if (ImGui::MenuItem("16 bits per channel", NULL, deep(a))) set_depth(a, IE_FMT_RGBA16);
-            ImGui::SetItemTooltip("Smooth gradients through many edits. Takes twice the memory.");
+            for (const auto &k : DEPTHS) {
+                if (ImGui::MenuItem(k.name, NULL, k.fmt == ie_doc_format(a->doc))) set_depth(a, k.fmt);
+                ImGui::SetItemTooltip("%s", k.help);
+            }
             ImGui::EndMenu();
         }
+        colour_ui_image_items(a->doc);
         ImGui::Separator();
         ed_image_menu(a->ed);
         ImGui::EndMenu();
@@ -1683,6 +1735,7 @@ static void menus(App *a) {
         if (ImGui::MenuItem("Go to start", NULL, false, endless(a))) ie_view_home(a->doc);
         if (ImGui::MenuItem("Zoom in", KEY_CTRL "++")) zoom_centre(a, 1.25);
         if (ImGui::MenuItem("Zoom out", KEY_CTRL "+-")) zoom_centre(a, 0.8);
+        colour_ui_view_items();
         if (a->touch_ui) { /* there is no room for a Help menu */
             ImGui::MenuItem("Draw with fingers", NULL, &a->fingers.draw);
             if (ImGui::MenuItem("Gestures and version")) a->want_popup = POPUP_ABOUT;
@@ -1926,13 +1979,16 @@ static void status_bar(App *a) {
     if (in_canvas(a, a->mx, a->my)) SDL_snprintf(pos, sizeof pos, "   %.0f, %.0f", SDL_floor(x), SDL_floor(y));
     char zoom[48];
     canvas_zoom_text(a->view, a->doc, zoom, sizeof zoom);
-    const char *bits = deep(a) ? "16-bit" : "8-bit";
+    char colours[200];
+    colour_ui_describe(a->doc, colours, sizeof colours);
+    const int bits = bits_of(a->doc);
     if (endless(a))
-        ImGui::Text("Infinite   %s   %s", bits, zoom);
+        ImGui::Text("Infinite   %d-bit%s   %s", bits, colours, zoom);
     else
-        ImGui::Text("%d x %d%s   %s   %s%s", ie_doc_width(a->doc), ie_doc_height(a->doc),
-                    ie_doc_mode(a->doc) == IE_CANVAS_WRAP ? " seamless" : "", bits, zoom, pos);
-    ImGui::SameLine(ImGui::GetFontSize() * 24.0f);
+        ImGui::Text("%d x %d%s   %d-bit%s   %s%s", ie_doc_width(a->doc), ie_doc_height(a->doc),
+                    ie_doc_mode(a->doc) == IE_CANVAS_WRAP ? " seamless" : "", bits, colours, zoom, pos);
+    ImGui::SameLine(0, ImGui::GetFontSize() * 2.0f);
+    ImGui::SetCursorPosX(SDL_max(ImGui::GetCursorPosX(), ImGui::GetFontSize() * 24.0f));
     ImGui::TextUnformatted(a->status);
 }
 
@@ -2024,8 +2080,8 @@ static void popups(App *a) {
         static const char *const KINDS[] = { "Fixed size", "Seamless texture", "Infinite" },
                                  *const PAPERS[] = { "White", "Transparent" },
                                  *const TURNS[] = { "Portrait", "Landscape" },
-                                 *const DEPTHS[] = { "8 bits", "16 bits" };
-        if (ImGui::IsWindowAppearing()) a->new_deep = settings()->new_bits == 16;
+                                 *const BITS[] = { "8 bits", "16 bits", "32 bits" };
+        if (ImGui::IsWindowAppearing()) a->new_deep = settings()->new_bits / 16;
         theme_segments("##canvas", KINDS, 3, &a->new_kind, 0);
         ImGui::Spacing();
         const bool sized = a->new_kind != 2;
@@ -2063,9 +2119,9 @@ static void popups(App *a) {
         } else
             ImGui::TextUnformatted("No size and no zoom limit.");
         theme_segments("Background", PAPERS, 2, &a->new_bg, ImGui::CalcItemWidth());
-        theme_segments("Colour depth", DEPTHS, 2, &a->new_deep, ImGui::CalcItemWidth());
+        theme_segments("Colour depth", BITS, 3, &a->new_deep, ImGui::CalcItemWidth());
         ImGui::SetItemTooltip(
-            "Bits for each of red, green, blue and transparency. 16 bits keep gradients\nsmooth through many edits, and take twice the memory.");
+            "Bits for each of red, green, blue and transparency. 16 bits keep gradients\nsmooth through many edits, and take twice the memory. 32 bits also hold light\nbrighter than white, and take four times the memory.");
         const bool ok = !sized || ie_doc_size_ok(a->new_w, a->new_h);
         if (sized && ok && a->new_dpi > 0) {
             char size[96];
@@ -2078,7 +2134,7 @@ static void popups(App *a) {
                                a->new_paper >= 0 ? " Choose a lower resolution for this paper." : "");
         ImGui::BeginDisabled(!ok);
         if (dialog_main("Create") || (enter && ok)) {
-            const int bits = a->new_deep ? 16 : 8;
+            const int bits = a->new_deep ? a->new_deep * 16 : 8;
             if (bits != settings()->new_bits) {
                 settings()->new_bits = bits;
                 settings_save();
@@ -2621,6 +2677,13 @@ static bool frame(App *a, bool show = true) {
     const bool moving = matws_frame(a->material, &mat, a->area);
     popups(a);
     if (const char *text = settings_ui_frame(a->win)) set_status(a, "%s", text);
+    bool failed = false;
+    if (const char *text = colour_ui_frame(a->win, a->doc, a->path, &failed)) {
+        if (failed)
+            show_error(a, text);
+        else
+            set_status(a, "%s", text);
+    }
     ed_popups(a->ed);
 #if defined(IE_MOBILE)
     phone_files_frame();
@@ -3109,6 +3172,7 @@ int main(int argc, char **argv) {
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
     ed_free(a->ed);
+    colour_ui_quit();
     canvas_free(a->view);
     for (int i = 0; i < a->tab_count; i++) {
         ie_doc_free(a->tabs[i].doc);

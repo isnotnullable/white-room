@@ -6,6 +6,7 @@
  * PNG, JPEG, BMP and TGA go through stb_image / stb_image_write, and so does
  * reading GIF. The other formats have files of their own, see formats.h. */
 #include "ie/ie_canvas.h"
+#include "ie/ie_composite.h"
 #include "ie/ie_edit.h"
 #include "ie/ie_io.h"
 #include "ie/ie_export.h"
@@ -107,6 +108,8 @@ ie_file_kind ie_io_kind_from_path(const char *path) {
     if (ext_is(dot, "tif") || ext_is(dot, "tiff")) return IE_FILE_TIFF;
     if (ext_is(dot, "gif")) return IE_FILE_GIF;
     if (ext_is(dot, "pdf")) return IE_FILE_PDF;
+    if (ext_is(dot, "exr")) return IE_FILE_EXR;
+    if (ext_is(dot, "hdr")) return IE_FILE_HDR;
     return IE_FILE_UNKNOWN;
 }
 
@@ -121,7 +124,7 @@ int io_jpeg_orientation(const uint8_t *d, size_t n) {
         if (marker == 0xFF) {
             i++;
             continue;
-        }                                            /* fill byte */
+        } /* fill byte */
         if (marker == 0xDA || marker == 0xD9) break; /* image data */
         const size_t len = ((size_t)d[i + 2] << 8) | d[i + 3];
         if (len < 2 || len > n - i - 2) break;
@@ -202,13 +205,70 @@ uint8_t *io_orient(uint8_t *src, ie_format fmt, int *w, int *h, int o) {
     return dst;
 }
 
-/* PNG features that an sRGB document drops. */
+/* The colour profile in a PNG or JPEG file; malloc'd, or NULL. */
+static uint8_t *flat_profile(const uint8_t *d, size_t n, size_t *len) {
+    *len = 0;
+    if (n >= 33 && !memcmp(d, "\x89PNG\r\n\x1a\n", 8)) {
+        for (size_t p = 8; n - p >= 12;) {
+            const size_t size = be32(d + p);
+            if (size > n - p - 12 || !memcmp(d + p + 4, "IDAT", 4)) break;
+            if (!memcmp(d + p + 4, "iCCP", 4)) {
+                const uint8_t *b = d + p + 8, *e = (const uint8_t *)memchr(b, 0, size < 80 ? size : 80);
+                if (!e || (size_t)(e - b) + 2 >= size || size > 8u << 20) return NULL;
+                int got = 0;
+                char *icc = stbi_zlib_decode_malloc((const char *)e + 2, (int)(size - (size_t)(e - b) - 2), &got);
+                *len = icc ? (size_t)got : 0;
+                return (uint8_t *)icc;
+            }
+            p += 12 + size;
+        }
+        return NULL;
+    }
+    if (n < 4 || d[0] != 0xFF || d[1] != 0xD8) return NULL;
+    /* In a JPEG it is cut into numbered parts. */
+    const uint8_t *part[256];
+    size_t size[256], all = 0;
+    unsigned count = 0;
+    memset(part, 0, sizeof part);
+    for (size_t i = 2; i + 4 <= n && d[i] == 0xFF;) {
+        const uint8_t marker = d[i + 1];
+        if (marker == 0xFF) {
+            i++;
+            continue;
+        }
+        if (marker == 0xDA || marker == 0xD9) break;
+        const size_t seg = be16(d + i + 2);
+        if (seg < 2 || seg > n - i - 2) break;
+        const uint8_t *b = d + i + 4;
+        if (marker == 0xE2 && seg > 16 && !memcmp(b, "ICC_PROFILE", 12) && b[12] && !part[b[12]]) {
+            part[b[12]] = b + 14;
+            size[b[12]] = seg - 16;
+            all += seg - 16;
+            count = b[13];
+        }
+        i += 2 + seg;
+    }
+    uint8_t *icc = count && all ? (uint8_t *)malloc(all) : NULL;
+    size_t k = 0;
+    for (unsigned i = 1; icc && i <= count; i++) {
+        if (!part[i]) {
+            free(icc);
+            return NULL;
+        }
+        memcpy(icc + k, part[i], size[i]);
+        k += size[i];
+    }
+    *len = icc ? k : 0;
+    return icc;
+}
+
+/* PNG features that a document drops. */
 static bool png_simplified(const uint8_t *d, size_t n) {
     if (n < 33 || memcmp(d, "\x89PNG\r\n\x1a\n", 8) != 0) return false;
     for (size_t p = 8; n - p >= 12;) {
         const size_t len = (size_t)d[p] << 24 | (size_t)d[p + 1] << 16 | (size_t)d[p + 2] << 8 | d[p + 3];
         const char *t = (const char *)d + p + 4;
-        if (!memcmp(t, "iCCP", 4) || !memcmp(t, "eXIf", 4) || !memcmp(t, "acTL", 4)) return true;
+        if (!memcmp(t, "eXIf", 4) || !memcmp(t, "acTL", 4)) return true;
         if (len > n - p - 12) break;
         p += 12 + len;
     }
@@ -255,6 +315,48 @@ static uint8_t *decode_flat(const uint8_t *data, size_t len, ie_format *fmt, int
     return px;
 }
 
+/* What decode_flat has read, through the profile in the file. */
+static bool manage_flat(const uint8_t *data, size_t len, fmt_image *im) {
+    size_t n = 0;
+    uint8_t *icc = flat_profile(data, len, &n);
+    int w = 0, h = 0, comp = 0;
+    if (len <= INT_MAX) (void)stbi_info_from_memory(data, (int)len, &w, &h, &comp);
+    uint8_t *ink = im->fmt == IE_FMT_RGBA8 && len >= 2 && data[0] == 0xFF && data[1] == 0xD8
+                       ? jpeg_ink(data, len, &w, &h)
+                       : NULL;
+    bool ok = true;
+    if (ink) {
+        ie_convert *c = fmt_to_srgb(IE_PROFILE_CMYK, icc, n);
+        const size_t W = (size_t)w;
+        uint16_t *in = (uint16_t *)malloc(W * 8), *out = (uint16_t *)malloc(W * 8);
+        ok = c && in && out;
+        for (size_t y = 0; ok && y < (size_t)h; y++) {
+            uint8_t *o = ink + y * W * 4;
+            for (size_t x = 0; x < W * 4; x++) in[x] = (uint16_t)(o[x] * 257);
+            ie_convert_row(c, out, in, W);
+            for (size_t x = 0; x < W; x++) out[x * 4 + 3] = 65535;
+            ie_rgba_convert(IE_FMT_RGBA8, o, IE_FMT_RGBA16, out, W);
+        }
+        free(in);
+        free(out);
+        ie_convert_free(c);
+        if (ok) {
+            stbi_image_free(im->px);
+            im->w = w;
+            im->h = h;
+            im->px = io_orient(ink, IE_FMT_RGBA8, &im->w, &im->h, io_jpeg_orientation(data, len));
+            im->simplified = true;
+            ok = im->px != NULL;
+        } else
+            free(ink);
+    } else if (icc && comp < 3)
+        fmt_manage_grey(im, icc, n);
+    else if (icc)
+        im->profile = fmt_rgb_profile(icc, n);
+    free(icc);
+    return ok;
+}
+
 /* Any image file as one layer of pixels. */
 static bool decode_image(const uint8_t *data, size_t len, fmt_image *im, char *err, size_t errlen) {
     const fmt_err e = { err, errlen };
@@ -266,12 +368,15 @@ static bool decode_image(const uint8_t *data, size_t len, fmt_image *im, char *e
         im->w = ie_doc_width(d);
         im->h = ie_doc_height(d);
         im->fmt = ie_doc_format(d);
+        im->profile = ie_profile_ref(ie_doc_profile(d));
         im->px = (uint8_t *)malloc((size_t)im->w * (size_t)im->h * ie_format_bpp(im->fmt));
         const bool ok = im->px && ie_doc_flatten_px(d, im->fmt, im->px);
         ie_doc_free(d);
         if (!ok) {
             free(im->px);
+            ie_profile_unref(im->profile);
             im->px = NULL;
+            im->profile = NULL;
             set_err(err, errlen, "Out of memory.");
         }
         return ok;
@@ -279,7 +384,12 @@ static bool decode_image(const uint8_t *data, size_t len, fmt_image *im, char *e
     im->simplified = png_simplified(data, len);
     im->px = decode_flat(data, len, &im->fmt, &im->w, &im->h, err, errlen);
     im->dpi = flat_dpi(data, len);
-    return im->px != NULL;
+    if (!im->px) return false;
+    if (manage_flat(data, len, im)) return true;
+    stbi_image_free(im->px);
+    im->px = NULL;
+    set_err(err, errlen, "Out of memory.");
+    return false;
 }
 
 /* ---- CRC-32 (ISO 3309), as ZIP uses it ---- */
@@ -458,7 +568,9 @@ typedef struct tag {
     double dpi;
     bool visible, closing, selfclosing;
     /* Our own attributes, see encode_ora. */
-    bool deep, wrap, pass_through, has_adjust, has_text, mask_off, local_only, clip, srgb_blending, own;
+    int depth;                  /* bits per channel */
+    char deep[64], profile[64]; /* files in the archive */
+    bool wrap, pass_through, has_adjust, has_text, mask_off, local_only, clip, srgb_blending, own;
     const char *recipe, *recipe_end; /* still escaped */
     char mask[64];
     long mask_x, mask_y;
@@ -652,7 +764,11 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
         else if (KEY("iem:blending"))
             t->srgb_blending = !strcmp(num, "srgb");
         else if (KEY("iem:depth"))
-            t->deep = !strcmp(num, "16");
+            t->depth = !strcmp(num, "32") ? 32 : !strcmp(num, "16") ? 16 : 8;
+        else if (KEY("iem:deep"))
+            unescape(t->deep, sizeof t->deep, v, p);
+        else if (KEY("iem:profile"))
+            unescape(t->profile, sizeof t->profile, v, p);
         else if (KEY("iem:wrap"))
             t->wrap = num[0] == '1';
         else if (KEY("xres"))
@@ -777,9 +893,19 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
                 goto fail;
             }
             d = ie_doc_new((int)t.w, (int)t.h);
-            if (!d || !ie_doc_set_wrap(d, t.wrap) || (t.deep && !ie_doc_load_format(d, IE_FMT_RGBA16))) {
+            if (!d || !ie_doc_set_wrap(d, t.wrap) ||
+                (t.depth > 8 && !ie_doc_load_format(d, t.depth == 32 ? IE_FMT_RGBA32F : IE_FMT_RGBA16))) {
                 set_err(err, errlen, "Out of memory.");
                 goto fail;
+            }
+            if (t.profile[0]) {
+                size_t pn = 0;
+                uint8_t *icc = ie_io_unzip(data, len, t.profile, &pn);
+                ie_profile *own = fmt_rgb_profile(icc, pn);
+                if (!own) *simplified = true;
+                (void)ie_doc_load_profile(d, own);
+                ie_profile_unref(own);
+                free(icc);
             }
             ie_doc_set_local_only(d, t.local_only);
             ie_doc_set_dpi(d, t.dpi);
@@ -852,12 +978,26 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         ie_format fmt = IE_FMT_RGBA8;
         if (kind == IE_LAYER_RASTER) {
             size_t pn = 0;
-            uint8_t *png = ie_io_unzip(data, len, t.src, &pn);
+            uint8_t *png = t.deep[0] ? ie_io_unzip(data, len, t.deep, &pn) : NULL;
+            const bool real = png != NULL; /* else what is there for other programs will do */
+            if (!png) png = ie_io_unzip(data, len, t.src, &pn);
             if (!png) {
                 set_err(err, errlen, "The project file is damaged: layer \"%.64s\" is missing.", t.label);
                 goto fail;
             }
-            px = decode_flat(png, pn, &fmt, &w, &h, err, errlen);
+            if (real) {
+                const fmt_err e = { err, errlen };
+                fmt_image im;
+                memset(&im, 0, sizeof im);
+                if (tiff_is(png, pn) ? tiff_decode(png, pn, &im, e) : fmt_fail(e, "The project file is damaged.")) {
+                    px = im.px;
+                    fmt = im.fmt;
+                    w = im.w;
+                    h = im.h;
+                    ie_profile_unref(im.profile);
+                }
+            } else
+                px = decode_flat(png, pn, &fmt, &w, &h, err, errlen);
             if (png_simplified(png, pn)) *simplified = true;
             free(png);
             if (!px) goto fail;
@@ -867,7 +1007,8 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
             } /* nowhere near */
         }
         /* Other programs do not say it for the whole. */
-        const bool ok = (fmt == IE_FMT_RGBA8 || ie_doc_load_format(d, fmt)) &&
+        const bool finer = ie_format_bpp(fmt) > ie_format_bpp(ie_doc_format(d));
+        const bool ok = (!finer || ie_doc_load_format(d, fmt)) &&
                         ie_doc_load_entry_px(d, kind, refs[i].depth, &props, (int)x, (int)y, w, h, fmt, px) &&
                         (!t.has_text || ie_doc_load_text(d, &t.text));
         stbi_image_free(px);
@@ -900,7 +1041,7 @@ fail:
     return NULL;
 }
 
-/* A document with this picture as its only layer. Frees the pixels. */
+/* A document with this picture as its only layer. Frees what the picture holds. */
 static ie_doc *whole(fmt_image *im, const char *layer_name, char *err, size_t errlen) {
     ie_layer_props p;
     memset(&p, 0, sizeof p);
@@ -908,17 +1049,18 @@ static ie_doc *whole(fmt_image *im, const char *layer_name, char *err, size_t er
     p.opacity = 1.0f;
     p.visible = true;
     ie_doc *d = ie_doc_new(im->w, im->h);
-    if (!d || !ie_doc_load_format(d, im->fmt) ||
+    if (!d || !ie_doc_load_format(d, im->fmt) || !ie_doc_load_profile(d, im->profile) ||
         !ie_doc_load_entry_px(d, IE_LAYER_RASTER, 0, &p, 0, 0, im->w, im->h, im->fmt, im->px)) {
         ie_doc_free(d);
         d = NULL;
         set_err(err, errlen, "Out of memory.");
     } else {
         ie_doc_set_dpi(d, im->dpi);
-        ie_doc_set_srgb_blending(d, true);
+        ie_doc_set_srgb_blending(d, im->fmt != IE_FMT_RGBA32F); /* as other programs do */
         ie_doc_mark_saved(d);
     }
     free(im->px);
+    ie_profile_unref(im->profile);
     return d;
 }
 
@@ -959,8 +1101,9 @@ static bool place(ie_doc *d, fmt_image *im, const char *layer_name, char *err, s
         x = (int)floor(v->x + (v->w / v->zoom - im->w) * 0.5);
         y = (int)floor(v->y + (v->h / v->zoom - im->h) * 0.5);
     }
-    const bool ok = ie_doc_add_image_layer_px(d, layer_name, x, y, im->w, im->h, im->fmt, im->px);
+    const bool ok = ie_doc_add_image_layer_from(d, layer_name, x, y, im->w, im->h, im->fmt, im->px, im->profile);
     free(im->px);
+    ie_profile_unref(im->profile);
     if (!ok)
         set_err(err, errlen, "The layer could not be added (layer limit or memory).");
     else
@@ -1094,6 +1237,8 @@ static bool encode_png(const uint8_t *px, int w, int h, ie_buf *out) {
 }
 
 /* stb writes no resolution, so put it into what it made. */
+static bool insert(ie_buf *b, size_t at, const void *p, size_t n);
+
 static bool add_dpi(ie_buf *b, ie_file_kind kind, double dpi) {
     if (!(dpi > 0) || b->failed) return !b->failed;
     const uint32_t metre = (uint32_t)(dpi / PER_METRE + 0.5), inch = (uint32_t)(dpi + 0.5);
@@ -1109,17 +1254,73 @@ static bool add_dpi(ie_buf *b, ie_file_kind kind, double dpi) {
         c[16] = 1;
         const uint32_t crc = ie_io_crc32(c + 4, 13);
         for (size_t i = 0; i < 4; i++) c[17 + i] = (uint8_t)(crc >> (24 - i * 8));
-        ie_buf_append(b, c, sizeof c); /* make room, then move the rest up */
-        if (b->failed) return false;
-        memmove(b->data + 33 + sizeof c, b->data + 33, b->len - 33 - sizeof c);
-        memcpy(b->data + 33, c, sizeof c);
+        return insert(b, 33, c, sizeof c);
     }
     return true;
+}
+
+/* Puts bytes into a file that was just made. */
+static bool insert(ie_buf *b, size_t at, const void *p, size_t n) {
+    if (b->failed || at > b->len) return false;
+    const size_t rest = b->len - at;
+    ie_buf_append(b, p, n); /* make room, then move the rest up */
+    if (b->failed) return false;
+    memmove(b->data + at + n, b->data + at, rest);
+    memcpy(b->data + at, p, n);
+    return true;
+}
+
+/* stb writes no colour profile either. */
+static bool add_profile(ie_buf *b, ie_file_kind kind, const ie_profile *p) {
+    size_t n = 0;
+    const uint8_t *icc = (const uint8_t *)ie_profile_bytes(p, &n);
+    if (!icc) return !b->failed;
+    ie_buf s;
+    memset(&s, 0, sizeof s);
+    bool ok = !b->failed;
+    size_t at = 0;
+    if (kind == IE_FILE_PNG) {
+        ie_buf c;
+        memset(&c, 0, sizeof c);
+        int zn = 0;
+        uint8_t *z = n < INT_MAX ? ie_zlib_compress((unsigned char *)(uintptr_t)icc, (int)n, &zn, 8) : NULL;
+        ie_buf_append(&c, "ICC profile\0", 13); /* its name, and the way of packing */
+        if (z) ie_buf_append(&c, z, (size_t)zn);
+        ok = ok && z && !c.failed;
+        if (ok) png_chunk(&s, "iCCP", c.data, c.len);
+        free(z);
+        ie_buf_free(&c);
+        at = 33;
+    } else if (kind == IE_FILE_JPEG) {
+        const size_t most = 65519, parts = (n + most - 1) / most;
+        ok = ok && parts <= 255 && b->len > 20;
+        for (size_t i = 0; ok && i < parts; i++) {
+            const size_t k = n - i * most < most ? n - i * most : most, seg = k + 16;
+            const uint8_t head[4] = { 0xFF, 0xE2, (uint8_t)(seg >> 8), (uint8_t)seg },
+                          num[2] = { (uint8_t)(i + 1), (uint8_t)parts };
+            ie_buf_append(&s, head, 4);
+            ie_buf_append(&s, "ICC_PROFILE", 12);
+            ie_buf_append(&s, num, 2);
+            ie_buf_append(&s, icc + i * most, k);
+        }
+        at = 20; /* after the JFIF header */
+    }
+    ok = ok && !s.failed && insert(b, at, s.data, s.len);
+    ie_buf_free(&s);
+    return ok;
 }
 
 bool ie_write_png(const uint8_t *px, int w, int h, ie_buf *out) { return encode_png(px, w, h, out); }
 
 bool ie_write_png_px(ie_format fmt, const void *px, int w, int h, ie_buf *out) {
+    if (fmt == IE_FMT_RGBA32F) { /* PNG has no floats */
+        const size_t n = (size_t)w * (size_t)h;
+        uint16_t *q = (uint16_t *)malloc(n * 8);
+        if (q) ie_rgba_convert(IE_FMT_RGBA16, q, fmt, px, n);
+        const bool ok = q && encode_png16(q, w, h, out);
+        free(q);
+        return ok;
+    }
     return fmt == IE_FMT_RGBA16 ? encode_png16((const uint16_t *)px, w, h, out)
                                 : encode_png((const uint8_t *)px, w, h, out);
 }
@@ -1163,7 +1364,7 @@ static bool part_empty(const ie_tile_store *s, const bounds *b, int from, bool r
         for (int y = row ? start : 0; y < IE_TILE_SIZE; y++)
             for (int x = row ? 0 : start; x < IE_TILE_SIZE; x++) {
                 const uint8_t *a = p + ((size_t)y * IE_TILE_SIZE + (size_t)x + 1) * bpp; /* the end of its alpha */
-                if (a[-1] || (bpp == 8 && a[-2])) return false;
+                if (a[-1] || (bpp >= 8 && a[-2])) return false;
             }
     }
     return true;
@@ -1319,7 +1520,10 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     zip_out z;
     ie_buf xml, png;
-    char line[320], file[64];
+    char line[400], file[64];
+    const bool real = ie_doc_format(d) == IE_FMT_RGBA32F;
+    size_t iccn = 0;
+    const uint8_t *icc = (const uint8_t *)ie_profile_bytes(ie_doc_profile(d), &iccn);
     memset(&z, 0, sizeof z);
     memset(&xml, 0, sizeof xml);
     memset(&png, 0, sizeof png);
@@ -1341,10 +1545,14 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
     if (dpi > 0) snprintf(res, sizeof res, " xres=\"%d\" yres=\"%d\"", dpi, dpi);
     snprintf(
         line, sizeof line,
-        "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" xmlns:iem=\"urn:img-edit-modern:1\" w=\"%d\" h=\"%d\"%s%s%s%s%s>\n <stack>\n",
+        "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" xmlns:iem=\"urn:img-edit-modern:1\" w=\"%d\" h=\"%d\"%s%s%s%s%s%s>\n <stack>\n",
         w, h, res, ie_doc_mode(d) == IE_CANVAS_WRAP ? " iem:wrap=\"1\"" : "",
         ie_doc_local_only(d) ? " iem:local-only=\"1\"" : "", ie_doc_srgb_blending(d) ? " iem:blending=\"srgb\"" : "",
-        ie_doc_format(d) == IE_FMT_RGBA16 ? " iem:depth=\"16\"" : "");
+        real                                ? " iem:depth=\"32\""
+        : ie_doc_format(d) == IE_FMT_RGBA16 ? " iem:depth=\"16\""
+                                            : "",
+        icc ? " iem:profile=\"data/profile.icc\"" : "");
+    if (icc) zip_add(&z, "data/profile.icc", icc, iccn);
     buf_str(&xml, line);
     int depth = 0;
     for (int i = ie_doc_layer_count(d) - 1; ok && i >= 0; i--) {
@@ -1358,12 +1566,33 @@ static bool encode_ora(ie_doc *d, uint8_t *flat, ie_buf *out) {
             int lx, ly, lw, lh;
             uint8_t *px = io_store_pixels(d, ie_doc_layer_store(d, i), &lx, &ly, &lw, &lh);
             png.len = 0;
-            ok = px && ie_write_png_px(ie_doc_format(d), px, lw, lh, &png);
+            if (px && real) { /* the numbers as they are in a file of their own, and 8 bits for others */
+                const size_t n = (size_t)lw * (size_t)lh;
+                uint8_t *plain = (uint8_t *)malloc(n * 4);
+                for (int r = 0; plain && r < lh; r++)
+                    ie_rgba_dither(plain + (size_t)r * (size_t)lw * 4, IE_FMT_RGBA32F, px + (size_t)r * (size_t)lw * 16,
+                                   (size_t)lw, 0, r);
+                fmt_light same;
+                memset(&same, 0, sizeof same); /* no profile here: light by the curve of sRGB */
+                fmt_light_rows(&same, (float *)(void *)px, n);
+                const tiff_picture pic = { px, IE_FMT_RGBA32F, IE_PROFILE_RGB, lw, lh, 0, NULL };
+                ok = plain && tiff_encode(&pic, &png);
+                snprintf(file, sizeof file, "data/layer%d.tif", i);
+                if (ok) zip_add(&z, file, png.data, png.len);
+                png.len = 0;
+                ok = ok && encode_png(plain, lw, lh, &png);
+                free(plain);
+            } else
+                ok = px && ie_write_png_px(ie_doc_format(d), px, lw, lh, &png);
+            ok = ok && add_profile(&png, IE_FILE_PNG, ie_doc_profile(d));
             free(px);
             if (!ok) break;
             snprintf(file, sizeof file, "data/layer%d.png", i);
             zip_add(&z, file, png.data, png.len);
             snprintf(line, sizeof line, "\" src=\"%s\" x=\"%d\" y=\"%d", file, lx, ly);
+            buf_str(&xml, line);
+            line[0] = 0;
+            if (real) snprintf(line, sizeof line, "\" iem:deep=\"data/layer%d.tif", i);
             buf_str(&xml, line);
         } else
             buf_str(&xml, p->pass_through ? "\" isolation=\"auto" : "\" isolation=\"isolate");
@@ -1430,21 +1659,29 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
     }
     const int w = ie_doc_width(d), h = ie_doc_height(d);
     const size_t n = (size_t)w * (size_t)h;
-    const bool deep = ie_doc_format(d) == IE_FMT_RGBA16,
-               room = kind == IE_FILE_PNG || kind == IE_FILE_TIFF || kind == IE_FILE_PSD;
-    const ie_format fmt = deep && room ? IE_FMT_RGBA16 : IE_FMT_RGBA8;
+    const ie_format own = ie_doc_format(d);
+    const bool light = kind == IE_FILE_EXR || kind == IE_FILE_HDR;
+    const ie_format most = light || kind == IE_FILE_TIFF || kind == IE_FILE_PSD ? IE_FMT_RGBA32F
+                           : kind == IE_FILE_PNG                                ? IE_FMT_RGBA16
+                                                                                : IE_FMT_RGBA8;
+    const bool room = ie_format_bpp(own) <= ie_format_bpp(most);
+    const ie_format fmt = light ? IE_FMT_RGBA32F : room ? own : most;
     uint8_t *px = (uint8_t *)malloc(n * ie_format_bpp(fmt));
     /* The preview inside a project always shows the colour channel. */
     const ie_channel shown = ie_doc_view_channel(d);
     if (kind == IE_FILE_ORA || kind == IE_FILE_PSD) ie_doc_set_view_channel(d, IE_CH_COLOUR);
-    const bool flat = px && ie_doc_flatten_px(d, fmt, px);
+    /* Files that have room for a profile get the document's own numbers, others sRGB. */
+    const ie_profile *profile = ie_channel_is_colour(ie_doc_view_channel(d)) ? ie_doc_profile(d) : NULL;
+    const bool tagged = kind == IE_FILE_PNG || kind == IE_FILE_JPEG || kind == IE_FILE_TIFF || kind == IE_FILE_PSD ||
+                        kind == IE_FILE_WEBP;
+    const bool flat = px && (tagged || light ? ie_doc_flatten_px(d, fmt, px) : ie_doc_flatten(d, px));
     ie_doc_set_view_channel(d, shown);
     if (!flat) {
         free(px);
         set_err(err, errlen, "Out of memory.");
         return false;
     }
-    bool ok = false, whole = kind == IE_FILE_ORA || (ie_doc_is_flat(d) && (room || !deep));
+    bool ok = false, whole = kind == IE_FILE_ORA || (ie_doc_is_flat(d) && room && (tagged || !profile));
     switch (kind) {
     case IE_FILE_ORA:
         ok = encode_ora(d, px, out);
@@ -1462,7 +1699,41 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
     }
     case IE_FILE_TGA: ok = stbi_write_tga_to_func(stb_sink, out, w, h, 4, px); break;
     case IE_FILE_PSD: ok = psd_encode(d, px, out, &whole); break;
-    case IE_FILE_TIFF: ok = tiff_encode(px, fmt, w, h, ie_doc_dpi(d), out); break;
+    case IE_FILE_TIFF: {
+        tiff_picture pic = { px, fmt, IE_PROFILE_RGB, w, h, ie_doc_dpi(d), profile };
+        fmt_light l;
+        memset(&l, 0, sizeof l);
+        ok = true;
+        if (fmt == IE_FMT_RGBA32F && (ok = fmt_light_open(&l, profile)) == true) {
+            fmt_light_rows(&l, (float *)(void *)px, n);
+            pic.profile = l.icc;
+        }
+        ok = ok && tiff_encode(&pic, out);
+        fmt_light_close(&l);
+        break;
+    }
+    case IE_FILE_EXR:
+    case IE_FILE_HDR: {
+        ok = true;
+        if (profile) { /* these have the primaries of sRGB */
+            ie_convert *c = ie_convert_new(profile, fmt, NULL, fmt, IE_INTENT_RELATIVE, false);
+            float *line = (float *)malloc((size_t)w * 16);
+            ok = c && line;
+            for (int y = 0; ok && y < h; y++) {
+                float *r = (float *)(void *)px + (size_t)y * (size_t)w * 4;
+                memcpy(line, r, (size_t)w * 16);
+                ie_convert_row(c, r, line, (size_t)w);
+            }
+            ie_convert_free(c);
+            free(line);
+        }
+        fmt_light l;
+        memset(&l, 0, sizeof l);
+        fmt_light_rows(&l, (float *)(void *)px, n);
+        if (kind == IE_FILE_HDR) whole = false; /* its colours have 8 bits and a shared exponent */
+        ok = ok && (kind == IE_FILE_EXR ? exr_encode : hdr_encode)((const float *)(const void *)px, w, h, out);
+        break;
+    }
     /* Never the whole document, because it cannot be opened again. */
     case IE_FILE_PDF:
         ok = pdf_encode(px, w, h, ie_doc_dpi(d), out);
@@ -1470,7 +1741,7 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
         break;
     case IE_FILE_WEBP: {
         const fmt_err e = { err, errlen };
-        if (!webp_encode(px, w, h, out, e)) {
+        if (!webp_encode(px, w, h, profile, out, e)) {
             free(px);
             return false;
         }
@@ -1492,10 +1763,52 @@ bool ie_io_encode(ie_doc *d, ie_file_kind kind, ie_buf *out, bool *complete, cha
     }
     free(px);
     ok = ok && add_dpi(out, kind, ie_doc_dpi(d));
+    if (kind == IE_FILE_PNG || kind == IE_FILE_JPEG) ok = ok && add_profile(out, kind, profile);
     if (!ok || out->failed) {
         set_err(err, errlen, "The image could not be encoded (out of memory or too large for this file type).");
         return false;
     }
     if (complete) *complete = whole;
     return true;
+}
+
+bool ie_io_encode_print(ie_doc *d, const ie_profile *to, ie_intent intent, bool black_point, ie_buf *out, char *err,
+                        size_t errlen) {
+    const int w = ie_doc_width(d), h = ie_doc_height(d);
+    if (ie_doc_mode(d) == IE_CANVAS_INFINITE || !ie_channel_is_colour(ie_doc_view_channel(d))) {
+        set_err(err, errlen, "Only pictures with edges, and only their colours, can be converted for print.");
+        return false;
+    }
+    const size_t W = (size_t)w, n = W * (size_t)h;
+    const ie_profile_kind kind = ie_profile_kind_of(to);
+    const ie_format fmt = ie_doc_format(d) == IE_FMT_RGBA8 ? IE_FMT_RGBA8 : IE_FMT_RGBA16;
+    const size_t bpp = ie_format_bpp(fmt), made = bpp / 4 *
+                                                  (kind == IE_PROFILE_GREY  ? 1
+                                                   : kind == IE_PROFILE_LAB ? 3
+                                                                            : 4);
+    uint8_t *px = (uint8_t *)malloc(n * bpp), *line = (uint8_t *)malloc(W * bpp);
+    ie_convert *c = ie_convert_new(ie_doc_profile(d), fmt, to, fmt, intent, black_point);
+    bool ok = px && line && c && ie_doc_flatten_px(d, fmt, px);
+    for (size_t y = 0; ok && y < (size_t)h; y++) {
+        uint8_t *r = px + y * W * bpp;
+        if (kind != IE_PROFILE_RGB) { /* none of the others has alpha: on white */
+            float f[4];
+            for (size_t x = 0; x < W; x++) {
+                ie_channel_load(IE_CH_COLOUR, fmt, f, r + x * bpp, 1);
+                if (f[3] >= 1.0f) continue;
+                for (int k = 0; k < 3; k++) f[k] += 1.0f - f[3];
+                f[3] = 1.0f;
+                ie_channel_store(IE_CH_COLOUR, fmt, r + x * bpp, f, 1);
+            }
+        }
+        memcpy(line, r, W * bpp);
+        ie_convert_row(c, px + y * W * made, line, W); /* never more bytes than before */
+    }
+    ie_convert_free(c);
+    free(line);
+    const tiff_picture pic = { px, fmt, kind, w, h, ie_doc_dpi(d), kind == IE_PROFILE_LAB ? NULL : to };
+    ok = ok && tiff_encode(&pic, out);
+    free(px);
+    if (!ok) set_err(err, errlen, "The image could not be converted (out of memory, or the profile has no way back).");
+    return ok;
 }

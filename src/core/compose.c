@@ -10,6 +10,7 @@
  * which then gets the coverage of the original back. */
 #include "infinite.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -67,11 +68,17 @@ static void adjust_row(const comp *c, const ie_adjust_prog *p, float *acc, const
                        int y) {
     const size_t n = (size_t)c->w;
     const bool plain = doc_mix_encoded(c->d, c->channel), number = !ie_channel_is_colour(c->channel);
-    float was[IE_TILE_SIZE * 4], now[IE_TILE_SIZE * 4];
+    const bool hdr = c->d->fmt == IE_FMT_RGBA32F;
+    float was[IE_TILE_SIZE * 4], now[IE_TILE_SIZE * 4], peak[IE_TILE_SIZE];
     for (size_t x = 0; x < n; x++) {
         const float a = acc[x * 4 + 3];
+        /* Adjustments are made for 0 to 1. A colour brighter than white is scaled
+         * down to that for a moment, so that it keeps its hue and its strength. */
+        peak[x] = 1.0f;
+        if (hdr && a > 0.0f)
+            for (size_t v = x * 4; v < x * 4 + 3; v++) peak[x] = fmaxf(peak[x], acc[v] / a);
         for (size_t v = x * 4; v < x * 4 + 3; v++) {
-            const float u = a > 0.0f ? acc[v] / a : 0.0f;
+            const float u = a > 0.0f ? acc[v] / a / peak[x] : 0.0f;
             was[v] = u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u;
             now[v] = plain ? ie_srgb_to_linear(was[v]) : was[v];
             if (number) was[v] = now[v]; /* numbers have always been blended in this form */
@@ -87,7 +94,7 @@ static void adjust_row(const comp *c, const ie_adjust_prog *p, float *acc, const
     ie_composite_row(was, now, n, q->blend, q->opacity, plain && !number, y);
     for (size_t x = 0; x < n; x++)
         for (size_t v = x * 4; v < x * 4 + 3; v++)
-            acc[v] = (number ? ie_linear_to_srgb(was[v]) : was[v]) * acc[x * 4 + 3];
+            acc[v] = (number ? ie_linear_to_srgb(was[v]) : was[v]) * peak[x] * acc[x * 4 + 3];
 }
 
 static void compose_range(const comp *c, int lo, int hi, int depth, float *acc, int y);
@@ -167,7 +174,7 @@ static void draw_entry(const comp *c, int first, int i, int hi, int depth, float
         for (size_t x = 0; x < n; x++)
             for (size_t v = x * 4; v < x * 4 + 4; v++) buf[v] *= cover[x];
     }
-    ie_composite_row(acc, buf, n, through ? IE_BLEND_NORMAL : it->props.blend, it->props.opacity, encoded, y);
+    doc_blend_row(c->d, acc, buf, n, through ? IE_BLEND_NORMAL : it->props.blend, it->props.opacity, encoded, y);
 }
 
 static void compose_range(const comp *c, int lo, int hi, int depth, float *acc, int y) {
@@ -267,7 +274,7 @@ bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel
         }
         for (int x = 0; x < IE_TILE_SIZE; x++) memcpy(acc + x * 4, base, sizeof base);
         compose_range(&c, lo, hi, depth, acc, y);
-        if (fmt == IE_FMT_RGBA8 && d->fmt == IE_FMT_RGBA16) {
+        if (fmt == IE_FMT_RGBA8 && d->fmt != IE_FMT_RGBA8) {
             uint16_t fine[IE_TILE_SIZE * 4];
             doc_from_f32(d, ch, IE_FMT_RGBA16, fine, acc, (size_t)c.w);
             ie_rgba16_dither(o, fine, (size_t)c.w, 0, y);

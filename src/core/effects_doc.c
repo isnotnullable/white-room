@@ -213,8 +213,9 @@ ie_fx *ie_fx_begin(ie_doc *d) {
     /* Conversion tables are made at first use, which must not happen on two threads. */
     for (int i = 0; i < 2; i++) {
         float f[4];
-        const uint16_t some[4] = { 30000, 30000, 30000, 65535 };
-        uint16_t back[4];
+        const uint16_t some16[4] = { 30000, 30000, 30000, 65535 };
+        float some[4], back[4];
+        ie_rgba_convert(s->src.fmt, some, IE_FMT_RGBA16, some16, 1);
         ie_channel_load(fx_channel(&s->src, i == 1), s->src.fmt, f, some, 1);
         ie_channel_store(fx_channel(&s->src, i == 1), s->src.fmt, back, f, 1);
     }
@@ -339,7 +340,7 @@ static void put_row(const ie_fx *s, const float *f, const uint8_t *was, const ui
 static bool any_pixel(const uint8_t *p, ie_format fmt) {
     const size_t bpp = ie_format_bpp(fmt);
     for (size_t i = 0; i < IE_TILE_PIXELS; i++, p += bpp)
-        if (bpp == 8 ? p[6] || p[7] : p[bpp - 1]) return true;
+        if (px_filled(p, bpp)) return true;
     return false;
 }
 

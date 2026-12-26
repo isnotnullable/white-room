@@ -924,6 +924,7 @@ static bool detail(const fx_plan *p, int64_t x, int64_t y, int w, int h, float *
         free(in);
         return false;
     }
+    const float most = p->src->fmt == IE_FMT_RGBA32F ? IE_F32_MOST : 1;
     for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
         float *o = out + i * 4, d[3];
         const float *c = in + i * 4, a = c[3], b = o[3];
@@ -939,7 +940,7 @@ static bool detail(const fx_plan *p, int64_t x, int64_t y, int w, int h, float *
         }
         for (int q = 0; q < 3; q++) {
             const float v = sharpen ? c[q] / a + d[q] * amount : 0.5f + d[q];
-            o[q] = (v > 0 ? (v < 1 ? v : 1) : 0) * a;
+            o[q] = (v > 0 ? (v < most ? v : most) : 0) * a;
         }
         o[3] = a;
     }
@@ -1099,8 +1100,14 @@ static bool median(const fx_plan *p, int64_t x, int64_t y, int w, int h, float *
     uint16_t *v = (uint16_t *)malloc((size_t)pw * (size_t)ph * 4 * sizeof *v);
     histogram *hist = (histogram *)malloc(4 * sizeof *hist);
     const bool ok = in && v && hist;
-    for (size_t i = 0; ok && i < (size_t)pw * (size_t)ph * 4; i++)
-        v[i] = (uint16_t)((in[i] < 1 ? in[i] : 1) * 65535.0f + 0.5f);
+    /* The histogram has steps, which spread out if something is brighter than white. */
+    float peak = 1;
+    for (size_t i = 0; ok && p->src->fmt == IE_FMT_RGBA32F && i < (size_t)pw * (size_t)ph * 4; i++)
+        peak = fmaxf(peak, in[i]);
+    for (size_t i = 0; ok && i < (size_t)pw * (size_t)ph * 4; i++) {
+        const float u = in[i] / peak;
+        v[i] = (uint16_t)((u > 0 ? (u < 1 ? u : 1) : 0) * 65535.0f + 0.5f);
+    }
     for (int row = 0; ok && row < h; row++) {
         const uint16_t *top = v + (size_t)row * (size_t)pw * 4;
         memset(hist, 0, 4 * sizeof *hist);
@@ -1113,10 +1120,10 @@ static bool median(const fx_plan *p, int64_t x, int64_t y, int w, int h, float *
             for (int j = 0; j <= 2 * r; j++)
                 for (int q = 0; q < 4; q++) count(&hist[q], top[(j * pw + c + 2 * r) * 4 + q], 1);
             for (int q = 0; q < 4; q++) {
-                o[q] = middle(&hist[q], half);
+                o[q] = middle(&hist[q], half) * peak;
                 off = fmaxf(off, fabsf(o[q] - was[q]));
             }
-            for (int q = 0; q < 3; q++) o[q] = fminf(o[q], o[3]);
+            for (int q = 0; q < 3; q++) o[q] = fminf(o[q], o[3] * peak);
             if (off <= limit) memcpy(o, was, 4 * sizeof *o);
             for (int j = 0; j <= 2 * r; j++)
                 for (int q = 0; q < 4; q++) count(&hist[q], top[(j * pw + c) * 4 + q], -1);

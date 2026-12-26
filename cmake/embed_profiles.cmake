@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# Puts the bundled colour profiles of printers into a C file, at configure time.
+function(ie_embed_profiles out)
+  set(dir ${CMAKE_CURRENT_SOURCE_DIR}/third_party/icc)
+  set(text "/* Made by cmake/embed_profiles.cmake. */\n#include \"icc_data.h\"\n")
+  foreach(pair fogra39=FOGRA39L_coated gracol=GRACoL_TR006_coated)
+    string(REPLACE "=" ";" pair ${pair})
+    list(GET pair 0 name)
+    list(GET pair 1 file)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${dir}/${file}.icc)
+    file(READ ${dir}/${file}.icc hex HEX)
+    string(LENGTH "${hex}" size)
+    math(EXPR size "${size}/2")
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
+    string(APPEND text "const unsigned char icc_${name}[] = {${hex}};\nconst size_t icc_${name}_size = ${size};\n")
+  endforeach()
+  file(CONFIGURE OUTPUT ${out} CONTENT "${text}" @ONLY)
+endfunction()

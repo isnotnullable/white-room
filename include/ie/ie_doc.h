@@ -3,6 +3,7 @@
 #define IE_DOC_H
 
 #include "ie_adjust.h"
+#include "ie_colour.h"
 #include "ie_composite.h"
 #include "ie_material.h"
 #include "ie_tile.h"
@@ -65,15 +66,34 @@ void ie_doc_free(ie_doc *d);
 int ie_doc_width(const ie_doc *d);
 int ie_doc_height(const ie_doc *d);
 
-/* How finely colours are stored: IE_FMT_RGBA8 or IE_FMT_RGBA16, the same for
+/* How finely colours are stored: IE_FMT_RGBA8, IE_FMT_RGBA16 or
+ * IE_FMT_RGBA32F, the same for
  * all layers. Masks and selections always have 8 bits. Functions here that take
  * or give RGBA8 convert as needed; the ones ending in _px take a format. */
 ie_format ie_doc_format(const ie_doc *d);
-/* Convert all layers. One undo step, or none before the first layer. From 16
- * bits to 8, fine noise hides the bands that rounding would show. */
+/* Convert all layers. One undo step, or none before the first layer. Going down
+ * to 8 bits, fine noise hides the bands that rounding would show. Going down from
+ * 32, colours brighter than white become white. */
 bool ie_doc_set_format(ie_doc *d, ie_format fmt);
 /* The same without history, for file loaders. After a failure only free it. */
 bool ie_doc_load_format(ie_doc *d, ie_format fmt);
+
+/* The colour profile that the numbers of all colour layers belong to; NULL is
+ * sRGB, and a profile that shows them just like sRGB counts as that. Functions
+ * without _px in their names take and give sRGB whatever the profile is. Those
+ * with it, and the ones that load, use the document's own numbers. */
+const ie_profile *ie_doc_profile(const ie_doc *d);
+/* One undo step each. Assigning keeps the numbers, so the picture looks
+ * different; converting changes the numbers and keeps the look. */
+bool ie_doc_assign_profile(ie_doc *d, const ie_profile *p);
+bool ie_doc_convert_profile(ie_doc *d, const ie_profile *p, ie_intent intent, bool black_point);
+/* As ie_doc_add_image_layer_px, for pixels with the profile `from`. */
+bool ie_doc_add_image_layer_from(ie_doc *d, const char *name, int x, int y, int w, int h, ie_format fmt, const void *px,
+                                 const ie_profile *from);
+bool ie_doc_load_profile(ie_doc *d, const ie_profile *p); /* without history or converting, for file loaders */
+/* How the view shows the document. NULL for as it is. Not saved. */
+void ie_doc_set_look(ie_doc *d, const ie_look *look);
+const ie_look *ie_doc_look(const ie_doc *d);
 
 /* ---- layers ---- */
 int ie_doc_layer_count(const ie_doc *d);
@@ -236,7 +256,7 @@ uint32_t ie_doc_attachment_version(const ie_doc *d); /* changes with any of them
 
 bool ie_doc_pick(ie_doc *d, int x, int y, uint8_t rgba[4]);
 bool ie_doc_flatten(ie_doc *d, uint8_t *rgba); /* W*H*4 bytes, straight alpha */
-/* The same as RGBA8 or RGBA16. */
+/* The same in any of the three formats. */
 bool ie_doc_flatten_px(ie_doc *d, ie_format fmt, void *px);
 
 #ifdef __cplusplus

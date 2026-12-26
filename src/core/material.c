@@ -117,7 +117,35 @@ void ie_channel_from_f32(ie_channel ch, uint8_t *dst, const float *src, size_t n
     }
 }
 
+static void load_f32(bool colour, float *dst, const float *s, size_t n) {
+    for (size_t i = 0; i < n; i++, dst += 4, s += 4) {
+        const float a = s[3];
+        for (int c = 0; c < 3; c++) dst[c] = a > 0.0f ? (colour ? ie_srgb_to_linear(s[c]) : s[c]) * a : 0.0f;
+        dst[3] = a;
+    }
+}
+
+static void store_f32(bool colour, float *o, const float *src, size_t n) {
+    for (size_t i = 0; i < n; i++, o += 4, src += 4) {
+        const float a = src[3];
+        if (!(a > 0.0f)) {
+            memset(o, 0, 4 * sizeof *o);
+            continue;
+        }
+        for (int c = 0; c < 3; c++) {
+            const float v = colour ? ie_linear_to_srgb(src[c] / a) : src[c] / a;
+            /* A NaN fails both comparisons and becomes 0. */
+            o[c] = v > -IE_F32_MOST ? (v < IE_F32_MOST ? v : IE_F32_MOST) : v < 0.0f ? -IE_F32_MOST : 0.0f;
+        }
+        o[3] = a < 1.0f ? a : 1.0f;
+    }
+}
+
 void ie_channel_load(ie_channel ch, ie_format fmt, float *dst, const void *src, size_t n) {
+    if (fmt == IE_FMT_RGBA32F) {
+        load_f32(ie_channel_is_colour(ch), dst, (const float *)src, n);
+        return;
+    }
     if (fmt != IE_FMT_RGBA16) {
         ie_channel_to_f32(ch, dst, (const uint8_t *)src, n);
         return;
@@ -132,6 +160,10 @@ void ie_channel_load(ie_channel ch, ie_format fmt, float *dst, const void *src, 
 }
 
 void ie_channel_store(ie_channel ch, ie_format fmt, void *dst, const float *src, size_t n) {
+    if (fmt == IE_FMT_RGBA32F) {
+        store_f32(ie_channel_is_colour(ch), (float *)dst, src, n);
+        return;
+    }
     if (fmt != IE_FMT_RGBA16) {
         ie_channel_from_f32(ch, (uint8_t *)dst, src, n);
         return;
@@ -187,6 +219,15 @@ bool ie_material_has_channel(const ie_doc *d, ie_channel ch) {
 static void flatten_tile(ie_doc *d, ie_channel ch, int tx, int ty, ie_format fmt, void *out) {
     if (!d->list.count || !doc_compose(d, 0, d->list.count, ie_key(0, tx, ty), true, ch, ch != IE_CH_COLOUR, fmt, out))
         memset(out, 0, IE_TILE_PIXELS * ie_format_bpp(fmt));
+    else if (doc_managed(d, ch)) { /* textures are sRGB for everyone */
+        const size_t row = IE_TILE_SIZE * ie_format_bpp(fmt);
+        float line[IE_TILE_SIZE * 4];
+        for (int y = 0; y < IE_TILE_SIZE; y++) {
+            uint8_t *o = (uint8_t *)out + (size_t)y * row;
+            memcpy(line, o, row);
+            doc_out_srgb(d, ch, fmt, o, fmt, line, IE_TILE_SIZE, 0, y);
+        }
+    }
 }
 
 ie_material *ie_material_new(const ie_doc *d, int max_side) {

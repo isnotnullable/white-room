@@ -51,7 +51,7 @@ const uint8_t *ie_channel_encode_table(ie_channel ch);
 /* Straight-alpha bytes to premultiplied working values, and back. */
 void ie_channel_to_f32(ie_channel ch, float *dst, const uint8_t *src, size_t npix);
 void ie_channel_from_f32(ie_channel ch, uint8_t *dst, const float *src, size_t npix);
-/* The same for pixels in either layer format, RGBA8 or RGBA16. Use these, with
+/* The same for pixels in any layer format: RGBA8, RGBA16 or RGBA32F. Use these, with
  * the format that ie_tile_store_format gives, for all work on layer pixels. */
 void ie_channel_load(ie_channel ch, ie_format fmt, float *dst, const void *src, size_t npix);
 void ie_channel_store(ie_channel ch, ie_format fmt, void *dst, const float *src, size_t npix);
@@ -81,9 +81,10 @@ const uint8_t *ie_material_pixels(const ie_material *m, ie_channel ch);
 /* The area of a channel that changed since the last call, false if none. */
 bool ie_material_take_dirty(ie_material *m, ie_channel ch, ie_mat_rect *r);
 
-/* One channel at full size over its default value, for export: W*H*4 bytes. */
+/* One channel at full size over its default value, for export: W*H*4 bytes.
+ * Colours are always sRGB here, whatever the document's profile is. */
 bool ie_material_flatten(ie_doc *d, ie_channel ch, uint8_t *rgba);
-/* The same as RGBA8 or RGBA16. */
+/* The same as RGBA8, RGBA16 or RGBA32F. */
 bool ie_material_flatten_px(ie_doc *d, ie_channel ch, ie_format fmt, void *px);
 bool ie_material_has_channel(const ie_doc *d, ie_channel ch);
 

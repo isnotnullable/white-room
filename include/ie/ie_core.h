@@ -16,9 +16,9 @@ extern "C" {
 
 typedef enum ie_format {
     IE_FMT_RGBA8 = 0, /* 4 x uint8, sRGB-encoded, straight alpha (I/O)        */
-    IE_FMT_RGBA16,    /* 4 x uint16                                            */
+    IE_FMT_RGBA16,    /* 4 x uint16, the same with finer steps                 */
     IE_FMT_RGBA16F,   /* 4 x half float (stored as uint16)                     */
-    IE_FMT_RGBA32F,   /* 4 x float, linear light, premultiplied (compositing)  */
+    IE_FMT_RGBA32F,   /* 4 x float, the same without limits: 1 is white        */
     IE_FMT_A8,        /* 1 x uint8 (masks, selections)                         */
     IE_FMT_A16,       /* 1 x uint16                                            */
     IE_FMT_COUNT

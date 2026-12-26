@@ -59,6 +59,7 @@ bool doc_px_outside(const ie_doc *d, const layer_px *p) {
 static void fetch(const ie_tile_store *s, const doc_rect *box, int64_t x0, int64_t y, int n, float *out) {
     const ie_format fmt = ie_tile_store_format(s);
     const bool a8 = fmt == IE_FMT_A8;
+    const size_t bpp = ie_format_bpp(fmt);
     const float *lin = ie_srgb8_to_linear_table();
     if (y < box->y0) y = box->y0;
     if (y >= box->y1) y = box->y1 - 1;
@@ -81,8 +82,8 @@ static void fetch(const ie_tile_store *s, const doc_rect *box, int64_t x0, int64
             continue;
         }
         float *o = out + i * 4;
-        if (t && fmt == IE_FMT_RGBA16) {
-            ie_channel_load(IE_CH_COLOUR, fmt, o, t + p * 8, 1);
+        if (t && fmt != IE_FMT_RGBA8) {
+            ie_channel_load(IE_CH_COLOUR, fmt, o, t + p * bpp, 1);
             continue;
         }
         if (!t || !t[p * 4 + 3]) {
@@ -102,6 +103,7 @@ static bool put_tile(layer_px *out, int64_t tx, int64_t ty, const float *px, con
     const ie_format fmt = ie_tile_store_format(out->store);
     const bool a8 = fmt == IE_FMT_A8;
     const size_t bpp = ie_format_bpp(fmt);
+    const float most = fmt == IE_FMT_RGBA32F ? 1e9f : 1.0f; /* times alpha */
     ie_tile *t = ie_tile_new(fmt);
     if (!t) return false;
     uint8_t *o = (uint8_t *)(uintptr_t)ie_tile_data(t);
@@ -119,7 +121,7 @@ static bool put_tile(layer_px *out, int64_t tx, int64_t ty, const float *px, con
         if (a <= 0) continue;
         for (int c = 0; c < 3; c++) { /* overshoot must not exceed alpha */
             const float q = px[i * 4 + c];
-            v[c] = (q < 0 ? 0 : q > a ? a : q) * k[i];
+            v[c] = (q < 0 ? 0 : q > a * most ? a * most : q) * k[i];
         }
         v[3] = a * k[i];
         uint8_t *to = o + (size_t)i * bpp;
@@ -607,7 +609,7 @@ typedef struct split {
 } split;
 
 static bool scaled_tile(ie_tile_store *s, ie_tile_key k, const uint8_t *p, const uint8_t *sel, bool inv) {
-    uint8_t *o = NULL, one[8];
+    uint8_t *o = NULL, one[PX_MOST];
     const size_t bpp = ie_format_bpp(ie_tile_store_format(s));
     for (size_t i = 0; i < IE_TILE_PIXELS; i++) {
         const unsigned w = sel ? sel[i] : 0;
@@ -887,6 +889,16 @@ bool ie_doc_lift_bounds(const ie_doc *d, int *x0, int *y0, int *x1, int *y1) {
     return true;
 }
 
+/* RGBA8 of the document as the view shows it. */
+static void show_tile(ie_doc *d, ie_channel ch, uint8_t *tile) {
+    if (doc_plain_view(d, ch)) return;
+    uint8_t line[IE_TILE_SIZE * 4];
+    for (int y = 0; y < IE_TILE_SIZE; y++, tile += sizeof line) {
+        memcpy(line, tile, sizeof line);
+        doc_show(d, ch, tile, IE_FMT_RGBA8, line, IE_TILE_SIZE, 0, y);
+    }
+}
+
 /* From the coarsest level that is fine enough. */
 static uint8_t *lift_infinite(ie_doc *d, const int b[4], int max_side, int *w, int *h, int *k) {
     int32_t node = doc_frame(d);
@@ -918,6 +930,7 @@ static uint8_t *lift_infinite(ie_doc *d, const int b[4], int max_side, int *w, i
             if (!doc_compose(d, d->lift_lo, d->lift_hi + 1, space_key(d->space, n), false, IE_CH_COLOUR, false,
                              IE_FMT_RGBA8, tile))
                 continue;
+            show_tile(d, IE_CH_COLOUR, tile);
             const uint8_t *sel = d->lift_sel ? space_tile(d, d->sel, n, sb) : NULL;
             if (d->lift_sel && !sel && !d->sel->outside) continue;
             for (int y = 0; y < IE_TILE_SIZE; y++)
@@ -962,6 +975,7 @@ uint8_t *ie_doc_lift_image(ie_doc *d, int max_side, int *w, int *h, int *k) {
             const ie_tile_key key = ie_key(0, tx, ty);
             if (!doc_compose(d, d->lift_lo, d->lift_hi + 1, key, false, d->channel, false, IE_FMT_RGBA8, tile))
                 continue;
+            show_tile(d, d->channel, tile);
             const uint8_t *sel = d->lift_sel ? doc_sel_tile(d, tx, ty) : NULL;
             if (d->lift_sel && !sel) continue;
             const int64_t ox = tx * IE_TILE_SIZE - x0, oy = ty * IE_TILE_SIZE - y0;

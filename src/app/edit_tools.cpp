@@ -417,12 +417,14 @@ static void text_begin(Editor *e, Vec at) {
                     const ie_tile *tile = ie_tile_store_get(s, ie_key(0, qx, qy));
                     if (!tile) continue;
                     const uint8_t *p = (const uint8_t *)ie_tile_data(tile);
-                    const uint16_t *deep = ie_tile_format(tile) == IE_FMT_RGBA16 ? (const uint16_t *)ie_tile_data(tile)
-                                                                                 : NULL;
+                    const ie_format fmt = ie_tile_format(tile);
                     for (int y = 0; y < IE_TILE_SIZE; y++)
                         for (int x = 0; x < IE_TILE_SIZE; x++) {
                             const int i3 = (y * IE_TILE_SIZE + x) * 4 + 3;
-                            if (!(deep ? deep[i3] : p[i3])) continue;
+                            if (fmt == IE_FMT_RGBA32F  ? !(((const float *)(const void *)p)[i3] > 0)
+                                : fmt == IE_FMT_RGBA16 ? !((const uint16_t *)(const void *)p)[i3]
+                                                       : !p[i3])
+                                continue;
                             const double px = qx * IE_TILE_SIZE + x + 0.5, py = qy * IE_TILE_SIZE + y + 0.5;
                             if (SDL_fabs(px - at.x) > pad || SDL_fabs(py - at.y) > pad) continue;
                             x0 = SDL_min(x0, px);
@@ -537,7 +539,7 @@ static void copy(Editor *e, bool whole, bool cut) {
                           : "There is nothing to copy here.");
         return;
     }
-    const bool shared = clipboard_put(p, fmt, x, y, w, h, ie_doc_local_only(e->h.doc));
+    const bool shared = clipboard_put(p, fmt, x, y, w, h, ie_doc_profile(e->h.doc), ie_doc_local_only(e->h.doc));
     if (cut) ie_doc_clear_selected(e->h.doc);
     say(e, !shared ? "Copied, but only for White Room: the system's clipboard did not take it."
            : cut   ? "Cut"
@@ -571,7 +573,7 @@ static void paste(Editor *e) {
             y = (H - c->h) / 2;
         } /* from a larger image */
     }
-    if (!ie_doc_add_image_layer_px(e->h.doc, "Pasted", x, y, c->w, c->h, c->fmt, c->px))
+    if (!ie_doc_add_image_layer_from(e->h.doc, "Pasted", x, y, c->w, c->h, c->fmt, c->px, c->profile))
         say(e, "The layer could not be added");
 }
 
@@ -850,7 +852,7 @@ static void drag_handle(Editor *e, SDL_Keymod mod) {
     if (s0->deg == 0) {
         p.x = snap(p.x, e->s.unit);
         p.y = snap(p.y, e->s.unit);
-    }                                                               /* straight boxes keep whole-pixel edges */
+    } /* straight boxes keep whole-pixel edges */
     const Vec a = apply(m, cx - e->hx * w / 2, cy - e->hy * h / 2); /* the opposite handle stays put */
     const double dx = p.x - a.x, dy = p.y - a.y;
     double sx = e->hx ? (dx * c + dy * n) * e->hx / w : s0->sx, sy = e->hy ? (dy * c - dx * n) * e->hy / h : s0->sy;
@@ -1033,7 +1035,7 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
     if (e->text_on && !cmd) {
         e->text_focus = true;
         return true;
-    }                                      /* typing belongs to the text */
+    } /* typing belongs to the text */
     if (e->drag != DRAG_NONE) return true; /* busy until the button is released */
     if (cmd) {
         if (k->repeat) return false;

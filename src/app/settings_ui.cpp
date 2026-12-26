@@ -112,16 +112,25 @@ static bool clipboard_section(app_settings *s) {
 }
 
 static bool image_section(app_settings *s) {
-    static const char *const DEPTHS[] = { "8 bits", "16 bits" };
-    int deep = s->new_bits == 16;
-    ImGui::PushItemWidth(ImGui::GetFontSize() * 11);
-    const bool changed = theme_segments("Colour depth, per channel", DEPTHS, 2, &deep, ImGui::CalcItemWidth());
+    static const char *const DEPTHS[] = { "8 bits", "16 bits", "32 bits" };
+    int deep = s->new_bits / 16;
+    ImGui::PushItemWidth(ImGui::GetFontSize() * 14);
+    const bool changed = theme_segments("Colour depth, per channel", DEPTHS, 3, &deep, ImGui::CalcItemWidth());
     ImGui::PopItemWidth();
-    if (changed) s->new_bits = deep ? 16 : 8;
+    if (changed) s->new_bits = deep ? deep * 16 : 8;
     ImGui::TextDisabled(
-        "16 bits keep gradients smooth through many edits, and take twice the memory.\nImage > Colour depth changes the image that is open.");
+        "16 bits keep gradients smooth through many edits, and take twice the memory.\n32 bits also hold light brighter than white (HDR), and take four times the memory.\nImage > Colour depth changes the image that is open.");
     return changed;
 }
+
+#if !defined(__APPLE__) && !defined(IE_MOBILE) /* there the system does it */
+static bool screen_section(app_settings *s) {
+    const bool changed = ImGui::Checkbox("Use the screen's colour profile", &s->screen_profile);
+    ImGui::SetItemTooltip(
+        "Shows pictures in their right colours on a screen that was measured, or that has\nstronger colours than usual. The profile comes from the system's display settings.");
+    return changed;
+}
+#endif
 
 /* ---- the dialog ---- */
 
@@ -150,6 +159,11 @@ const char *settings_ui_frame(SDL_Window *win) {
     ImGui::SeparatorText("New images");
     changed |= image_section(s);
     ImGui::Spacing();
+#if !defined(__APPLE__) && !defined(IE_MOBILE)
+    ImGui::SeparatorText("Screen");
+    changed |= screen_section(s);
+    ImGui::Spacing();
+#endif
     ImGui::Separator();
     if (theme_primary("Close", ImVec2(em * 7, 0)) ||
         (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::IsAnyItemActive()))

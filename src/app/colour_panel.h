@@ -10,7 +10,11 @@ struct ColourPanel {
     ie_wheel wheel;
     float spare[3]; /* the other colour, sRGB 0..1 */
     int grabbed;    /* part of the wheel being dragged */
-    bool show_rgb;  /* RGB fields instead of HSL */
+    int mode;       /* of the fields: HSL, RGB, CMYK or Lab */
+    /* Ink and Lab as they were typed, because many of them make the same colour. */
+    float ink[4], ink_rgb[3];
+    int ink_mode;
+    unsigned ink_version;
     char hex[16];
 };
 

@@ -28,7 +28,7 @@ const char *ie_export_preset_name(ie_export_preset p);
 int ie_export_list(const ie_doc *d, ie_export_preset p, ie_export_file *out, int cap);
 /* The pixels of one of them, W*H*4 bytes. */
 bool ie_export_pixels(ie_doc *d, ie_export_preset p, const char *suffix, uint8_t *rgba);
-/* The same as RGBA8 or RGBA16. */
+/* The same in any of the three formats. */
 bool ie_export_pixels_px(ie_doc *d, ie_export_preset p, const char *suffix, ie_format fmt, void *px);
 
 /* KTX2 with all mip levels, RGBA8 without compression. `normal_map` keeps the

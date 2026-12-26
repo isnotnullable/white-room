@@ -98,6 +98,15 @@ int ie_export_list(const ie_doc *d, ie_export_preset p, ie_export_file *out, int
 /* Part k of the packed picture from part s of a channel. */
 static void take_part(ie_format fmt, void *out, int k, char from, const void *px, size_t n) {
     const size_t s = from == 'g' ? 1 : from == 'b' ? 2 : from == 'a' ? 3 : 0;
+    if (fmt == IE_FMT_RGBA32F) {
+        const float *f = (const float *)px;
+        float *o = (float *)out + k;
+        for (size_t i = 0; i < n; i++, o += 4) {
+            const float v = from == '1' ? 1.0f : f[i * 4 + s];
+            *o = from == 'i' ? 1.0f - v : v;
+        }
+        return;
+    }
     const unsigned top = fmt == IE_FMT_RGBA16 ? 65535 : 255;
     for (size_t i = 0; i < n; i++) {
         const size_t o = i * 4 + (size_t)k, q = i * 4 + s;
@@ -119,7 +128,7 @@ bool ie_export_pixels_px(ie_doc *d, ie_export_preset p, const char *suffix, ie_f
     const recipe *r = NULL;
     for (int i = 0; valid(p) && i < PRESETS[p].n; i++)
         if (!strcmp(PRESETS[p].r[i].suffix, suffix)) r = &PRESETS[p].r[i];
-    if (!r || (fmt != IE_FMT_RGBA8 && fmt != IE_FMT_RGBA16)) return false;
+    if (!r || fmt == IE_FMT_A8) return false;
     const size_t n = (size_t)ie_doc_width(d) * (size_t)ie_doc_height(d);
     void *px = malloc(n * ie_format_bpp(fmt));
     if (!px) return false;
@@ -134,7 +143,10 @@ bool ie_export_pixels_px(ie_doc *d, ie_export_preset p, const char *suffix, ie_f
             if (r->p[k].ch == r->p[c].ch) take_part(fmt, out, k, r->p[k].from, px, n);
     }
     /* 128 is flat, so that it stays 128 when turned over. */
-    if (r->flip_green && fmt == IE_FMT_RGBA16) {
+    if (r->flip_green && fmt == IE_FMT_RGBA32F) {
+        float *g = (float *)out + 1;
+        for (size_t i = 0; i < n; i++, g += 4) *g = 256.0f / 255.0f - *g;
+    } else if (r->flip_green && fmt == IE_FMT_RGBA16) {
         uint16_t *g = (uint16_t *)out + 1;
         for (size_t i = 0; i < n; i++, g += 4) *g = (uint16_t)(*g > 257 ? 65792 - *g : 65535);
     } else if (r->flip_green) {

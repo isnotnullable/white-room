@@ -72,13 +72,23 @@ const float *ie_srgb16_to_linear_table(void); /* [65536] */
 uint16_t ie_linear_to_srgb16(float v);        /* gives back every value of the table */
 static inline uint8_t ie_to8(uint16_t v) { return (uint8_t)((v * 255u + 32895u) >> 16); } /* nearest */
 static inline uint16_t ie_to16(uint8_t v) { return (uint16_t)(v * 257u); }
-/* Between RGBA8 and RGBA16, either way or none. dst and src must not overlap. */
+
+/* ---- 32 bits per channel ----
+ * IE_FMT_RGBA32F holds the same values as floats, from 0 to 1 for what a screen
+ * can show. Colours may be brighter than white or, outside the gamut, negative:
+ * the sRGB curve simply goes on. Alpha stays within 0..1. There are never NaNs
+ * or infinities in a document. */
+#define IE_F32_MOST 4096.0f /* far brighter than any file format needs */
+
+/* Between RGBA8, RGBA16 and RGBA32F, any way or none. dst and src must not overlap. */
 void ie_rgba_convert(ie_format to, void *dst, ie_format from, const void *src, size_t npix);
 
 /* RGBA16 to RGBA8 for pixels (x, y) and on. Less than one step of noise that
  * depends on the place hides the bands that rounding would show. Colours that
  * have an exact byte keep it. */
 void ie_rgba16_dither(uint8_t *dst, const uint16_t *src, size_t npix, int x, int y);
+/* The same from any of the three formats. */
+void ie_rgba_dither(uint8_t *dst, ie_format from, const void *src, size_t npix, int x, int y);
 /* That noise: 0 up to 1. */
 static inline float ie_noise(int x, int y) {
     uint32_t r = (uint32_t)x * 0x9E3779B1u ^ (uint32_t)y * 0x85EBCA77u;
@@ -99,6 +109,12 @@ void ie_composite_span(float *dst, const float *src, size_t npix, ie_blend mode,
  * sRGB values instead of linear light. `y` is the row's number, which the grain
  * of IE_BLEND_DISSOLVE depends on; its columns count from the first pixel. */
 void ie_composite_row(float *dst, const float *src, size_t npix, ie_blend mode, float opacity, bool encoded, int y);
+
+/* The same for colours that may be brighter than white. Modes whose formula has
+ * a meaning there use it as it is. The others blend the part up to white and
+ * keep what the backdrop has above it. Equal to ie_composite_row within 0..1,
+ * but sums are not cut off. */
+void ie_composite_row_hdr(float *dst, const float *src, size_t npix, ie_blend mode, float opacity, bool encoded, int y);
 
 #ifdef __cplusplus
 }

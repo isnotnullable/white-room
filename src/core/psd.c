@@ -61,9 +61,11 @@ static rd part(rd *r, uint64_t n) { /* the next n bytes; shorter when the file e
     return s;
 }
 
-/* deep: pixels come as RGBA16 */
+/* bytes: of each number in the pixels, 1, 2 or, for light as RGBA32F, 4 */
 typedef struct head {
-    bool psb, deep;
+    bool psb;
+    int bytes;
+    const ie_convert *ink; /* CMYK, or grey with a profile, to sRGB */
     int channels, w, h, depth, mode;
     const uint8_t *palette;
 } head;
@@ -95,16 +97,23 @@ static void unpack_row(const uint8_t *s, size_t n, uint8_t *o, size_t on) {
     }
 }
 
-static ie_format fmt_of(const head *f) { return f->deep ? IE_FMT_RGBA16 : IE_FMT_RGBA8; }
+static ie_format fmt_of(const head *f) {
+    return f->bytes == 4 ? IE_FMT_RGBA32F : f->bytes == 2 ? IE_FMT_RGBA16 : IE_FMT_RGBA8;
+}
 
 static size_t row_bytes(const head *f, int w) {
     return f->depth == 1 ? ((size_t)w + 7) / 8 : (size_t)w * (size_t)f->depth / 8;
 }
 
-/* One row in the file's depth to bytes, or to 16-bit numbers if `deep`.
- * 32-bit colour is linear light. */
-static void convert_row(const head *f, const uint8_t *s, int w, bool colour, bool deep, uint8_t *o) {
+/* One row in the file's depth to numbers of so many bytes. 32-bit colour is
+ * linear light. */
+static void convert_row(const head *f, const uint8_t *s, int w, bool colour, int bytes, uint8_t *o) {
     uint16_t *o16 = (uint16_t *)(void *)o;
+    const bool deep = bytes == 2;
+    if (bytes == 4) { /* only for files with floats; to_rgb makes colours of them */
+        for (int x = 0; x < w; x++) ((float *)(void *)o)[x] = tiff_sample_f(s, (size_t)x, 32, false);
+        return;
+    }
     if (f->depth == 8 && !deep) {
         memcpy(o, s, (size_t)w);
         return;
@@ -137,8 +146,8 @@ static void convert_row(const head *f, const uint8_t *s, int w, bool colour, boo
 }
 
 /* A w x h plane, in the numbers of convert_row. For run lengths, `rows` points at the list of row sizes. */
-static bool plane(const head *f, unsigned comp, rd rows, rd data, int w, int h, bool colour, bool deep, uint8_t *o) {
-    const size_t rb = row_bytes(f, w), need = rb * (size_t)h, line_out = (size_t)w * (deep ? 2 : 1);
+static bool plane(const head *f, unsigned comp, rd rows, rd data, int w, int h, bool colour, int bytes, uint8_t *o) {
+    const size_t rb = row_bytes(f, w), need = rb * (size_t)h, line_out = (size_t)w * (size_t)bytes;
     if (!need) return true;
     if (need / 1100 > left_of(&data) + left_of(&rows)) return false; /* no method packs that well */
     uint8_t *tmp = (uint8_t *)calloc(comp >= 2 ? need : rb, 1);
@@ -148,7 +157,7 @@ static bool plane(const head *f, unsigned comp, rd rows, rd data, int w, int h, 
         for (int y = 0; y < h; y++) {
             const uint8_t *s = take(&data, rb);
             if (s)
-                convert_row(f, s, w, colour, deep, o + (size_t)y * line_out);
+                convert_row(f, s, w, colour, bytes, o + (size_t)y * line_out);
             else
                 memset(o + (size_t)y * line_out, 0, line_out);
         }
@@ -157,7 +166,7 @@ static bool plane(const head *f, unsigned comp, rd rows, rd data, int w, int h, 
             rd s = part(&data, f->psb ? u32(&rows) : u16(&rows));
             memset(tmp, 0, rb);
             unpack_row(s.p, left_of(&s), tmp, rb);
-            convert_row(f, tmp, w, colour, deep, o + (size_t)y * line_out);
+            convert_row(f, tmp, w, colour, bytes, o + (size_t)y * line_out);
         }
     } else if (comp <= 3 && need <= INT_MAX && left_of(&data) <= INT_MAX) {
         ok = stbi_zlib_decode_buffer((char *)tmp, (int)need, (const char *)data.p, (int)left_of(&data)) > 0;
@@ -179,7 +188,7 @@ static bool plane(const head *f, unsigned comp, rd rows, rd data, int w, int h, 
                     memcpy(s, line, rb);
                 }
             }
-            convert_row(f, s, w, colour, deep, o + (size_t)y * line_out);
+            convert_row(f, s, w, colour, bytes, o + (size_t)y * line_out);
         }
         free(line);
     } else
@@ -197,9 +206,41 @@ static int colours_of(const head *f) {
     }
 }
 
-/* Colour planes to RGB; planes and pixels have 16 bits if f->deep. */
+/* Ink or grey through a profile. */
+static void to_managed(const head *f, uint8_t *const *c, size_t n, uint8_t *o) {
+    enum { MOST = 256 };
+    const int colours = colours_of(f);
+    uint16_t in[MOST * 4], out[MOST * 4];
+    for (size_t at = 0, k; at < n; at += k) {
+        k = n - at < MOST ? n - at : MOST;
+        for (size_t i = 0; i < k; i++)
+            for (int j = 0; j < colours; j++) {
+                const uint16_t v = f->bytes == 2 ? ((const uint16_t *)(const void *)c[j])[at + i]
+                                                 : ie_to16(c[j][at + i]);
+                in[i * (size_t)colours + (size_t)j] = f->mode == CMYK ? (uint16_t)(65535 - v) : v; /* stored as light */
+            }
+        ie_convert_row(f->ink, out, in, k);
+        ie_rgba_convert(fmt_of(f), o + at * 4 * (size_t)f->bytes, IE_FMT_RGBA16, out, k);
+    }
+}
+
+/* Colour planes to RGB; planes and pixels have f->bytes to a number. */
 static void to_rgb(const head *f, uint8_t *const *c, size_t n, uint8_t *o) {
-    for (size_t i = 0; !f->deep && i < n; i++, o += 4) {
+    if (f->ink) {
+        to_managed(f, c, n, o);
+        return;
+    }
+    if (f->bytes == 4) {
+        const int colours = colours_of(f);
+        float *q = (float *)(void *)o;
+        for (size_t i = 0; i < n; i++, q += 4) {
+            for (int k = 0; k < 3; k++) q[k] = ((const float *)(const void *)c[colours == 3 ? k : 0])[i];
+            q[3] = 1;
+            fmt_from_light(q, 1);
+        }
+        return;
+    }
+    for (size_t i = 0; f->bytes == 1 && i < n; i++, o += 4) {
         float rgb[3];
         switch (f->mode) {
         case RGB:
@@ -207,9 +248,6 @@ static void to_rgb(const head *f, uint8_t *const *c, size_t n, uint8_t *o) {
             o[1] = c[1][i];
             o[2] = c[2][i];
             break;
-        case CMYK:
-            for (int k = 0; k < 3; k++) o[k] = (uint8_t)((c[k][i] * c[3][i] + 127) / 255);
-            break; /* stored as light, not ink */
         case LAB:
             fmt_lab_to_rgb((float)c[0][i] * 100 / 255, (float)c[1][i] - 128, (float)c[2][i] - 128, rgb);
             for (int k = 0; k < 3; k++) o[k] = (uint8_t)(rgb[k] * 255 + 0.5f);
@@ -220,7 +258,7 @@ static void to_rgb(const head *f, uint8_t *const *c, size_t n, uint8_t *o) {
         default: o[0] = o[1] = o[2] = c[0][i]; break;
         }
     }
-    if (!f->deep) return;
+    if (f->bytes == 1) return;
     const uint16_t *s[4];
     for (int k = 0; k < 4; k++) s[k] = (const uint16_t *)(const void *)c[k];
     uint16_t *q = (uint16_t *)(void *)o;
@@ -232,9 +270,6 @@ static void to_rgb(const head *f, uint8_t *const *c, size_t n, uint8_t *o) {
             q[1] = s[1][i];
             q[2] = s[2][i];
             break;
-        case CMYK:
-            for (int k = 0; k < 3; k++) q[k] = (uint16_t)(((uint32_t)s[k][i] * s[3][i] + 32767) / 65535);
-            break;
         case LAB:
             fmt_lab_to_rgb((float)s[0][i] * 100 / 65535, (float)s[1][i] / 256 - 128, (float)s[2][i] / 256 - 128, rgb);
             for (int k = 0; k < 3; k++) q[k] = (uint16_t)(rgb[k] * 65535 + 0.5f);
@@ -244,9 +279,22 @@ static void to_rgb(const head *f, uint8_t *const *c, size_t n, uint8_t *o) {
     }
 }
 
+/* A plane of alpha without holes. */
+static void all_solid(const head *f, uint8_t *plane, size_t n) {
+    if (f->bytes < 4)
+        memset(plane, 255, n * (size_t)f->bytes);
+    else
+        for (size_t i = 0; i < n; i++) ((float *)(void *)plane)[i] = 1;
+}
+
 /* Alpha of RGBA pixels, from a plane of the same depth. */
 static void put_alpha(const head *f, uint8_t *px, const uint8_t *plane, size_t n) {
-    if (f->deep)
+    if (f->bytes == 4)
+        for (size_t i = 0; i < n; i++) {
+            const float a = ((const float *)(const void *)plane)[i];
+            ((float *)(void *)px)[i * 4 + 3] = a > 0 ? (a < 1 ? a : 1) : 0;
+        }
+    else if (f->bytes == 2)
         for (size_t i = 0; i < n; i++) ((uint16_t *)(void *)px)[i * 4 + 3] = ((const uint16_t *)(const void *)plane)[i];
     else
         for (size_t i = 0; i < n; i++) px[i * 4 + 3] = plane[i];
@@ -531,13 +579,13 @@ static const chan *channel(const record *l, int id) {
         if (l->ch[i].id == id) return &l->ch[i];
     return NULL;
 }
-static bool layer_plane(const head *f, const chan *c, int w, int h, bool colour, bool deep, uint8_t *o) {
+static bool layer_plane(const head *f, const chan *c, int w, int h, bool colour, int bytes, uint8_t *o) {
     rd d = c->data;
     const unsigned comp = u16(&d);
     rd rows = { d.p, d.p, false };
     if (d.bad) return false;
     if (comp == 1) rows = part(&d, (uint64_t)h * (f->psb ? 4 : 2));
-    return plane(f, comp, rows, d, w, h, colour, deep, o);
+    return plane(f, comp, rows, d, w, h, colour, bytes, o);
 }
 static bool rect_ok(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
     const int64_t w = (int64_t)x1 - x0, h = (int64_t)y1 - y0, far = IE_DOC_MAX_SIDE * 4;
@@ -546,7 +594,7 @@ static bool rect_ok(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
 
 /* Layer pixels in fmt_of(f). NULL when there is no memory or the data is damaged. */
 static uint8_t *layer_pixels(const head *f, const record *l, int w, int h) {
-    const size_t n = (size_t)w * (size_t)h, size = n * (f->deep ? 2 : 1); /* of a plane */
+    const size_t n = (size_t)w * (size_t)h, size = n * (size_t)f->bytes; /* of a plane */
     const int colours = colours_of(f);
     uint8_t *px = (uint8_t *)malloc(size * 4), *buf = (uint8_t *)malloc(size * (size_t)colours);
     bool ok = px && buf;
@@ -555,7 +603,7 @@ static uint8_t *layer_pixels(const head *f, const record *l, int w, int h) {
         const chan *k = channel(l, i);
         c[i] = buf + size * (size_t)i;
         if (k)
-            ok = layer_plane(f, k, w, h, true, f->deep, c[i]);
+            ok = layer_plane(f, k, w, h, true, f->bytes, c[i]);
         else
             memset(c[i], 0, size);
     }
@@ -563,9 +611,9 @@ static uint8_t *layer_pixels(const head *f, const record *l, int w, int h) {
         to_rgb(f, c, n, px);
         const chan *a = channel(l, -1);
         if (a)
-            ok = layer_plane(f, a, w, h, false, f->deep, buf);
+            ok = layer_plane(f, a, w, h, false, f->bytes, buf);
         else
-            memset(buf, 255, size);
+            all_solid(f, buf, n);
         if (ok) put_alpha(f, px, buf, n);
     }
     free(buf);
@@ -589,7 +637,7 @@ static bool apply_mask(const head *f, const record *l, uint8_t *m) {
         w = (int)wide;
         h = (int)high;
         if (!(p = (uint8_t *)malloc((size_t)w * (size_t)h))) return false;
-        if (!layer_plane(f, c, w, h, false, false, p)) {
+        if (!layer_plane(f, c, w, h, false, 1, p)) {
             free(p);
             return false;
         }
@@ -607,7 +655,7 @@ static bool apply_mask(const head *f, const record *l, uint8_t *m) {
 /* ---- the picture of all layers together ---- */
 
 static uint8_t *merged(const head *f, rd r, bool see_through, fmt_err e) {
-    const size_t n = (size_t)f->w * (size_t)f->h, size = n * (f->deep ? 2 : 1);
+    const size_t n = (size_t)f->w * (size_t)f->h, size = n * (size_t)f->bytes;
     const int colours = colours_of(f), planes = see_through ? colours + 1 : colours;
     if (f->channels < colours) {
         fmt_fail(e, "The PSD file is damaged: it lacks a colour channel.");
@@ -634,7 +682,7 @@ static uint8_t *merged(const head *f, rd r, bool see_through, fmt_err e) {
             for (int y = 0; y < f->h; y++) len += f->psb ? u32(&sum) : u16(&sum);
         }
         data = part(&r, len);
-        ok = plane(f, comp, mine, data, f->w, f->h, i < colours, f->deep, c[i]) ||
+        ok = plane(f, comp, mine, data, f->w, f->h, i < colours, f->bytes, c[i]) ||
              fmt_fail(e, "The PSD file is damaged: its picture is missing.");
     }
     if (ok) {
@@ -642,19 +690,27 @@ static uint8_t *merged(const head *f, rd r, bool see_through, fmt_err e) {
         if (see_through)
             put_alpha(f, px, c[colours], n);
         else {
-            memset(buf, 255, size);
+            all_solid(f, buf, n);
             put_alpha(f, px, buf, n);
         }
-        const int64_t top = f->deep ? 65535 : 255;
+        /* Stored on white; take that out again. */
+        float *real = (float *)(void *)px;
+        for (size_t i = 0; f->bytes == 4 && see_through && i < n; i++, real += 4) {
+            const float a = real[3];
+            if (a <= 0 || a >= 1) continue;
+            for (int k = 0; k < 3; k++) real[k] = (ie_srgb_to_linear(real[k]) - 1 + a) / a;
+            fmt_from_light(real, 1);
+        }
+        const bool deep = f->bytes == 2;
+        const int64_t top = deep ? 65535 : 255;
         uint16_t *q = (uint16_t *)(void *)px;
-        for (size_t i = 0; see_through && i < n; i++) {
-            /* Stored on white; take that out again. */
-            const int64_t a = f->deep ? q[i * 4 + 3] : px[i * 4 + 3];
+        for (size_t i = 0; f->bytes < 4 && see_through && i < n; i++) {
+            const int64_t a = deep ? q[i * 4 + 3] : px[i * 4 + 3];
             if (a > 0 && a < top)
                 for (size_t k = i * 4; k < i * 4 + 3; k++) {
-                    int64_t v = (((f->deep ? q[k] : px[k]) - top + a) * top + a / 2) / a;
+                    int64_t v = (((deep ? q[k] : px[k]) - top + a) * top + a / 2) / a;
                     v = v < 0 ? 0 : v > top ? top : v;
-                    if (f->deep)
+                    if (deep)
                         q[k] = (uint16_t)v;
                     else
                         px[k] = (uint8_t)v;
@@ -673,7 +729,7 @@ static uint8_t *merged(const head *f, rd r, bool see_through, fmt_err e) {
 static bool looks_same(ie_doc *d, ie_format fmt, const uint8_t *want) {
     const size_t n = (size_t)ie_doc_width(d) * (size_t)ie_doc_height(d);
     uint8_t *px = (uint8_t *)malloc(n * 4);
-    if (!px || !ie_doc_flatten(d, px)) {
+    if (!px || !ie_doc_flatten_px(d, IE_FMT_RGBA8, px)) {
         free(px);
         return true;
     }
@@ -842,8 +898,10 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
     }
     rd pal = part(&r, u32(&r));
     if (f.mode == INDEXED && left_of(&pal) >= 768) f.palette = pal.p;
-    f.deep = f.depth > 8 && f.mode != INDEXED;
-    *simplified = f.depth > 16 || (f.mode != RGB && f.mode != GREY && f.mode != INDEXED);
+    const bool light = f.depth == 32 && (f.mode == RGB || f.mode == GREY || f.mode == DUOTONE);
+    f.bytes = light ? 4 : f.depth > 8 && f.mode != INDEXED ? 2 : 1;
+    *simplified = (f.depth > 16 && !light) || (f.mode != RGB && f.mode != GREY && f.mode != INDEXED);
+    rd icc = { NULL, NULL, false };
     double dpi = 0;
     bool real = true; /* does the file hold the picture as a whole? */
     for (rd res = part(&r, u32(&r)); left_of(&res) >= 12;) {
@@ -853,7 +911,7 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
         const uint32_t n = u32(&res);
         rd b = part(&res, n);
         if (n & 1) take(&res, 1);
-        if (id == 1039 && fmt_foreign_profile(b.p, left_of(&b))) *simplified = true;
+        if (id == 1039) icc = b;
         if (id >= 2000 && id < 2998) *simplified = true; /* saved paths */
         if (id == 1032) {
             take(&b, 12);
@@ -870,6 +928,20 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
             if (!b.bad) real = v != 0;
         }
     }
+    ie_profile *profile = f.mode == RGB || f.mode == INDEXED || light ? fmt_rgb_profile(icc.p, left_of(&icc)) : NULL;
+    if (light && profile) {
+        ie_profile *own = ie_profile_with_curve(profile, false);
+        ie_profile_unref(profile);
+        profile = own;
+    }
+    ie_convert *ink = NULL;
+    if (f.mode == CMYK && !(ink = fmt_to_srgb(IE_PROFILE_CMYK, icc.p, left_of(&icc)))) {
+        fmt_fail(e, "Out of memory.");
+        return NULL;
+    }
+    if (f.mode == GREY && !light && (ink = fmt_to_srgb(IE_PROFILE_GREY, icc.p, left_of(&icc))) != NULL)
+        *simplified = true;
+    f.ink = ink;
     rd sec = part(&r, len_of(&r, f.psb));
     int count = 0;
     bool see_through = false;
@@ -908,12 +980,13 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
     fmt_err quiet = { NULL, 0 };
     uint8_t *px = real || !d ? merged(&f, r, see_through, d ? quiet : e) : NULL;
     if (d) {
-        /* Other programs blend plain sRGB values. Files from this one may not. */
-        ie_doc_set_srgb_blending(d, true);
+        /* Other programs blend plain sRGB values, except with 32 bits. Files
+         * from this one may not. */
+        ie_doc_set_srgb_blending(d, !light);
         bool same = !px || looks_same(d, fmt_of(&f), px);
         if (!same) {
-            ie_doc_set_srgb_blending(d, false);
-            if (!(same = looks_same(d, fmt_of(&f), px))) ie_doc_set_srgb_blending(d, true);
+            ie_doc_set_srgb_blending(d, light);
+            if (!(same = looks_same(d, fmt_of(&f), px))) ie_doc_set_srgb_blending(d, !light);
         }
         if (!same) {
             const int top = ie_doc_layer_count(d) - 1;
@@ -945,11 +1018,14 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
         }
     }
     free(px);
+    ie_convert_free(ink);
     if (odd) *simplified = true;
     if (d) {
+        (void)ie_doc_load_profile(d, profile);
         ie_doc_set_dpi(d, dpi);
         ie_doc_mark_saved(d);
     }
+    ie_profile_unref(profile);
     return d;
 }
 
@@ -994,9 +1070,24 @@ static size_t pack_row(const uint8_t *s, size_t n, size_t step, uint8_t *o) {
     return k;
 }
 
-/* Row y of channel c of RGBA pixels, as big-endian 16-bit numbers if `deep`. */
-static void plane_row(const uint8_t *px, ie_format fmt, int w, int y, int c, bool deep, uint8_t *o) {
+/* A pixel's number as a big-endian float. */
+static uint8_t *put_float(uint8_t *o, float v) {
+    uint32_t u;
+    memcpy(&u, &v, 4);
+    for (int k = 0; k < 4; k++) *o++ = (uint8_t)(u >> (24 - 8 * k));
+    return o;
+}
+
+/* Row y of channel c of RGBA pixels, as big-endian numbers of so many bytes. */
+static void plane_row(const uint8_t *px, ie_format fmt, int w, int y, int c, int bytes, uint8_t *o) {
     const size_t at = (size_t)y * (size_t)w * 4 + (size_t)c;
+    const bool deep = bytes == 2;
+    if (bytes == 4) { /* masks are the only ones with fewer */
+        for (size_t x = 0; x < (size_t)w; x++)
+            o = put_float(o, fmt == IE_FMT_RGBA32F ? ((const float *)(const void *)px)[at + x * 4]
+                                                   : (float)px[at + x * 4] / 255.0f);
+        return;
+    }
     const uint16_t *px16 = (const uint16_t *)(const void *)px;
     for (size_t x = 0; x < (size_t)w; x++) {
         const unsigned v = fmt == IE_FMT_RGBA16 ? px16[at + x * 4] : px[at + x * 4] * 257u;
@@ -1005,14 +1096,23 @@ static void plane_row(const uint8_t *px, ie_format fmt, int w, int y, int c, boo
     }
 }
 
-/* All of a channel, 16 bits, as the change from the pixel to the left, packed. */
-static bool zip_plane(const uint8_t *px, ie_format fmt, int w, int h, int c, ie_buf *out) {
-    const size_t rb = (size_t)w * 2, n = rb * (size_t)h;
-    uint8_t *all = n <= INT_MAX ? (uint8_t *)malloc(n) : NULL;
-    if (!all) return false;
+/* All of a channel, 16 or 32 bits, as the change from the pixel to the left, packed. */
+static bool zip_plane(const uint8_t *px, ie_format fmt, int w, int h, int c, int bytes, ie_buf *out) {
+    const size_t rb = (size_t)w * (size_t)bytes, n = rb * (size_t)h;
+    uint8_t *all = n <= INT_MAX ? (uint8_t *)malloc(n) : NULL, *line = bytes == 4 ? (uint8_t *)malloc(rb) : NULL;
+    if (!all || (bytes == 4 && !line)) {
+        free(all);
+        free(line);
+        return false;
+    }
     for (int y = 0; y < h; y++) {
         uint8_t *r = all + (size_t)y * rb;
-        plane_row(px, fmt, w, y, c, true, r);
+        plane_row(px, fmt, w, y, c, bytes, line ? line : r);
+        if (line) { /* bytes of equal weight together */
+            for (size_t x = 0; x < rb; x++) r[x % 4 * (size_t)w + x / 4] = line[x];
+            for (size_t x = rb - 1; x > 0; x--) r[x] = (uint8_t)(r[x] - r[x - 1]);
+            continue;
+        }
         for (size_t x = rb - 2; x >= 2; x -= 2) {
             const unsigned v = (unsigned)(r[x] << 8 | r[x + 1]) - (unsigned)(r[x - 2] << 8 | r[x - 1]);
             r[x] = (uint8_t)(v >> 8);
@@ -1022,6 +1122,7 @@ static bool zip_plane(const uint8_t *px, ie_format fmt, int w, int h, int c, ie_
     int zn = 0;
     uint8_t *z = ie_zlib_compress(all, (int)n, &zn, 8);
     free(all);
+    free(line);
     if (z) ie_buf_append(out, z, (size_t)zn);
     free(z);
     return z != NULL;
@@ -1164,15 +1265,15 @@ static void write_name(ie_buf *rec, const char *name) { /* UTF-8 to UTF-16 */
     ie_buf_free(&b);
 }
 
-/* One record, and its channels to `data`, all with 16 bits if `deep`. px and
- * mask may be NULL. */
+/* One record, and its channels to `data`, all with so many bytes to a number. px
+ * and mask may be NULL. */
 typedef struct pixels {
     const uint8_t *px;
     ie_format fmt;
     int x, y, w, h;
 } pixels;
 static bool write_record(ie_buf *rec, ie_buf *data, const ie_layer_props *p, const char *blend, pixels im, pixels mask,
-                         int section, const ie_adjust *adj, bool deep, uint8_t *tmp) {
+                         int section, const ie_adjust *adj, int bytes, uint8_t *tmp) {
     static const int ID[5] = { -1, 0, 1, 2, -2 }, FROM[5] = { 3, 0, 1, 2, 0 };
     ie_buf rows;
     memset(&rows, 0, sizeof rows);
@@ -1185,9 +1286,9 @@ static bool write_record(ie_buf *rec, ie_buf *data, const ie_layer_props *p, con
     for (int i = 0; i < n; i++) {
         const pixels s = i == 4 ? mask : im;
         const size_t at = data->len;
-        if (s.px && deep) {
+        if (s.px && bytes > 1) {
             w16(data, 3);
-            if (!zip_plane(s.px, s.fmt, s.w, s.h, FROM[i], data)) data->failed = true;
+            if (!zip_plane(s.px, s.fmt, s.w, s.h, FROM[i], bytes, data)) data->failed = true;
         } else if (s.px) {
             /* The row sizes come first, so pack into the right place afterwards. */
             ie_buf body;
@@ -1253,10 +1354,16 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
     const int w = ie_doc_width(d), h = ie_doc_height(d), layers = ie_doc_layer_count(d);
     const size_t n = (size_t)w * (size_t)h;
     const ie_format fmt = ie_doc_format(d);
-    const bool deep = fmt == IE_FMT_RGBA16;
+    const bool deep = fmt == IE_FMT_RGBA16, real = fmt == IE_FMT_RGBA32F;
+    const int bytes = real ? 4 : deep ? 2 : 1;
     bool alpha = false, ok = true;
     for (size_t i = 0; !alpha && i < n; i++)
-        alpha = deep ? ((const uint16_t *)(const void *)flat)[i * 4 + 3] != 65535 : flat[i * 4 + 3] != 255;
+        alpha = real   ? ((const float *)(const void *)flat)[i * 4 + 3] < 1
+                : deep ? ((const uint16_t *)(const void *)flat)[i * 4 + 3] != 65535
+                       : flat[i * 4 + 3] != 255;
+    fmt_light light;
+    memset(&light, 0, sizeof light);
+    if (real && !fmt_light_open(&light, ie_doc_profile(d))) return false;
     const int channels = alpha ? 4 : 3;
     *whole = ie_doc_attachment_count(d) == 0 && !ie_doc_local_only(d);
 
@@ -1264,7 +1371,7 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
     w16(out, (unsigned)channels);
     w32(out, (uint32_t)h);
     w32(out, (uint32_t)w);
-    w16(out, deep ? 16 : 8);
+    w16(out, 8 * (unsigned)bytes);
     w16(out, RGB);
     w32(out, 0);
     const size_t res = out->len;
@@ -1278,6 +1385,16 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
         w32(out, dpi);
         w16(out, 1);
         w16(out, 1);
+    }
+    size_t iccn = 0;
+    const void *icc = ie_profile_bytes(real ? light.icc : ie_doc_profile(d), &iccn);
+    if (icc) {
+        wstr(out, "8BIM");
+        w16(out, 1039);
+        w16(out, 0);
+        w32(out, (uint32_t)iccn);
+        ie_buf_append(out, icc, iccn);
+        if (iccn & 1) w8(out, 0);
     }
     wstr(out, "8BIM");
     w16(out, 1057);
@@ -1293,10 +1410,10 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
 
     const size_t sec = out->len;
     w32(out, 0);
-    if (deep) {
+    if (bytes > 1) {
         w32(out, 0);
         w32(out, 0);
-        wstr(out, "8BIMLr16");
+        wstr(out, real ? "8BIMLr32" : "8BIMLr16");
     } /* deep documents have their layers in a block after the rest */
     const size_t info = out->len;
     w32(out, 0);
@@ -1306,7 +1423,7 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
     w16(out, (unsigned)(alpha ? -records : records));
     ie_buf data;
     memset(&data, 0, sizeof data);
-    uint8_t *tmp = (uint8_t *)malloc((size_t)IE_DOC_MAX_SIDE * 3);
+    uint8_t *tmp = (uint8_t *)malloc((size_t)IE_DOC_MAX_SIDE * 5);
     ok = tmp != NULL;
     const pixels none = { NULL, IE_FMT_RGBA8, 0, 0, 0, 0 };
     for (int i = 0; ok && i < layers; i++) {
@@ -1318,7 +1435,7 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
             snprintf(end.name, sizeof end.name, "</Layer group>");
             end.opacity = 1;
             end.visible = true;
-            write_record(out, &data, &end, "norm", none, none, 3, NULL, deep, tmp);
+            write_record(out, &data, &end, "norm", none, none, 3, NULL, bytes, tmp);
         }
         const ie_layer_kind kind = ie_doc_layer_kind(d, i);
         ie_layer_props own = *ie_doc_layer(d, i);
@@ -1330,13 +1447,14 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
         uint8_t *px = NULL, *mx = NULL;
         if (kind == IE_LAYER_RASTER || kind == IE_LAYER_TEXT)
             ok = (im.px = px = io_store_pixels(d, ie_doc_layer_store(d, i), &im.x, &im.y, &im.w, &im.h)) != NULL;
+        if (px && real) fmt_light_rows(&light, (float *)(void *)px, (size_t)im.w * (size_t)im.h);
         if (ok && ie_doc_has_mask(d, i))
             ok = (mask.px = mx = io_store_pixels(d, ie_doc_mask_store(d, i), &mask.x, &mask.y, &mask.w, &mask.h)) !=
                  NULL;
         if (kind == IE_LAYER_TEXT || ie_doc_layer_recipe(d, i)) *whole = false;
-        if (ok &&
-            !write_record(out, &data, p, kind == IE_LAYER_GROUP && p->pass_through ? "pass" : BLEND_KEY[p->blend], im,
-                          mask, kind == IE_LAYER_GROUP ? 1 : 0, kind == IE_LAYER_ADJUST ? &p->adjust : NULL, deep, tmp))
+        if (ok && !write_record(out, &data, p, kind == IE_LAYER_GROUP && p->pass_through ? "pass" : BLEND_KEY[p->blend],
+                                im, mask, kind == IE_LAYER_GROUP ? 1 : 0, kind == IE_LAYER_ADJUST ? &p->adjust : NULL,
+                                bytes, tmp))
             *whole = false;
         free(px);
         free(mx);
@@ -1344,17 +1462,18 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
     }
     if (ok) ie_buf_append(out, data.data, data.len);
     ie_buf_free(&data);
-    while ((out->len - info) & (deep ? 3 : 1)) w8(out, 0);
+    while ((out->len - info) & (bytes > 1 ? 3 : 1)) w8(out, 0);
     patch32(out, info);
-    if (!deep) w32(out, 0); /* no global mask */
+    if (bytes == 1) w32(out, 0); /* no global mask */
     patch32(out, sec);
 
     /* The whole picture; what is see-through goes on white, as is usual. */
     ie_buf body;
     memset(&body, 0, sizeof body);
-    uint8_t *line = (uint8_t *)malloc((size_t)w * 2);
-    ok = ok && line;
-    w16(out, 1);
+    uint8_t *line = (uint8_t *)malloc((size_t)w * 4);
+    float *shine = real ? (float *)malloc((size_t)w * 16) : NULL;
+    ok = ok && line && (shine || !real);
+    w16(out, real ? 0 : 1); /* a row of floats can be too long for the list of lengths */
     for (int c = 0; ok && c < channels; c++)
         for (int y = 0; y < h; y++) {
             const size_t at = (size_t)y * (size_t)w * 4;
@@ -1366,10 +1485,23 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
                 line[x * 2] = (uint8_t)(v >> 8);
                 line[x * 2 + 1] = (uint8_t)v;
             }
-            for (int x = 0; !deep && x < w; x++)
+            if (real) { /* added up as light, as 32-bit pictures are */
+                memcpy(shine, flat + at * 4, (size_t)w * 16);
+                fmt_light_rows(&light, shine, (size_t)w);
+                uint8_t *o = line;
+                for (int x = 0; x < w; x++) {
+                    const float a = shine[x * 4 + 3];
+                    o = put_float(o, c == 3 ? a : shine[x * 4 + c] * a + (1 - a));
+                }
+            }
+            for (int x = 0; bytes == 1 && x < w; x++)
                 line[x] = c == 3 ? s[x * 4 + 3]
                                  : (uint8_t)((s[x * 4 + c] * s[x * 4 + 3] + 255 * (255 - s[x * 4 + 3]) + 127) / 255);
-            const size_t k = pack_row(line, (size_t)w * (deep ? 2 : 1), 1, tmp);
+            if (real) {
+                ie_buf_append(&body, line, (size_t)w * 4);
+                continue;
+            }
+            const size_t k = pack_row(line, (size_t)w * (size_t)bytes, 1, tmp);
             w16(out, (unsigned)k);
             ie_buf_append(&body, tmp, k);
         }
@@ -1377,6 +1509,8 @@ bool psd_encode(const ie_doc *d, const uint8_t *flat, ie_buf *out, bool *whole) 
     ok = ok && !body.failed && !out->failed && out->len <= 0x7FFFFFFF;
     ie_buf_free(&body);
     free(line);
+    free(shine);
     free(tmp);
+    fmt_light_close(&light);
     return ok;
 }

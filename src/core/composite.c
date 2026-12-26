@@ -133,6 +133,25 @@ void ie_rgba_convert(ie_format to, void *dst, ie_format from, const void *src, s
         memcpy(dst, src, npix * ie_format_bpp(to));
         return;
     }
+    if (to == IE_FMT_RGBA32F) {
+        float *o = (float *)dst;
+        if (from == IE_FMT_RGBA16)
+            for (size_t i = 0; i < npix * 4; i++) o[i] = (float)((const uint16_t *)src)[i] / 65535.0f;
+        else
+            for (size_t i = 0; i < npix * 4; i++) o[i] = (float)((const uint8_t *)src)[i] / 255.0f;
+        return;
+    }
+    if (from == IE_FMT_RGBA32F) {
+        const float *s = (const float *)src, top = to == IE_FMT_RGBA16 ? 65535.0f : 255.0f;
+        for (size_t i = 0; i < npix * 4; i++) {
+            const float v = (s[i] > 0.0f ? (s[i] < 1.0f ? s[i] : 1.0f) : 0.0f) * top + 0.5f;
+            if (to == IE_FMT_RGBA16)
+                ((uint16_t *)dst)[i] = (uint16_t)v;
+            else
+                ((uint8_t *)dst)[i] = (uint8_t)v;
+        }
+        return;
+    }
     if (to == IE_FMT_RGBA16) {
         const uint8_t *s = (const uint8_t *)src;
         uint16_t *o = (uint16_t *)dst;
@@ -148,6 +167,23 @@ void ie_rgba16_dither(uint8_t *dst, const uint16_t *src, size_t npix, int x, int
     for (size_t i = 0; i < npix; i++, dst += 4, src += 4) {
         const uint32_t r = (uint32_t)(ie_noise(x + (int)i, y) * 257.0f); /* 0 to 256 */
         for (int c = 0; c < 4; c++) dst[c] = (uint8_t)((src[c] + r) / 257u);
+    }
+}
+
+void ie_rgba_dither(uint8_t *dst, ie_format from, const void *src, size_t npix, int x, int y) {
+    if (from == IE_FMT_RGBA16) {
+        ie_rgba16_dither(dst, (const uint16_t *)src, npix, x, y);
+        return;
+    }
+    if (from == IE_FMT_RGBA8) {
+        memcpy(dst, src, npix * 4);
+        return;
+    }
+    uint16_t fine[64 * 4];
+    for (size_t n; npix; npix -= n, x += (int)n, dst += n * 4, src = (const float *)src + n * 4) {
+        n = npix < 64 ? npix : 64;
+        ie_rgba_convert(IE_FMT_RGBA16, fine, from, src, n);
+        ie_rgba16_dither(dst, fine, n, x, y);
     }
 }
 
@@ -307,7 +343,24 @@ static float grain(uint32_t x, uint32_t y) {
     return (float)(h >> 8) / 16777216.0f;
 }
 
-void ie_composite_row(float *dst, const float *src, size_t npix, ie_blend mode, float opacity, bool encoded, int y) {
+/* Modes that work the same above white. */
+static bool unlimited(ie_blend mode) {
+    switch (mode) {
+    case IE_BLEND_MULTIPLY:
+    case IE_BLEND_DARKEN:
+    case IE_BLEND_LIGHTEN:
+    case IE_BLEND_DIFFERENCE:
+    case IE_BLEND_ADD:
+    case IE_BLEND_SUBTRACT:
+    case IE_BLEND_DARKER_COLOUR:
+    case IE_BLEND_LIGHTER_COLOUR: return true;
+    default: return false;
+    }
+}
+
+static void composite(float *dst, const float *src, size_t npix, ie_blend mode, float opacity, bool encoded, int y,
+                      bool hdr) {
+    const bool open = hdr && unlimited(mode);
     const bool whole = whole_colour(mode);
     for (size_t i = 0; i < npix; i++) {
         float *d = dst + i * 4;
@@ -323,19 +376,41 @@ void ie_composite_row(float *dst, const float *src, size_t npix, ie_blend mode, 
             d[3] = 1.0f;
             continue;
         } else {
-            float Cs[3], Cb[3], B[3];
+            float Cs[3], Cb[3], B[3], over[3] = { 0.0f, 0.0f, 0.0f };
             for (int c = 0; c < 3; c++) {
-                Cs[c] = clamp01(s[c] / s[3]);
-                Cb[c] = ab > 0.0f ? clamp01(d[c] / ab) : 0.0f;
+                Cs[c] = s[c] / s[3];
+                Cb[c] = ab > 0.0f ? d[c] / ab : 0.0f;
+                if (open) {
+                    Cs[c] = fmaxf(Cs[c], 0.0f);
+                    Cb[c] = fmaxf(Cb[c], 0.0f);
+                    continue;
+                }
+                if (hdr) over[c] = fmaxf(Cb[c] - 1.0f, 0.0f);
+                Cs[c] = clamp01(Cs[c]);
+                Cb[c] = clamp01(Cb[c]);
             }
-            if (whole)
+            if (open && mode == IE_BLEND_ADD)
+                for (int c = 0; c < 3; c++) B[c] = Cb[c] + Cs[c];
+            else if (open && mode == IE_BLEND_SUBTRACT)
+                for (int c = 0; c < 3; c++) B[c] = fmaxf(Cb[c] - Cs[c], 0.0f);
+            else if (whole)
                 blend_colour(mode, encoded, Cb, Cs, B);
             else
                 for (int c = 0; c < 3; c++) B[c] = blend_channel(mode, Cb[c], Cs[c]);
+            for (int c = 0; c < 3; c++) B[c] += over[c];
             for (int c = 0; c < 3; c++) d[c] = s[c] * opacity * (1.0f - ab) + d[c] * (1.0f - as) + as * ab * B[c];
         }
         d[3] = as + ab * (1.0f - as);
     }
+}
+
+void ie_composite_row(float *dst, const float *src, size_t npix, ie_blend mode, float opacity, bool encoded, int y) {
+    composite(dst, src, npix, mode, opacity, encoded, y, false);
+}
+
+void ie_composite_row_hdr(float *dst, const float *src, size_t npix, ie_blend mode, float opacity, bool encoded,
+                          int y) {
+    composite(dst, src, npix, mode, opacity, encoded, y, true);
 }
 
 void ie_composite_span(float *dst, const float *src, size_t npix, ie_blend mode, float opacity) {

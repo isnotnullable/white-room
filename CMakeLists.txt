@@ -65,6 +65,8 @@ add_library(ie_core STATIC
   src/core/ccitt.c
   src/core/dib.c
   src/core/gif.c
+  src/core/icc.c
+  src/core/hdr.c
   src/core/ljpeg.c
   src/core/pdf.c
   src/core/print.c
@@ -75,6 +77,7 @@ add_library(ie_core STATIC
   src/core/tiff.c
   src/core/webp.c
   src/core/wheel.c
+  src/core/manage.c
   src/core/material.c
   src/core/mesh.c
   src/core/mesh_io.c
@@ -85,6 +88,7 @@ add_library(ie_core STATIC
   src/core/export.c
   src/platform/dynlib.c
   src/platform/lock.c)
+target_sources(ie_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/icc_data.c) # by cmake/formats.cmake
 target_include_directories(ie_core PUBLIC include PRIVATE src/core)
 target_compile_options(ie_core PRIVATE ${IE_WARNINGS})
 
@@ -102,7 +106,7 @@ if(NOT MSVC)
   # Both rely on how processors shift by a whole word or more, and mask the result.
   set_source_files_properties(third_party/mikktspace/mikktspace.c third_party/ufbx/ufbx.c PROPERTIES COMPILE_OPTIONS "-fno-sanitize=shift")
 endif()
-target_link_libraries(ie_core PRIVATE ie_stb ie_webp ie_svg)
+target_link_libraries(ie_core PRIVATE ie_stb ie_webp ie_svg ie_lcms ie_exr)
 if(UNIX)
   target_link_libraries(ie_core PUBLIC m ${CMAKE_DL_LIBS})
 endif()
@@ -160,6 +164,18 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_deep_tests PRIVATE ie_core)
   target_compile_options(ie_deep_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME sixteen_bits COMMAND ie_deep_tests)
+  add_executable(ie_float_tests tests/test_float.c)
+  target_link_libraries(ie_float_tests PRIVATE ie_core)
+  target_compile_options(ie_float_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME thirty_two_bits COMMAND ie_float_tests)
+  add_executable(ie_colour_tests tests/test_colour.c)
+  target_link_libraries(ie_colour_tests PRIVATE ie_core)
+  target_compile_options(ie_colour_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME colour_profiles COMMAND ie_colour_tests)
+  add_executable(ie_colour_file_tests tests/test_colour_files.c)
+  target_link_libraries(ie_colour_file_tests PRIVATE ie_core)
+  target_compile_options(ie_colour_file_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME colour_in_files COMMAND ie_colour_file_tests)
   add_executable(ie_print_tests tests/test_print.c)
   target_link_libraries(ie_print_tests PRIVATE ie_core)
   target_compile_options(ie_print_tests PRIVATE ${IE_WARNINGS})
@@ -173,7 +189,7 @@ if(IE_BUILD_TESTS)
   target_compile_options(ie_effect_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME filters COMMAND ie_effect_tests)
   if(MINGW)                                # the SVG reader is C++
-    foreach(t ie_effect_tests ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_retouch_tests ie_format_tests ie_deep_tests ie_print_tests ie_wheel_tests ie_ai_tests)
+    foreach(t ie_effect_tests ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_retouch_tests ie_format_tests ie_deep_tests ie_float_tests ie_colour_tests ie_print_tests ie_wheel_tests ie_ai_tests)
       target_link_options(${t} PRIVATE -static)
     endforeach()
   endif()
@@ -260,7 +276,7 @@ if(IE_BUILD_APP)
       add_executable(whiteroom WIN32)
     endif()
     target_sources(whiteroom PRIVATE src/app/main.cpp src/app/files.c src/app/clipboard.c src/app/canvas.c src/app/gfx.c
-      src/app/colour_panel.cpp src/app/theme.cpp src/app/titlebar.cpp
+      src/app/colour_panel.cpp src/app/colour_ui.cpp src/app/theme.cpp src/app/titlebar.cpp
       src/app/edit_tools.cpp src/app/effects_ui.cpp src/app/effect_job.c src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
       src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c src/app/touch.c

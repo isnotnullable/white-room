@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "colour_panel.h"
 
+#include "colour_ui.h"
+
 #include <SDL3/SDL.h>
 
 #include "imgui.h"
@@ -226,6 +228,91 @@ static bool opacity_slider(const float c[3], float *v, float width) {
     return changed;
 }
 
+/* The colour in numbers. The button in front changes the kind of numbers. */
+static bool values(ColourPanel *p, float wide) {
+    enum { HSL, RGB, CMYK, LAB, MODES };
+    static const struct {
+        const char *name, *tip, *text[4];
+        float lo[4], hi[4];
+    } M[MODES] = {
+        { "HSL###mode",
+          "Hue, saturation, lightness. Click for red, green, blue",
+          { "H %.0f\xC2\xB0", "S %.0f%%", "L %.0f%%", NULL },
+          { 0, 0, 0, 0 },
+          { 360, 100, 100, 0 } },
+        { "RGB###mode",
+          "Red, green, blue. Click for printing inks",
+          { "R %.0f", "G %.0f", "B %.0f", NULL },
+          { 0, 0, 0, 0 },
+          { 255, 255, 255, 0 } },
+        { "CMYK###mode",
+          "Cyan, magenta, yellow and black ink in percent, for the paper of the soft proof\nor else coated paper in Europe. Click for Lab",
+          { "%.0f", "%.0f", "%.0f", "%.0f" },
+          { 0, 0, 0, 0 },
+          { 100, 100, 100, 100 } },
+        { "Lab###mode",
+          "Lightness, green to red, blue to yellow. Click for hue, saturation, lightness",
+          { "L %.0f", "a %.0f", "b %.0f", NULL },
+          { 0, -128, -128, 0 },
+          { 100, 127, 127, 0 } },
+    };
+    ie_wheel *w = &p->wheel;
+    const float em = ImGui::GetFontSize(), gap = ImGui::GetStyle().ItemInnerSpacing.x;
+    const float button = em * 3.0f;
+    if (ImGui::Button(M[p->mode].name, ImVec2(button, 0))) p->mode = (p->mode + 1) % MODES;
+    ImGui::SetItemTooltip("%s", M[p->mode].tip);
+    const int mode = p->mode, count = mode == CMYK ? 4 : 3;
+    const float field = (wide - button - gap * (float)count) / (float)count;
+    float v[4] = { 0, 0, 0, 0 };
+    if (mode == HSL) {
+        v[0] = w->hue;
+        v[1] = w->sat * 100;
+        v[2] = ie_wheel_light(w) * 100;
+    } else if (mode == RGB)
+        for (int i = 0; i < 3; i++) v[i] = SDL_roundf(w->rgb[i] * 255);
+    else {
+        const ie_profile_kind kind = mode == CMYK ? IE_PROFILE_CMYK : IE_PROFILE_LAB;
+        if (p->ink_mode != mode || p->ink_version != colour_ui_ink_version() ||
+            SDL_memcmp(p->ink_rgb, w->rgb, sizeof p->ink_rgb)) {
+            colour_ui_from_rgb(kind, w->rgb, p->ink);
+            SDL_memcpy(p->ink_rgb, w->rgb, sizeof p->ink_rgb);
+            p->ink_mode = mode;
+            p->ink_version = colour_ui_ink_version();
+        }
+        SDL_memcpy(v, p->ink, sizeof v);
+    }
+    bool changed = false;
+    for (int i = 0; i < count; i++) {
+        ImGui::SameLine(0, gap);
+        ImGui::SetNextItemWidth(field);
+        ImGui::PushID(i);
+        const float lo = M[mode].lo[i], hi = M[mode].hi[i];
+        if (ImGui::DragFloat("##value", &v[i], (hi - lo) / 300, lo, hi, M[mode].text[i],
+                             ImGuiSliderFlags_AlwaysClamp)) {
+            if (mode == HSL)
+                ie_wheel_set_hsl(w, v[0], v[1] / 100, v[2] / 100);
+            else if (mode == RGB) {
+                const float c[3] = { v[0] / 255, v[1] / 255, v[2] / 255 };
+                ie_wheel_sync(w, c);
+            } else {
+                float c[3];
+                colour_ui_to_rgb(mode == CMYK ? IE_PROFILE_CMYK : IE_PROFILE_LAB, v, c);
+                ie_wheel_sync(w, c);
+                SDL_memcpy(p->ink, v, sizeof v);
+                SDL_memcpy(p->ink_rgb, w->rgb, sizeof p->ink_rgb);
+            }
+            changed = true;
+        }
+        static const char *const INK[4] = { "Cyan", "Magenta", "Yellow", "Black" };
+        if (mode == CMYK)
+            ImGui::SetItemTooltip("%s. Drag, or double-click to type", INK[i]);
+        else
+            ImGui::SetItemTooltip("Drag, or double-click to type");
+        ImGui::PopID();
+    }
+    return changed;
+}
+
 void colour_panel_init(ColourPanel *p) {
     SDL_zerop(p);
     p->wheel.rgb[0] = -1; /* no colour yet: the first sync counts */
@@ -303,33 +390,7 @@ bool colour_panel(ColourPanel *p, float colour[3], float *opacity, bool opacity_
     ImGui::SetCursorPosY(SDL_max(row, ImGui::GetCursorPosY()));
 
     /* Exact values. */
-    const float mode = em * 2.6f, field = (wide - mode - gap * 3) / 3;
-    if (ImGui::Button(p->show_rgb ? "RGB###mode" : "HSL###mode", ImVec2(mode, 0))) p->show_rgb = !p->show_rgb;
-    ImGui::SetItemTooltip("%s", p->show_rgb ? "Red, green, blue. Click for hue, saturation, lightness"
-                                            : "Hue, saturation, lightness. Click for red, green, blue");
-    float v[3] = { w->hue, w->sat * 100, ie_wheel_light(w) * 100 };
-    static const char *const HSL[3] = { "H %.0f\xC2\xB0", "S %.0f%%", "L %.0f%%" }, *const RGB[3] = { "R %.0f",
-                                                                                                      "G %.0f",
-                                                                                                      "B %.0f" };
-    if (p->show_rgb)
-        for (int i = 0; i < 3; i++) v[i] = SDL_roundf(w->rgb[i] * 255);
-    for (int i = 0; i < 3; i++) {
-        ImGui::SameLine(0, gap);
-        ImGui::SetNextItemWidth(field);
-        ImGui::PushID(i);
-        const float top = p->show_rgb ? 255.0f : i == 0 ? 360.0f : 100.0f;
-        if (ImGui::DragFloat("##value", &v[i], top / 300, 0, top, p->show_rgb ? RGB[i] : HSL[i],
-                             ImGuiSliderFlags_AlwaysClamp)) {
-            if (p->show_rgb) {
-                const float c[3] = { v[0] / 255, v[1] / 255, v[2] / 255 };
-                ie_wheel_sync(w, c);
-            } else
-                ie_wheel_set_hsl(w, v[0], v[1] / 100, v[2] / 100);
-            changed = true;
-        }
-        ImGui::SetItemTooltip("Drag, or double-click to type");
-        ImGui::PopID();
-    }
+    changed |= values(p, wide);
 
     ImGui::BeginDisabled(!opacity_used);
     const float number = em * 3.4f;
