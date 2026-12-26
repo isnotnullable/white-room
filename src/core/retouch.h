@@ -8,13 +8,17 @@
 #include <math.h>
 
 /* One round stamp of the brush. */
-typedef struct dab { double x, y; float inner2, outer, outer2, band, peak; uint16_t top; } dab;
+typedef struct dab {
+    double x, y;
+    float inner2, outer, outer2, band, peak;
+    uint16_t top;
+} dab;
 
 /* 0..1 at the squared distance q from the centre. */
 static inline float dab_weight(const dab *b, float q) {
     if (q >= b->outer2) return 0.0f;
     if (q <= b->inner2) return b->peak;
-    const float k = (b->outer - sqrtf(q)) * b->band;                     /* 0 at the rim */
+    const float k = (b->outer - sqrtf(q)) * b->band; /* 0 at the rim */
     return k * k * (3.0f - 2.0f * k) * b->peak;
 }
 
@@ -23,15 +27,15 @@ static inline float dab_weight(const dab *b, float q) {
  * change; the stroke code blends it into the layer. A mask is worked on as
  * opaque grey RGBA8. */
 typedef struct retouch_host {
-    void      *user;
-    int        w, h;            /* canvas size, 0 = without limit */
-    bool       wrap;
-    ie_format  fmt;             /* of work and before */
+    void *user;
+    int w, h; /* canvas size, 0 = without limit */
+    bool wrap;
+    ie_format fmt; /* of work and before */
     ie_channel ch;
-    uint8_t       *(*work)(void *user, int64_t tx, int64_t ty);                     /* NULL = no memory */
-    const uint8_t *(*before)(void *user, int64_t tx, int64_t ty, uint8_t *buf);     /* NULL = empty */
+    uint8_t *(*work)(void *user, int64_t tx, int64_t ty);                       /* NULL = no memory */
+    const uint8_t *(*before)(void *user, int64_t tx, int64_t ty, uint8_t *buf); /* NULL = empty */
     /* Set in[] (a byte for each pixel) to what the stroke covers and may change. */
-    void           (*covered)(void *user, int64_t tx, int64_t ty, uint8_t *in);
+    void (*covered)(void *user, int64_t tx, int64_t ty, uint8_t *in);
 } retouch_host;
 
 /* Like paint_blend, for brushes with a mode. */
@@ -40,12 +44,12 @@ void retouch_blend(const paint_in *in, uint8_t *out, const uint8_t *base, int x0
 typedef struct smudge smudge;
 #define SMUDGE_MAX_SIZE 2048.0f
 smudge *smudge_new(float size, float strength);
-void    smudge_free(smudge *s);
+void smudge_free(smudge *s);
 /* Move the brush to b, whose centre is a pixel centre. */
-bool    smudge_dab(const retouch_host *h, smudge *s, const dab *b);
+bool smudge_dab(const retouch_host *h, smudge *s, const dab *b);
 
 /* Replace what the stroke covers inside [x0,x1) x [y0,y1). With `from` the new
  * pixels come from (dx, dy) away, otherwise from a place that is looked for. */
-bool    heal_area(const retouch_host *h, int x0, int y0, int x1, int y1, float size, bool from, int dx, int dy);
+bool heal_area(const retouch_host *h, int x0, int y0, int x1, int y1, float size, bool from, int dx, int dy);
 
 #endif

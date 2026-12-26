@@ -1,29 +1,29 @@
 /* SPDX-License-Identifier: MIT */
 #include "canvas.h"
 
-#define CACHE_SLOTS  1024              /* 256 MB of textures at most */
-#define FRAME_BUDGET_NS 10000000ull    /* compositing time per frame */
-#define MIN_ZOOM 0.01
-#define MAX_ZOOM 64.0
-#define NODE_LEVEL 1                   /* slots with this level hold nodes of an infinite document */
+#define CACHE_SLOTS     1024        /* 256 MB of textures at most */
+#define FRAME_BUDGET_NS 10000000ull /* compositing time per frame */
+#define MIN_ZOOM        0.01
+#define MAX_ZOOM        64.0
+#define NODE_LEVEL      1 /* slots with this level hold nodes of an infinite document */
 
 typedef struct slot {
     SDL_Texture *tex;
-    int          level, tx, ty;
-    uint32_t     version;     /* 0 = never filled */
-    bool         used, empty; /* empty: fully transparent, nothing to draw */
-    uint64_t     frame;
+    int level, tx, ty;
+    uint32_t version; /* 0 = never filled */
+    bool used, empty; /* empty: fully transparent, nothing to draw */
+    uint64_t frame;
 } slot;
 
 struct canvas {
     SDL_Renderer *r;
-    SDL_Texture  *checker;
-    SDL_FRect     area;
-    double        zoom, ox, oy;    /* screen = o + doc * zoom, relative to area */
-    slot          slots[CACHE_SLOTS];
-    int           hash[CACHE_SLOTS * 2];   /* slot + 1, open addressing, rebuilt on eviction */
-    uint64_t      frame;
-    uint8_t       upload[IE_TILE_PIXELS * 4], node[IE_TILE_PIXELS * 4];
+    SDL_Texture *checker;
+    SDL_FRect area;
+    double zoom, ox, oy; /* screen = o + doc * zoom, relative to area */
+    slot slots[CACHE_SLOTS];
+    int hash[CACHE_SLOTS * 2]; /* slot + 1, open addressing, rebuilt on eviction */
+    uint64_t frame;
+    uint8_t upload[IE_TILE_PIXELS * 4], node[IE_TILE_PIXELS * 4];
 };
 
 static void make_checker(canvas *c) {
@@ -64,7 +64,8 @@ void canvas_rebuild(canvas *c, SDL_Renderer *r) {
 
 void canvas_free(canvas *c) {
     if (!c) return;
-    for (int i = 0; i < CACHE_SLOTS; i++) if (c->slots[i].tex) SDL_DestroyTexture(c->slots[i].tex);
+    for (int i = 0; i < CACHE_SLOTS; i++)
+        if (c->slots[i].tex) SDL_DestroyTexture(c->slots[i].tex);
     if (c->checker) SDL_DestroyTexture(c->checker);
     SDL_free(c);
 }
@@ -74,14 +75,23 @@ static bool endless(const ie_doc *d) { return ie_doc_mode(d) == IE_CANVAS_INFINI
 double canvas_zoom(const canvas *c, const ie_doc *d) { return endless(d) ? ie_doc_view(d)->zoom : c->zoom; }
 
 void canvas_zoom_text(const canvas *c, const ie_doc *d, char *out, size_t cap) {
-    if (!endless(d)) { SDL_snprintf(out, cap, "%.0f%%", c->zoom * 100.0); return; }
+    if (!endless(d)) {
+        SDL_snprintf(out, cap, "%.0f%%", c->zoom * 100.0);
+        return;
+    }
     const int level = ie_doc_view_level(d);
     const double z = ie_doc_view(d)->zoom;
-    if (level >= -6 && level <= 13) { SDL_snprintf(out, cap, "%.*f%%", level < 0 ? 1 : 0, z * SDL_pow(2.0, level) * 100.0); return; }
+    if (level >= -6 && level <= 13) {
+        SDL_snprintf(out, cap, "%.*f%%", level < 0 ? 1 : 0, z * SDL_pow(2.0, level) * 100.0);
+        return;
+    }
     /* Far past what a double can hold, so work with the exponent. */
     const double e = level * 0.30102999566398120 + SDL_log10(z), whole = SDL_floor(e);
     double m = SDL_pow(10.0, e - whole), x = whole;
-    if (m >= 9.95) { m = 1.0; x += 1.0; }
+    if (m >= 9.95) {
+        m = 1.0;
+        x += 1.0;
+    }
     SDL_snprintf(out, cap, "%.1f x 10^%.0f", m, x);
 }
 
@@ -92,7 +102,7 @@ canvas_place canvas_get_place(const canvas *c) {
 
 void canvas_set_place(canvas *c, const canvas_place *p) {
     c->zoom = p->zoom;
-    c->ox = p->ox + (c->area.w - p->w) * 0.5;      /* the window may have another size by now */
+    c->ox = p->ox + (c->area.w - p->w) * 0.5; /* the window may have another size by now */
     c->oy = p->oy + (c->area.h - p->h) * 0.5;
 }
 
@@ -124,17 +134,20 @@ static void keep_visible(canvas *c, const ie_doc *d) {
 
 static double limit_zoom(const ie_doc *d, double z) {
     double lo = MIN_ZOOM;
-    if (ie_doc_mode(d) == IE_CANVAS_WRAP)      /* a sane number of repeats on screen */
+    if (ie_doc_mode(d) == IE_CANVAS_WRAP) /* a sane number of repeats on screen */
         lo = SDL_clamp(32.0 / SDL_sqrt((double)ie_doc_width(d) * ie_doc_height(d)), MIN_ZOOM, MAX_ZOOM);
     return SDL_clamp(z, lo, MAX_ZOOM);
 }
 
 void canvas_fit(canvas *c, ie_doc *d) {
-    if (endless(d)) { if (!ie_view_fit(d)) ie_view_home(d); return; }
+    if (endless(d)) {
+        if (!ie_view_fit(d)) ie_view_home(d);
+        return;
+    }
     const double w = ie_doc_width(d), h = ie_doc_height(d);
     double z = SDL_min((c->area.w - 40.0) / w, (c->area.h - 40.0) / h);
-    if (ie_doc_mode(d) == IE_CANVAS_WRAP) z *= 0.5;     /* the seams are the point: show the neighbours */
-    if (z > 1.0) z = SDL_min(SDL_floor(z), 8.0);        /* small images: whole steps */
+    if (ie_doc_mode(d) == IE_CANVAS_WRAP) z *= 0.5; /* the seams are the point: show the neighbours */
+    if (z > 1.0) z = SDL_min(SDL_floor(z), 8.0);    /* small images: whole steps */
     c->zoom = limit_zoom(d, z);
     c->ox = SDL_round((c->area.w - w * c->zoom) * 0.5);
     c->oy = SDL_round((c->area.h - h * c->zoom) * 0.5);
@@ -162,17 +175,24 @@ static void set_zoom(canvas *c, const ie_doc *d, double zoom, float px, float py
 }
 
 void canvas_zoom_by(canvas *c, ie_doc *d, double factor, float px, float py) {
-    if (endless(d)) ie_view_zoom(d, factor, px - c->area.x, py - c->area.y);
-    else set_zoom(c, d, c->zoom * factor, px, py);
+    if (endless(d))
+        ie_view_zoom(d, factor, px - c->area.x, py - c->area.y);
+    else
+        set_zoom(c, d, c->zoom * factor, px, py);
 }
 
 void canvas_actual_size(canvas *c, ie_doc *d) {
-    if (endless(d)) ie_view_actual_size(d);
-    else set_zoom(c, d, 1.0, c->area.x + c->area.w * 0.5f, c->area.y + c->area.h * 0.5f);
+    if (endless(d))
+        ie_view_actual_size(d);
+    else
+        set_zoom(c, d, 1.0, c->area.x + c->area.w * 0.5f, c->area.y + c->area.h * 0.5f);
 }
 
 void canvas_pan(canvas *c, ie_doc *d, float dx, float dy) {
-    if (endless(d)) { ie_view_pan(d, dx, dy); return; }
+    if (endless(d)) {
+        ie_view_pan(d, dx, dy);
+        return;
+    }
     c->ox += dx;
     c->oy += dy;
     keep_visible(c, d);
@@ -205,13 +225,19 @@ static slot *find(canvas *c, int level, int tx, int ty, bool create) {
     if (!create) return NULL;
     int pick = -1;
     for (int i = 0; i < CACHE_SLOTS; i++) {
-        if (!c->slots[i].used) { pick = i; break; }
+        if (!c->slots[i].used) {
+            pick = i;
+            break;
+        }
         if (c->slots[i].frame != c->frame && (pick < 0 || c->slots[i].frame < c->slots[pick].frame)) pick = i;
     }
     if (pick < 0) return NULL;
     slot *s = &c->slots[pick];
-    s->used = true; s->empty = true;
-    s->level = level; s->tx = tx; s->ty = ty;
+    s->used = true;
+    s->empty = true;
+    s->level = level;
+    s->tx = tx;
+    s->ty = ty;
     s->version = 0;
     rehash(c);
     return s;
@@ -223,14 +249,18 @@ static bool fill(canvas *c, slot *s, const uint8_t *px) {
     if (!px) return true;
     if (!s->tex) {
         s->tex = SDL_CreateTexture(c->r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, IE_TILE_SIZE, IE_TILE_SIZE);
-        if (!s->tex) { s->empty = true; return false; }
+        if (!s->tex) {
+            s->empty = true;
+            return false;
+        }
         SDL_SetTextureBlendMode(s->tex, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
     }
     for (int i = 0; i < IE_TILE_PIXELS; i++) {
         const uint8_t *p = px + i * 4;
         uint8_t *o = c->upload + i * 4;
         const unsigned a = p[3];
-        if (a == 255) SDL_memcpy(o, p, 4);
+        if (a == 255)
+            SDL_memcpy(o, p, 4);
         else {
             o[0] = (uint8_t)((p[0] * a + 127) / 255);
             o[1] = (uint8_t)((p[1] * a + 127) / 255);
@@ -295,7 +325,8 @@ static bool draw_endless(canvas *c, ie_doc *d) {
     if (paper[3]) {
         SDL_SetRenderDrawColor(c->r, paper[0], paper[1], paper[2], 255);
         SDL_RenderFillRect(c->r, &c->area);
-    } else if (c->checker) SDL_RenderTextureTiled(c->r, c->checker, NULL, 1.0f, &c->area);
+    } else if (c->checker)
+        SDL_RenderTextureTiled(c->r, c->checker, NULL, 1.0f, &c->area);
     const int tx0 = (int)SDL_floor(v.x / IE_TILE_SIZE), ty0 = (int)SDL_floor(v.y / IE_TILE_SIZE);
     const int tx1 = (int)SDL_ceil((v.x + c->area.w / v.zoom) / IE_TILE_SIZE);
     const int ty1 = (int)SDL_ceil((v.y + c->area.h / v.zoom) / IE_TILE_SIZE);
@@ -314,7 +345,10 @@ static bool draw_endless(canvas *c, ie_doc *d) {
             const SDL_FRect dst = { px0, py0, px1 - px0, py1 - py0 };
             if (!refresh(c, d, s, deadline)) {
                 pending = true;
-                if (!s->version) { draw_stand_in(c, d, n, &dst); continue; }
+                if (!s->version) {
+                    draw_stand_in(c, d, n, &dst);
+                    continue;
+                }
             }
             if (!s->empty) draw_tile(c, s, NULL, &dst, v.zoom == 1.0 ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
         }
@@ -335,8 +369,11 @@ static bool draw_copy(canvas *c, ie_doc *d, double left, double top, uint64_t de
 
     /* The coarsest level that still has a pixel for every screen pixel. */
     int level = 0;
-    double span = IE_TILE_SIZE;                   /* document pixels per tile */
-    while (level > ie_doc_min_level(d) && c->zoom * (span / IE_TILE_SIZE) * 2.0 <= 1.0) { level--; span *= 2.0; }
+    double span = IE_TILE_SIZE; /* document pixels per tile */
+    while (level > ie_doc_min_level(d) && c->zoom * (span / IE_TILE_SIZE) * 2.0 <= 1.0) {
+        level--;
+        span *= 2.0;
+    }
 
     const int tx0 = (int)SDL_floor(SDL_max((sx0 - left) / c->zoom, 0.0) / span);
     const int ty0 = (int)SDL_floor(SDL_max((sy0 - top) / c->zoom, 0.0) / span);
@@ -347,7 +384,7 @@ static bool draw_copy(canvas *c, ie_doc *d, double left, double top, uint64_t de
     for (int ty = ty0; ty < ty1; ty++) {
         for (int tx = tx0; tx < tx1; tx++) {
             slot *s = find(c, level, tx, ty, true);
-            if (!s) continue;                            /* more tiles than slots */
+            if (!s) continue; /* more tiles than slots */
             s->frame = c->frame;
             if (!refresh(c, d, s, deadline)) pending = true;
             if (s->empty) continue;
@@ -356,7 +393,8 @@ static bool draw_copy(canvas *c, ie_doc *d, double left, double top, uint64_t de
             const double x1 = SDL_min(x0 + span, (double)dw), y1 = SDL_min(y0 + span, (double)dh);
             const double px0 = SDL_round(left + x0 * c->zoom), py0 = SDL_round(top + y0 * c->zoom);
             const double px1 = SDL_round(left + x1 * c->zoom), py1 = SDL_round(top + y1 * c->zoom);
-            const SDL_FRect src = { 0, 0, (float)((x1 - x0) * IE_TILE_SIZE / span), (float)((y1 - y0) * IE_TILE_SIZE / span) };
+            const SDL_FRect src = { 0, 0, (float)((x1 - x0) * IE_TILE_SIZE / span),
+                                    (float)((y1 - y0) * IE_TILE_SIZE / span) };
             const SDL_FRect dst = { (float)px0, (float)py0, (float)(px1 - px0), (float)(py1 - py0) };
             draw_tile(c, s, &src, &dst, mode);
         }
@@ -392,9 +430,9 @@ bool canvas_draw(canvas *c, ie_doc *d) {
     bool pending;
     switch (ie_doc_mode(d)) {
     case IE_CANVAS_INFINITE: pending = draw_endless(c, d); break;
-    case IE_CANVAS_WRAP:     pending = draw_repeats(c, d, deadline); break;
+    case IE_CANVAS_WRAP: pending = draw_repeats(c, d, deadline); break;
     case IE_CANVAS_BOUNDED:
-    default:                 pending = draw_copy(c, d, c->area.x + c->ox, c->area.y + c->oy, deadline); break;
+    default: pending = draw_copy(c, d, c->area.x + c->ox, c->area.y + c->oy, deadline); break;
     }
     SDL_SetRenderClipRect(c->r, NULL);
     return pending;

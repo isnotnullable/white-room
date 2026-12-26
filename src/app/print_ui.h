@@ -5,7 +5,7 @@
 #include "ie/ie_doc.h"
 
 /* The paper that is usual where the user lives, see ie_paper_at. */
-int  paper_usual(void);
+int paper_usual(void);
 /* "A4 (210 x 297 mm)" */
 void paper_label(int paper, char *out, size_t cap);
 /* "210 x 297 mm (8.27 x 11.69 in)" */

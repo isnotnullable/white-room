@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "theme.h"
-#include "imgui_internal.h"     /* FindRenderedTextEnd, GetCurrentWindow */
+#include "imgui_internal.h" /* FindRenderedTextEnd, GetCurrentWindow */
 
 #include <SDL3/SDL_stdinc.h>
 
@@ -8,7 +8,9 @@
 static const ImU32 BACKDROP = IM_COL32(19, 21, 24, 255), CANVAS = IM_COL32(32, 34, 39, 255);
 static const ImVec4 ACCENT(0.22f, 0.78f, 0.86f, 1), ON_ACCENT(0.03f, 0.09f, 0.11f, 1);
 
-static ImVec4 grey(int r, int g, int b, float a = 1) { return ImVec4((float)r / 255, (float)g / 255, (float)b / 255, a); }
+static ImVec4 grey(int r, int g, int b, float a = 1) {
+    return ImVec4((float)r / 255, (float)g / 255, (float)b / 255, a);
+}
 static ImVec4 accent(float a) { return ImVec4(ACCENT.x, ACCENT.y, ACCENT.z, a); }
 
 void theme_apply(ImGuiStyle *st) {
@@ -93,7 +95,8 @@ ImU32 theme_canvas(void) { return CANVAS; }
 
 void theme_push_choice(bool on) {
     const ImGuiStyle &st = ImGui::GetStyle();
-    const ImVec4 text = on ? ON_ACCENT : st.Colors[ImGuiCol_Text], hover = on ? ACCENT : st.Colors[ImGuiCol_ButtonHovered];
+    const ImVec4 text = on ? ON_ACCENT : st.Colors[ImGuiCol_Text],
+                 hover = on ? ACCENT : st.Colors[ImGuiCol_ButtonHovered];
     ImGui::PushStyleColor(ImGuiCol_Button, on ? ACCENT : ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
     ImGui::PushStyleColor(ImGuiCol_Text, text);
@@ -118,9 +121,10 @@ bool theme_segments(const char *label, const char *const *names, int count, int 
     for (int i = 0; i < count; i++) text += ImGui::CalcTextSize(names[i]).x;
     float w = width > 0 ? width : text + (float)count * st.FramePadding.x * 2.4f + edge * 2;
     w = SDL_max(SDL_min(w, room), (float)count * 4 + edge * 2);
-    const float pad = (w - edge * 2 - text) / (float)count;     /* below 0 when names get cut off */
+    const float pad = (w - edge * 2 - text) / (float)count; /* below 0 when names get cut off */
     const ImVec2 o = ImGui::GetCursorScreenPos();
-    ImGui::GetWindowDrawList()->AddRectFilled(o, ImVec2(o.x + w, o.y + h + edge * 2), ImGui::GetColorU32(ImGuiCol_FrameBg), h);
+    ImGui::GetWindowDrawList()->AddRectFilled(o, ImVec2(o.x + w, o.y + h + edge * 2),
+                                              ImGui::GetColorU32(ImGuiCol_FrameBg), h);
     const int before = *chosen;
     ImGui::BeginGroup();
     ImGui::PushID(label);
@@ -152,7 +156,7 @@ bool theme_segments(const char *label, const char *const *names, int count, int 
 void theme_round_corners(ImDrawList *dl, ImVec2 a, ImVec2 b) {
     const float r = SDL_min(ImGui::GetStyle().WindowRounding, SDL_min(b.x - a.x, b.y - a.y) * 0.5f);
     if (r < 1) return;
-    for (int i = 0; i < 4; i++) {         /* from the top left */
+    for (int i = 0; i < 4; i++) { /* from the top left */
         const bool right = i == 1 || i == 2, low = i >= 2;
         const ImVec2 corner(right ? b.x : a.x, low ? b.y : a.y);
         const ImVec2 mid(corner.x + (right ? -r : r), corner.y + (low ? -r : r));

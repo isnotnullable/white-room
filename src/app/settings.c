@@ -12,22 +12,25 @@ typedef enum { BOOL, INT, TEXT } kind;
 /* Names in the file. Do not change existing ones. */
 static const struct {
     const char *key;
-    kind        type;
-    size_t      at;
-    int         usual, lo, hi;     /* TEXT: hi = size of the field */
+    kind type;
+    size_t at;
+    int usual, lo, hi; /* TEXT: hi = size of the field */
 } ROWS[] = {
 #define AT(f) offsetof(app_settings, f)
-    { "autosave",           BOOL, AT(autosave),           1, 0, 1 },
-    { "autosave.minutes",   INT,  AT(autosave_minutes),   2, 1, 60 },
-    { "autosave.file",      BOOL, AT(autosave_file),      0, 0, 1 },
-    { "autosave.keep_days", INT,  AT(autosave_keep_days), 30, 0, 3650 },
-    { "autosave.folder",    TEXT, AT(autosave_folder),    0, 0, sizeof(((app_settings *)0)->autosave_folder) },
+    { "autosave", BOOL, AT(autosave), 1, 0, 1 },
+    { "autosave.minutes", INT, AT(autosave_minutes), 2, 1, 60 },
+    { "autosave.file", BOOL, AT(autosave_file), 0, 0, 1 },
+    { "autosave.keep_days", INT, AT(autosave_keep_days), 30, 0, 3650 },
+    { "autosave.folder", TEXT, AT(autosave_folder), 0, 0, sizeof(((app_settings *)0)->autosave_folder) },
     { "clipboard.other_programs", BOOL, AT(clipboard_share), 1, 0, 1 },
-    { "new.bits",           INT,  AT(new_bits),           8, 8, 16 },
+    { "new.bits", INT, AT(new_bits), 8, 8, 16 },
 #undef AT
 };
 
-static struct { app_settings now; char path[1200]; } g;
+static struct {
+    app_settings now;
+    char path[1200];
+} g;
 
 app_settings *settings(void) { return &g.now; }
 
@@ -36,8 +39,10 @@ static void *field(size_t i) { return (char *)&g.now + ROWS[i].at; }
 void settings_reset(void) {
     SDL_zero(g.now);
     for (size_t i = 0; i < SDL_arraysize(ROWS); i++) {
-        if (ROWS[i].type == BOOL) *(bool *)field(i) = ROWS[i].usual != 0;
-        else if (ROWS[i].type == INT) *(int *)field(i) = ROWS[i].usual;
+        if (ROWS[i].type == BOOL)
+            *(bool *)field(i) = ROWS[i].usual != 0;
+        else if (ROWS[i].type == INT)
+            *(int *)field(i) = ROWS[i].usual;
     }
 }
 
@@ -57,8 +62,10 @@ void settings_open(const char *folder) {
     for (size_t i = 0; i < SDL_arraysize(ROWS); i++) {
         yyjson_val *v = yyjson_obj_get(root, ROWS[i].key);
         if (ROWS[i].type == BOOL && yyjson_is_bool(v)) *(bool *)field(i) = yyjson_get_bool(v);
-        if (ROWS[i].type == INT && yyjson_is_num(v)) *(int *)field(i) = (int)SDL_clamp(yyjson_get_num(v), (double)ROWS[i].lo, (double)ROWS[i].hi);
-        if (ROWS[i].type == TEXT && yyjson_is_str(v) && yyjson_get_len(v) < (size_t)ROWS[i].hi) SDL_strlcpy((char *)field(i), yyjson_get_str(v), (size_t)ROWS[i].hi);
+        if (ROWS[i].type == INT && yyjson_is_num(v))
+            *(int *)field(i) = (int)SDL_clamp(yyjson_get_num(v), (double)ROWS[i].lo, (double)ROWS[i].hi);
+        if (ROWS[i].type == TEXT && yyjson_is_str(v) && yyjson_get_len(v) < (size_t)ROWS[i].hi)
+            SDL_strlcpy((char *)field(i), yyjson_get_str(v), (size_t)ROWS[i].hi);
     }
     yyjson_doc_free(d);
 }
@@ -66,14 +73,16 @@ void settings_open(const char *folder) {
 bool settings_save(void) {
     if (!g.path[0]) return false;
     yyjson_doc *old = read_file();
-    yyjson_mut_doc *d = old && yyjson_is_obj(yyjson_doc_get_root(old)) ? yyjson_doc_mut_copy(old, NULL) : yyjson_mut_doc_new(NULL);
+    yyjson_mut_doc *d = old && yyjson_is_obj(yyjson_doc_get_root(old)) ? yyjson_doc_mut_copy(old, NULL)
+                                                                       : yyjson_mut_doc_new(NULL);
     yyjson_doc_free(old);
     if (!d) return false;
     yyjson_mut_val *root = yyjson_mut_doc_get_root(d);
     if (!root) yyjson_mut_doc_set_root(d, root = yyjson_mut_obj(d));
     for (size_t i = 0; i < SDL_arraysize(ROWS); i++) {
-        yyjson_mut_val *v = ROWS[i].type == BOOL ? yyjson_mut_bool(d, *(bool *)field(i)) :
-                            ROWS[i].type == INT ? yyjson_mut_int(d, *(int *)field(i)) : yyjson_mut_str(d, (const char *)field(i));
+        yyjson_mut_val *v = ROWS[i].type == BOOL  ? yyjson_mut_bool(d, *(bool *)field(i))
+                            : ROWS[i].type == INT ? yyjson_mut_int(d, *(int *)field(i))
+                                                  : yyjson_mut_str(d, (const char *)field(i));
         yyjson_mut_obj_put(root, yyjson_mut_str(d, ROWS[i].key), v);
     }
     size_t n = 0;

@@ -12,15 +12,15 @@ extern "C" {
  * chooses the printer and the copies and may change the paper. Elsewhere the
  * page goes to CUPS as a PDF file, through its lp command. */
 typedef struct print_job {
-    ie_image       im;          /* opaque; print_run frees it, as early as it can */
-    double         dpi;         /* 0 = not known */
-    const char    *title;
-    int            paper;       /* see ie_paper_at */
-    bool           landscape;
+    ie_image im; /* opaque; print_run frees it, as early as it can */
+    double dpi;  /* 0 = not known */
+    const char *title;
+    int paper; /* see ie_paper_at */
+    bool landscape;
     ie_print_setup setup;
-    bool           hard;        /* keep pixels as sharp squares */
-    const char    *printer;     /* CUPS only, like the copies */
-    int            copies;
+    bool hard;           /* keep pixels as sharp squares */
+    const char *printer; /* CUPS only, like the copies */
+    int copies;
 } print_job;
 
 typedef enum print_result { PRINT_SENT, PRINT_CANCELLED, PRINT_FAILED } print_result;
@@ -32,7 +32,7 @@ print_result print_run(SDL_Window *win, print_job *job, char *note, size_t cap);
 bool print_has_dialog(void);
 /* Names of the printers, one after another, each ended by a NUL. Returns how
  * many; *first is the default one. */
-int  print_list(char *names, size_t cap, int *first);
+int print_list(char *names, size_t cap, int *first);
 
 #ifdef __cplusplus
 }

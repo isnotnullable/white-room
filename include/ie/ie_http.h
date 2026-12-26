@@ -2,7 +2,7 @@
 #ifndef IE_HTTP_H
 #define IE_HTTP_H
 
-#include "ie_io.h"      /* ie_buf */
+#include "ie_io.h" /* ie_buf */
 
 #ifdef __cplusplus
 extern "C" {
@@ -12,17 +12,17 @@ extern "C" {
  * installed libcurl elsewhere, loaded when first used. Certificates are
  * always checked. */
 typedef struct ie_http_request {
-    const char        *method;          /* "GET", "POST", "DELETE" */
-    const char        *url;             /* http:// or https:// */
-    const char *const *headers;         /* "Name: value" */
-    int                header_count;
-    const void        *body;
-    size_t             body_len;
-    int                timeout_s;       /* whole request; 0 = 600 */
-    bool               follow;          /* follow redirects; never set it when sending a key */
+    const char *method;         /* "GET", "POST", "DELETE" */
+    const char *url;            /* http:// or https:// */
+    const char *const *headers; /* "Name: value" */
+    int header_count;
+    const void *body;
+    size_t body_len;
+    int timeout_s; /* whole request; 0 = 600 */
+    bool follow;   /* follow redirects; never set it when sending a key */
     /* Takes the content instead of the buffer. Return false to stop. */
-    bool             (*sink)(const void *data, size_t n, void *user);
-    void              *user;
+    bool (*sink)(const void *data, size_t n, void *user);
+    void *user;
 } ie_http_request;
 
 /* True when the server answered at all, whatever the status. */
@@ -31,8 +31,9 @@ bool ie_http_send(const ie_http_request *r, int *status, ie_buf *content, char *
 /* Phone builds only. The system's network code sits behind a language that
  * this library does not speak, so the app hands in a function. `take` is given
  * the content piece by piece and returns false to stop. */
-typedef bool (*ie_http_backend)(const ie_http_request *r, int *status, bool (*take)(const void *data, size_t n, void *user), void *user,
-                                char *err, size_t errlen);
+typedef bool (*ie_http_backend)(const ie_http_request *r, int *status,
+                                bool (*take)(const void *data, size_t n, void *user), void *user, char *err,
+                                size_t errlen);
 void ie_http_set_backend(ie_http_backend send, void (*stop)(void));
 /* Cut off the model request that is under way. Downloads go on. */
 void ie_http_stop(void);

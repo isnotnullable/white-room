@@ -12,7 +12,8 @@ void phone_files_init(SDL_Window *win);
  * (SDL_free it), or NULL when cancelled. */
 void phone_files_open(Uint32 event);
 /* `name` is the suggested file name. The extensions go with the filters. */
-void phone_files_save(Uint32 event, const char *name, const SDL_DialogFileFilter *types, const char *const *ext, int count);
+void phone_files_save(Uint32 event, const char *name, const SDL_DialogFileFilter *types, const char *const *ext,
+                      int count);
 
 /* Build the windows. Call every frame. */
 void phone_files_frame(void);

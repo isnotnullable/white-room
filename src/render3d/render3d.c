@@ -4,11 +4,12 @@
 #include "ie/ie_composite.h"
 
 #define MAX_TEXTURE 8192
-#define MAX_LEVELS 14              /* 8192 down to 1 */
-#define PIECE 1024                 /* image shaders run in squares of this size, so
+#define MAX_LEVELS  14 /* 8192 down to 1 */
+#define PIECE                                                                                                          \
+    1024 /* image shaders run in squares of this size, so
                                     * that a slow one cannot block the GPU for long */
 
-typedef struct frame_constants {   /* IeFrame in shaders/before.hlsl */
+typedef struct frame_constants { /* IeFrame in shaders/before.hlsl */
     float view_projection[16];
     float camera[3], time;
     float light[3], light_strength;
@@ -20,32 +21,45 @@ typedef struct frame_constants {   /* IeFrame in shaders/before.hlsl */
 } frame_constants;
 
 /* small[k] is the texture at half the size of the level before, for k from 1. */
-typedef struct channel_texture { SDL_GPUTexture *tex; int w, h, levels; bool has; uint8_t *small[MAX_LEVELS]; } channel_texture;
+typedef struct channel_texture {
+    SDL_GPUTexture *tex;
+    int w, h, levels;
+    bool has;
+    uint8_t *small[MAX_LEVELS];
+} channel_texture;
 
 struct r3d {
-    SDL_GPUDevice       *dev;
-    SDL_GPUShaderFormat  format;
+    SDL_GPUDevice *dev;
+    SDL_GPUShaderFormat format;
     SDL_GPUTextureFormat depth_format;
-    SDL_GPUSampleCount   samples;
-    SDL_GPUSampler      *sampler, *point;
-    channel_texture      ch[IE_CH_COUNT];
-    SDL_GPUBuffer       *vb, *ib;
-    ie_mesh_part        *parts;
-    uint32_t             part_count;
-    SDL_GPUTexture      *colour, *resolved, *depth;
-    int                  w, h;
+    SDL_GPUSampleCount samples;
+    SDL_GPUSampler *sampler, *point;
+    channel_texture ch[IE_CH_COUNT];
+    SDL_GPUBuffer *vb, *ib;
+    ie_mesh_part *parts;
+    uint32_t part_count;
+    SDL_GPUTexture *colour, *resolved, *depth;
+    int w, h;
     SDL_GPUTransferBuffer *down;
-    Uint32               down_size;
-    bool                 lost;
+    Uint32 down_size;
+    bool lost;
 };
 
-struct r3d_code { sc_blob vs, fs; ie_shader_kind kind; };
-struct r3d_program { SDL_GPUGraphicsPipeline *fill, *lines; ie_shader_kind kind; };
+struct r3d_code {
+    sc_blob vs, fs;
+    ie_shader_kind kind;
+};
+struct r3d_program {
+    SDL_GPUGraphicsPipeline *fill, *lines;
+    ie_shader_kind kind;
+};
 
 static bool fail(r3d *r) {
     /* Direct3D and Vulkan report a dead device on the next call. */
     const char *e = SDL_GetError();
-    if (SDL_strcasestr(e, "device") && (SDL_strcasestr(e, "lost") || SDL_strcasestr(e, "removed") || SDL_strcasestr(e, "hung"))) r->lost = true;
+    if (SDL_strcasestr(e, "device") &&
+        (SDL_strcasestr(e, "lost") || SDL_strcasestr(e, "removed") || SDL_strcasestr(e, "hung")))
+        r->lost = true;
     SDL_Log("3D: %s", e);
     return false;
 }
@@ -55,7 +69,9 @@ static bool fail(r3d *r) {
 static bool make_default(r3d *r, ie_channel c) {
     uint8_t v[4];
     ie_channel_default(c, v);
-    if (c == IE_CH_COLOUR) { v[0] = v[1] = v[2] = 200; }
+    if (c == IE_CH_COLOUR) {
+        v[0] = v[1] = v[2] = 200;
+    }
     if (!r3d_set_channel(r, c, v, 1, 1, NULL)) return false;
     r->ch[c].has = false;
     return true;
@@ -67,7 +83,8 @@ static SDL_GPUDevice *make_device(SDL_GPUShaderFormat can, bool anisotropy) {
     const SDL_PropertiesID p = SDL_CreateProperties();
     if (!p) return NULL;
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, false);
-    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, (can & SDL_GPU_SHADERFORMAT_SPIRV) != 0);
+    SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN,
+                           (can & SDL_GPU_SHADERFORMAT_SPIRV) != 0);
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_DXBC_BOOLEAN, (can & SDL_GPU_SHADERFORMAT_DXBC) != 0);
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, (can & SDL_GPU_SHADERFORMAT_MSL) != 0);
     SDL_SetBooleanProperty(p, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
@@ -84,11 +101,17 @@ static SDL_GPUDevice *make_device(SDL_GPUShaderFormat can, bool anisotropy) {
 r3d *r3d_new(char *err, size_t errlen) {
     const SDL_GPUShaderFormat can = sc_formats();
     r3d *r = (r3d *)SDL_calloc(1, sizeof *r);
-    if (!r) { SDL_strlcpy(err, "Out of memory.", errlen); return NULL; }
-    bool sharp = true;                 /* anisotropic filtering: some phones and old cards lack it */
+    if (!r) {
+        SDL_strlcpy(err, "Out of memory.", errlen);
+        return NULL;
+    }
+    bool sharp = true; /* anisotropic filtering: some phones and old cards lack it */
     r->dev = make_device(can, true);
-    if (!r->dev) { sharp = false; r->dev = make_device(can, false); }
-    if (!r->dev && SDL_GetHint(SDL_HINT_GPU_DRIVER)) {      /* the 2D view's driver may not do for 3D */
+    if (!r->dev) {
+        sharp = false;
+        r->dev = make_device(can, false);
+    }
+    if (!r->dev && SDL_GetHint(SDL_HINT_GPU_DRIVER)) { /* the 2D view's driver may not do for 3D */
         SDL_ResetHint(SDL_HINT_GPU_DRIVER);
         sharp = true;
         r->dev = make_device(can, true);
@@ -106,12 +129,18 @@ r3d *r3d_new(char *err, size_t errlen) {
         return NULL;
     }
     r->format = SDL_GetGPUShaderFormats(r->dev) & can;
-    r->format = r->format & SDL_GPU_SHADERFORMAT_DXBC ? SDL_GPU_SHADERFORMAT_DXBC :
-                r->format & SDL_GPU_SHADERFORMAT_MSL ? SDL_GPU_SHADERFORMAT_MSL : SDL_GPU_SHADERFORMAT_SPIRV;
-    r->depth_format = SDL_GPUTextureSupportsFormat(r->dev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
-        ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT : SDL_GPU_TEXTUREFORMAT_D16_UNORM;
-    r->samples = SDL_GPUTextureSupportsSampleCount(r->dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_SAMPLECOUNT_4) &&
-                 SDL_GPUTextureSupportsSampleCount(r->dev, r->depth_format, SDL_GPU_SAMPLECOUNT_4) ? SDL_GPU_SAMPLECOUNT_4 : SDL_GPU_SAMPLECOUNT_1;
+    r->format = r->format & SDL_GPU_SHADERFORMAT_DXBC  ? SDL_GPU_SHADERFORMAT_DXBC
+                : r->format & SDL_GPU_SHADERFORMAT_MSL ? SDL_GPU_SHADERFORMAT_MSL
+                                                       : SDL_GPU_SHADERFORMAT_SPIRV;
+    r->depth_format = SDL_GPUTextureSupportsFormat(r->dev, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTURETYPE_2D,
+                                                   SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)
+                          ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT
+                          : SDL_GPU_TEXTUREFORMAT_D16_UNORM;
+    r->samples = SDL_GPUTextureSupportsSampleCount(r->dev, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                                   SDL_GPU_SAMPLECOUNT_4) &&
+                         SDL_GPUTextureSupportsSampleCount(r->dev, r->depth_format, SDL_GPU_SAMPLECOUNT_4)
+                     ? SDL_GPU_SAMPLECOUNT_4
+                     : SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUSamplerCreateInfo si;
     SDL_zero(si);
     si.min_filter = si.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -179,8 +208,12 @@ bool r3d_lost(const r3d *r) { return r->lost; }
 bool r3d_set_mesh(r3d *r, const ie_mesh *m) {
     const size_t vn = (size_t)m->vert_count * sizeof(ie_vertex), in = (size_t)m->index_count * 4;
     free_mesh(r);
-    if (vn + in > 0xFFFFFFFFu) { SDL_SetError("The model is too large for the 3D view."); return false; }
-    const SDL_GPUBufferCreateInfo vi = { SDL_GPU_BUFFERUSAGE_VERTEX, (Uint32)vn, 0 }, ii = { SDL_GPU_BUFFERUSAGE_INDEX, (Uint32)in, 0 };
+    if (vn + in > 0xFFFFFFFFu) {
+        SDL_SetError("The model is too large for the 3D view.");
+        return false;
+    }
+    const SDL_GPUBufferCreateInfo vi = { SDL_GPU_BUFFERUSAGE_VERTEX, (Uint32)vn, 0 },
+                                  ii = { SDL_GPU_BUFFERUSAGE_INDEX, (Uint32)in, 0 };
     const SDL_GPUTransferBufferCreateInfo ti = { SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, (Uint32)(vn + in), 0 };
     r->vb = SDL_CreateGPUBuffer(r->dev, &vi);
     r->ib = SDL_CreateGPUBuffer(r->dev, &ii);
@@ -204,13 +237,21 @@ bool r3d_set_mesh(r3d *r, const ie_mesh *m) {
         ok = SDL_SubmitGPUCommandBuffer(cb);
     }
     if (up) SDL_ReleaseGPUTransferBuffer(r->dev, up);
-    if (!ok) { fail(r); free_mesh(r); return false; }
+    if (!ok) {
+        fail(r);
+        free_mesh(r);
+        return false;
+    }
     SDL_memcpy(r->parts, m->parts, m->part_count * sizeof *r->parts);
     r->part_count = m->part_count;
     return true;
 }
 
-typedef struct level { const uint8_t *px; int stride; ie_mat_rect q; } level;
+typedef struct level {
+    const uint8_t *px;
+    int stride;
+    ie_mat_rect q;
+} level;
 
 /* Copies a rectangle of each level of a texture. */
 static bool upload(r3d *r, SDL_GPUTexture *tex, const level *v, int levels) {
@@ -239,7 +280,11 @@ static bool upload(r3d *r, SDL_GPUTexture *tex, const level *v, int levels) {
                 SDL_zero(to);
                 to.texture = tex;
                 to.mip_level = (Uint32)k;
-                to.x = (Uint32)q->x; to.y = (Uint32)q->y; to.w = (Uint32)q->w; to.h = (Uint32)q->h; to.d = 1;
+                to.x = (Uint32)q->x;
+                to.y = (Uint32)q->y;
+                to.w = (Uint32)q->w;
+                to.h = (Uint32)q->h;
+                to.d = 1;
                 SDL_UploadToGPUTexture(cp, &from, &to, false);
                 at += (Uint32)q->w * (Uint32)q->h * 4;
             }
@@ -253,24 +298,29 @@ static bool upload(r3d *r, SDL_GPUTexture *tex, const level *v, int levels) {
 
 /* Redoes the part of the next smaller level (dw x dh) that rectangle q of a level (w x h)
  * covers, and returns that part. The last pixel of an odd side takes in three. */
-static ie_mat_rect halve(const uint8_t *src, int w, int h, const ie_mat_rect *q, uint8_t *dst, int dw, int dh, bool colour) {
-    const float   *lin = ie_srgb8_to_linear_table();
+static ie_mat_rect halve(const uint8_t *src, int w, int h, const ie_mat_rect *q, uint8_t *dst, int dw, int dh,
+                         bool colour) {
+    const float *lin = ie_srgb8_to_linear_table();
     const uint8_t *enc = ie_linear_to_srgb8_table();
     const int x0 = SDL_min(q->x / 2, dw - 1), x1 = SDL_min((q->x + q->w - 1) / 2, dw - 1);
     const int y0 = SDL_min(q->y / 2, dh - 1), y1 = SDL_min((q->y + q->h - 1) / 2, dh - 1);
-    for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
-        const int ex = x == dw - 1 ? w : x * 2 + 2, ey = y == dh - 1 ? h : y * 2 + 2;
-        uint8_t *d = dst + ((size_t)y * (size_t)dw + (size_t)x) * 4;
-        float light[3] = { 0, 0, 0 };
-        int sum[4] = { 0, 0, 0, 0 }, n = 0;
-        for (int sy = y * 2; sy < ey; sy++) for (int sx = x * 2; sx < ex; sx++, n++) {
-            const uint8_t *s = src + ((size_t)sy * (size_t)w + (size_t)sx) * 4;
-            for (int c = 0; c < 4; c++) sum[c] += s[c];
-            if (colour) for (int c = 0; c < 3; c++) light[c] += lin[s[c]];
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            const int ex = x == dw - 1 ? w : x * 2 + 2, ey = y == dh - 1 ? h : y * 2 + 2;
+            uint8_t *d = dst + ((size_t)y * (size_t)dw + (size_t)x) * 4;
+            float light[3] = { 0, 0, 0 };
+            int sum[4] = { 0, 0, 0, 0 }, n = 0;
+            for (int sy = y * 2; sy < ey; sy++)
+                for (int sx = x * 2; sx < ex; sx++, n++) {
+                    const uint8_t *s = src + ((size_t)sy * (size_t)w + (size_t)sx) * 4;
+                    for (int c = 0; c < 4; c++) sum[c] += s[c];
+                    if (colour)
+                        for (int c = 0; c < 3; c++) light[c] += lin[s[c]];
+                }
+            for (int c = 0; c < 4; c++) d[c] = (uint8_t)((sum[c] + n / 2) / n);
+            if (colour)
+                for (int c = 0; c < 3; c++) d[c] = enc[(int)(light[c] / (float)n * 65535.0f + 0.5f)];
         }
-        for (int c = 0; c < 4; c++) d[c] = (uint8_t)((sum[c] + n / 2) / n);
-        if (colour) for (int c = 0; c < 3; c++) d[c] = enc[(int)(light[c] / (float)n * 65535.0f + 0.5f)];
-    }
     const ie_mat_rect out = { x0, y0, x1 - x0 + 1, y1 - y0 + 1 };
     return out;
 }
@@ -278,25 +328,35 @@ static ie_mat_rect halve(const uint8_t *src, int w, int h, const ie_mat_rect *q,
 bool r3d_set_channel(r3d *r, ie_channel ch, const uint8_t *px, int w, int h, const ie_mat_rect *dirty) {
     channel_texture *t = &r->ch[ch];
     if (!px) return !t->has || make_default(r, ch);
-    if (w > MAX_TEXTURE || h > MAX_TEXTURE) { SDL_SetError("The texture is too large."); return false; }
+    if (w > MAX_TEXTURE || h > MAX_TEXTURE) {
+        SDL_SetError("The texture is too large.");
+        return false;
+    }
     ie_mat_rect all = { 0, 0, w, h };
     if (!t->tex || t->w != w || t->h != h) {
         free_channel(r, t);
         SDL_GPUTextureCreateInfo ci;
         SDL_zero(ci);
         ci.type = SDL_GPU_TEXTURETYPE_2D;
-        ci.format = ie_channel_is_colour(ch) ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        ci.format = ie_channel_is_colour(ch) ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
+                                             : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
         ci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        ci.width = (Uint32)w; ci.height = (Uint32)h; ci.layer_count_or_depth = 1;
+        ci.width = (Uint32)w;
+        ci.height = (Uint32)h;
+        ci.layer_count_or_depth = 1;
         ci.num_levels = 1;
         for (int s = SDL_max(w, h); s > 1; s >>= 1) ci.num_levels++;
         for (Uint32 k = 1; k < ci.num_levels; k++) {
             t->small[k] = (uint8_t *)SDL_malloc((size_t)SDL_max(w >> k, 1) * (size_t)SDL_max(h >> k, 1) * 4);
-            if (!t->small[k]) { free_channel(r, t); return false; }
+            if (!t->small[k]) {
+                free_channel(r, t);
+                return false;
+            }
         }
         t->tex = SDL_CreateGPUTexture(r->dev, &ci);
         t->levels = (int)ci.num_levels;
-        t->w = w; t->h = h;
+        t->w = w;
+        t->h = h;
         if (!t->tex) return fail(r);
         dirty = NULL;
     }
@@ -304,11 +364,15 @@ bool r3d_set_channel(r3d *r, ie_channel ch, const uint8_t *px, int w, int h, con
     /* The smaller levels are made here and not by SDL_GenerateMipmapsForGPUTexture,
      * which left them empty with Direct3D 12 under Wine. */
     level v[MAX_LEVELS];
-    v[0].px = px; v[0].stride = w; v[0].q = dirty ? *dirty : all;
+    v[0].px = px;
+    v[0].stride = w;
+    v[0].q = dirty ? *dirty : all;
     for (int k = 1; k < t->levels; k++) {
         const int dw = SDL_max(w >> k, 1), dh = SDL_max(h >> k, 1);
-        v[k].q = halve(v[k - 1].px, v[k - 1].stride, SDL_max(h >> (k - 1), 1), &v[k - 1].q, t->small[k], dw, dh, ie_channel_is_colour(ch));
-        v[k].px = t->small[k]; v[k].stride = dw;
+        v[k].q = halve(v[k - 1].px, v[k - 1].stride, SDL_max(h >> (k - 1), 1), &v[k - 1].q, t->small[k], dw, dh,
+                       ie_channel_is_colour(ch));
+        v[k].px = t->small[k];
+        v[k].stride = dw;
     }
     return upload(r, t->tex, v, t->levels);
 }
@@ -357,7 +421,8 @@ r3d_program *r3d_program_new(r3d *r, const r3d_code *c) {
             { 0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(ie_vertex, pos) },
             { 1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(ie_vertex, normal) },
             { 2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(ie_vertex, tangent) },
-            { 3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(ie_vertex, uv) } };
+            { 3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(ie_vertex, uv) }
+        };
         SDL_GPUColorTargetDescription ct;
         SDL_zero(ct);
         ct.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -385,7 +450,7 @@ r3d_program *r3d_program_new(r3d *r, const r3d_code *c) {
         p->fill = SDL_CreateGPUGraphicsPipeline(r->dev, &i);
         if (p->fill && c->kind == IE_SHADER_SURFACE) {
             i.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_LINE;
-            p->lines = SDL_CreateGPUGraphicsPipeline(r->dev, &i);     /* optional */
+            p->lines = SDL_CreateGPUGraphicsPipeline(r->dev, &i); /* optional */
         }
     }
     if (vs) SDL_ReleaseGPUShader(r->dev, vs);
@@ -405,14 +470,18 @@ void r3d_program_free(r3d *r, r3d_program *p) {
 
 /* ---- camera ---- */
 
-typedef struct axes { float right[3], up[3], back[3]; } axes;
+typedef struct axes {
+    float right[3], up[3], back[3];
+} axes;
 
 static void norm3(float *v) {
     const float l = SDL_sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
     for (int i = 0; i < 3; i++) v[i] = l > 0 ? v[i] / l : 0;
 }
 static void cross3(float *o, const float *a, const float *b) {
-    o[0] = a[1] * b[2] - a[2] * b[1]; o[1] = a[2] * b[0] - a[0] * b[2]; o[2] = a[0] * b[1] - a[1] * b[0];
+    o[0] = a[1] * b[2] - a[2] * b[1];
+    o[1] = a[2] * b[0] - a[0] * b[2];
+    o[2] = a[0] * b[1] - a[1] * b[0];
 }
 
 static axes camera_axes(const r3d_scene *s) {
@@ -449,7 +518,10 @@ void r3d_ray(const r3d_scene *s, float x, float y, float org[3], float dir[3]) {
     const axes a = camera_axes(s);
     const float t = SDL_tanf(s->fov * 0.5f), asp = (float)s->width / (float)s->height;
     const float px = (2.0f * x / (float)s->width - 1.0f) * t * asp, py = (1.0f - 2.0f * y / (float)s->height) * t;
-    for (int i = 0; i < 3; i++) { org[i] = s->eye[i]; dir[i] = a.right[i] * px + a.up[i] * py - a.back[i]; }
+    for (int i = 0; i < 3; i++) {
+        org[i] = s->eye[i];
+        dir[i] = a.right[i] * px + a.up[i] * py - a.back[i];
+    }
     norm3(dir);
 }
 
@@ -464,12 +536,18 @@ static bool need_download(r3d *r, size_t n) {
     return r->down != NULL;
 }
 
-static SDL_GPUTexture *target(r3d *r, int w, int h, SDL_GPUTextureFormat f, SDL_GPUTextureUsageFlags usage, SDL_GPUSampleCount n) {
+static SDL_GPUTexture *target(r3d *r, int w, int h, SDL_GPUTextureFormat f, SDL_GPUTextureUsageFlags usage,
+                              SDL_GPUSampleCount n) {
     SDL_GPUTextureCreateInfo ci;
     SDL_zero(ci);
     ci.type = SDL_GPU_TEXTURETYPE_2D;
-    ci.format = f; ci.usage = usage; ci.sample_count = n;
-    ci.width = (Uint32)w; ci.height = (Uint32)h; ci.layer_count_or_depth = 1; ci.num_levels = 1;
+    ci.format = f;
+    ci.usage = usage;
+    ci.sample_count = n;
+    ci.width = (Uint32)w;
+    ci.height = (Uint32)h;
+    ci.layer_count_or_depth = 1;
+    ci.num_levels = 1;
     return SDL_CreateGPUTexture(r->dev, &ci);
 }
 
@@ -478,17 +556,29 @@ static bool need_targets(r3d *r, int w, int h) {
     free_targets(r);
     const bool ms = r->samples != SDL_GPU_SAMPLECOUNT_1;
     r->colour = target(r, w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, r->samples);
-    r->resolved = ms ? target(r, w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_SAMPLECOUNT_1) : r->colour;
+    r->resolved = ms ? target(r, w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
+                              SDL_GPU_SAMPLECOUNT_1)
+                     : r->colour;
     r->depth = target(r, w, h, r->depth_format, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, r->samples);
-    if (!r->colour || !r->resolved || !r->depth) { free_targets(r); return false; }
-    r->w = w; r->h = h;
+    if (!r->colour || !r->resolved || !r->depth) {
+        free_targets(r);
+        return false;
+    }
+    r->w = w;
+    r->h = h;
     return true;
 }
 
 static void bind_textures(r3d *r, SDL_GPURenderPass *rp, SDL_GPUTexture *source) {
     SDL_GPUTextureSamplerBinding b[IE_CH_COUNT];
-    for (int c = 0; c < IE_CH_COUNT; c++) { b[c].texture = r->ch[c].tex; b[c].sampler = r->sampler; }
-    if (source) { b[0].texture = source; b[0].sampler = r->point; }
+    for (int c = 0; c < IE_CH_COUNT; c++) {
+        b[c].texture = r->ch[c].tex;
+        b[c].sampler = r->sampler;
+    }
+    if (source) {
+        b[0].texture = source;
+        b[0].sampler = r->point;
+    }
     SDL_BindGPUFragmentSamplers(rp, 0, b, IE_CH_COUNT);
 }
 
@@ -508,7 +598,8 @@ static bool finish(r3d *r, SDL_GPUCommandBuffer *cb, uint8_t *out, int w, int h,
     SDL_ReleaseGPUFence(r->dev, f);
     const uint8_t *p = ok ? (const uint8_t *)SDL_MapGPUTransferBuffer(r->dev, r->down, false) : NULL;
     if (!p) return fail(r);
-    for (int y = 0; y < h; y++) SDL_memcpy(out + (size_t)y * (size_t)stride * 4, p + (size_t)y * (size_t)w * 4, (size_t)w * 4);
+    for (int y = 0; y < h; y++)
+        SDL_memcpy(out + (size_t)y * (size_t)stride * 4, p + (size_t)y * (size_t)w * 4, (size_t)w * 4);
     SDL_UnmapGPUTransferBuffer(r->dev, r->down);
     return true;
 }
@@ -518,7 +609,9 @@ static void download(r3d *r, SDL_GPUCommandBuffer *cb, SDL_GPUTexture *tex, int 
     SDL_GPUTextureRegion from;
     SDL_zero(from);
     from.texture = tex;
-    from.w = (Uint32)w; from.h = (Uint32)h; from.d = 1;
+    from.w = (Uint32)w;
+    from.h = (Uint32)h;
+    from.d = 1;
     const SDL_GPUTextureTransferInfo to = { r->down, 0, (Uint32)w, (Uint32)h };
     SDL_DownloadFromGPUTexture(cp, &from, &to);
     SDL_EndGPUCopyPass(cp);
@@ -526,28 +619,47 @@ static void download(r3d *r, SDL_GPUCommandBuffer *cb, SDL_GPUTexture *tex, int 
 
 bool r3d_draw(r3d *r, const r3d_program *p, r3d_scene *s, uint8_t *rgba) {
     if (r->lost || p->kind != IE_SHADER_SURFACE || s->width < 1 || s->height < 1) return false;
-    if (!need_targets(r, s->width, s->height) || !need_download(r, (size_t)s->width * (size_t)s->height * 4)) return fail(r);
+    if (!need_targets(r, s->width, s->height) || !need_download(r, (size_t)s->width * (size_t)s->height * 4))
+        return fail(r);
     frame_constants f;
     SDL_zero(f);
     view_projection(s, f.view_projection);
-    for (int i = 0; i < 3; i++) { f.camera[i] = s->eye[i]; f.light[i] = s->light[i]; f.light_colour[i] = s->light_colour[i]; }
+    for (int i = 0; i < 3; i++) {
+        f.camera[i] = s->eye[i];
+        f.light[i] = s->light[i];
+        f.light_colour[i] = s->light_colour[i];
+    }
     norm3(f.light);
     f.time = s->time;
     f.light_strength = s->light_strength;
     f.environment = s->environment;
-    f.options[0] = s->height_strength; f.options[1] = s->repeat; f.options[2] = s->exposure; f.options[3] = s->environment_turn;
-    f.mode[0] = (float)s->view; f.mode[1] = r->ch[IE_CH_HEIGHT].has ? 1.0f : 0.0f; f.mode[2] = s->cutout ? 1.0f : 0.0f;
+    f.options[0] = s->height_strength;
+    f.options[1] = s->repeat;
+    f.options[2] = s->exposure;
+    f.options[3] = s->environment_turn;
+    f.mode[0] = (float)s->view;
+    f.mode[1] = r->ch[IE_CH_HEIGHT].has ? 1.0f : 0.0f;
+    f.mode[2] = s->cutout ? 1.0f : 0.0f;
     int tw = 1, th = 1;
-    for (int c = IE_CH_COUNT - 1; c >= 0; c--) if (r->ch[c].has) { tw = r->ch[c].w; th = r->ch[c].h; }
-    f.texture_size[0] = (float)tw; f.texture_size[1] = (float)th;
-    f.texture_size[2] = 1.0f / (float)tw; f.texture_size[3] = 1.0f / (float)th;
+    for (int c = IE_CH_COUNT - 1; c >= 0; c--)
+        if (r->ch[c].has) {
+            tw = r->ch[c].w;
+            th = r->ch[c].h;
+        }
+    f.texture_size[0] = (float)tw;
+    f.texture_size[1] = (float)th;
+    f.texture_size[2] = 1.0f / (float)tw;
+    f.texture_size[3] = 1.0f / (float)th;
 
     SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(r->dev);
     if (!cb) return fail(r);
     SDL_GPUColorTargetInfo ct;
     SDL_zero(ct);
     ct.texture = r->colour;
-    ct.clear_color.r = s->background[0]; ct.clear_color.g = s->background[1]; ct.clear_color.b = s->background[2]; ct.clear_color.a = 1.0f;
+    ct.clear_color.r = s->background[0];
+    ct.clear_color.g = s->background[1];
+    ct.clear_color.b = s->background[2];
+    ct.clear_color.a = 1.0f;
     ct.load_op = SDL_GPU_LOADOP_CLEAR;
     ct.store_op = r->resolved != r->colour ? SDL_GPU_STOREOP_RESOLVE : SDL_GPU_STOREOP_STORE;
     if (r->resolved != r->colour) ct.resolve_texture = r->resolved;
@@ -568,7 +680,8 @@ bool r3d_draw(r3d *r, const r3d_program *p, r3d_scene *s, uint8_t *rgba) {
         bind_textures(r, rp, NULL);
         push(cb, &f, s->constants);
         for (uint32_t i = 0; i < r->part_count; i++)
-            if (i >= 64 || !(s->hidden_parts >> i & 1)) SDL_DrawGPUIndexedPrimitives(rp, r->parts[i].count, 1, r->parts[i].first, 0, 0);
+            if (i >= 64 || !(s->hidden_parts >> i & 1))
+                SDL_DrawGPUIndexedPrimitives(rp, r->parts[i].count, 1, r->parts[i].first, 0, 0);
     }
     SDL_EndGPURenderPass(rp);
     download(r, cb, r->resolved, s->width, s->height);
@@ -578,9 +691,14 @@ bool r3d_draw(r3d *r, const r3d_program *p, r3d_scene *s, uint8_t *rgba) {
 bool r3d_run_image(r3d *r, const r3d_program *p, const uint8_t *src, int w, int h, bool colour, float time,
                    float constants[IE_SHADER_MAX_PARAMS][4], uint8_t *out) {
     if (r->lost || p->kind != IE_SHADER_IMAGE) return false;
-    if (w > MAX_TEXTURE || h > MAX_TEXTURE) { SDL_SetError("Image shaders work on images up to %d pixels on a side.", MAX_TEXTURE); return false; }
-    SDL_GPUTexture *in = target(r, w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, SDL_GPU_SAMPLECOUNT_1);
-    SDL_GPUTexture *to = target(r, PIECE, PIECE, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_SAMPLECOUNT_1);
+    if (w > MAX_TEXTURE || h > MAX_TEXTURE) {
+        SDL_SetError("Image shaders work on images up to %d pixels on a side.", MAX_TEXTURE);
+        return false;
+    }
+    SDL_GPUTexture *in = target(r, w, h, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER,
+                                SDL_GPU_SAMPLECOUNT_1);
+    SDL_GPUTexture *to = target(r, PIECE, PIECE, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, SDL_GPU_SAMPLECOUNT_1);
     const level whole = { src, w, { 0, 0, w, h } };
     bool ok = in && to && need_download(r, (size_t)PIECE * PIECE * 4) && upload(r, in, &whole, 1);
     for (int y = 0; ok && y < h; y += PIECE) {
@@ -591,12 +709,19 @@ bool r3d_run_image(r3d *r, const r3d_program *p, const uint8_t *src, int w, int 
             f.environment = f.options[1] = f.options[2] = 1.0f;
             f.mode[3] = colour ? 1.0f : 0.0f;
             f.mode[1] = r->ch[IE_CH_HEIGHT].has ? 1.0f : 0.0f;
-            f.texture_size[0] = (float)w; f.texture_size[1] = (float)h;
-            f.texture_size[2] = 1.0f / (float)w; f.texture_size[3] = 1.0f / (float)h;
-            f.region[0] = (float)x / (float)w; f.region[1] = (float)y / (float)h;
-            f.region[2] = (float)PIECE / (float)w; f.region[3] = (float)PIECE / (float)h;
+            f.texture_size[0] = (float)w;
+            f.texture_size[1] = (float)h;
+            f.texture_size[2] = 1.0f / (float)w;
+            f.texture_size[3] = 1.0f / (float)h;
+            f.region[0] = (float)x / (float)w;
+            f.region[1] = (float)y / (float)h;
+            f.region[2] = (float)PIECE / (float)w;
+            f.region[3] = (float)PIECE / (float)h;
             SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(r->dev);
-            if (!cb) { ok = false; break; }
+            if (!cb) {
+                ok = false;
+                break;
+            }
             SDL_GPUColorTargetInfo ct;
             SDL_zero(ct);
             ct.texture = to;

@@ -14,12 +14,12 @@ typedef struct effect_job effect_job;
  * is something to show. NULL when no thread could be started. */
 effect_job *effect_job_start(ie_fx *s, Uint32 wake);
 /* The next finished piece, or -1. */
-int         effect_job_take(effect_job *j);
-bool        effect_job_failed(effect_job *j);        /* out of memory */
-void        effect_job_stop(effect_job *j);          /* does not wait */
-bool        effect_job_ended(effect_job *j);         /* no thread is at work any more */
-void        effect_job_wait(effect_job *j);
-void        effect_job_free(effect_job *j);          /* stops, waits and frees; NULL is fine */
+int effect_job_take(effect_job *j);
+bool effect_job_failed(effect_job *j); /* out of memory */
+void effect_job_stop(effect_job *j);   /* does not wait */
+bool effect_job_ended(effect_job *j);  /* no thread is at work any more */
+void effect_job_wait(effect_job *j);
+void effect_job_free(effect_job *j); /* stops, waits and frees; NULL is fine */
 
 #ifdef __cplusplus
 }

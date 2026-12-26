@@ -34,7 +34,7 @@ void mobile_kept(void);
 
 /* Small secrets, encrypted by the system. iPhone uses the keychain through
  * secrets.c instead. */
-bool mobile_secret_save(const char *name, const char *value);      /* value NULL deletes */
+bool mobile_secret_save(const char *name, const char *value); /* value NULL deletes */
 bool mobile_secret_load(const char *name, char *out, size_t cap);
 
 #ifdef __cplusplus

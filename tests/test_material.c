@@ -16,8 +16,14 @@
 #include <string.h>
 
 static int g_failed = 0, g_checks = 0;
-#define CHECK(cond) do { g_checks++; if (!(cond)) { g_failed++; \
-    fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        g_checks++;                                                                                                    \
+        if (!(cond)) {                                                                                                 \
+            g_failed++;                                                                                                \
+            fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond);                                   \
+        }                                                                                                              \
+    } while (0)
 
 static const uint8_t WHITE[4] = { 255, 255, 255, 255 };
 
@@ -30,7 +36,12 @@ static ie_doc *doc_white(int w, int h) {
 static ie_brush hard(float size, uint8_t r, uint8_t g, uint8_t b) {
     ie_brush q;
     memset(&q, 0, sizeof q);
-    q.size = size; q.hardness = 1; q.opacity = 1; q.rgb[0] = r; q.rgb[1] = g; q.rgb[2] = b;
+    q.size = size;
+    q.hardness = 1;
+    q.opacity = 1;
+    q.rgb[0] = r;
+    q.rgb[1] = g;
+    q.rgb[2] = b;
     return q;
 }
 static const uint8_t *layer_px(const ie_doc *d, int layer, int x, int y) {
@@ -79,7 +90,8 @@ static void test_channel_view(void) {
     CHECK(ie_doc_pick(d, 100, 100, p) && rgb_is(p, 64, 64, 64, 0));
     CHECK(ie_doc_pick(d, 200, 200, p) && p[3] == 0);
     /* Half-opaque numbers mix without a curve. */
-    b = hard(20, 192, 192, 192); b.opacity = 0.5f;
+    b = hard(20, 192, 192, 192);
+    b.opacity = 0.5f;
     CHECK(ie_doc_stroke_begin(d, &b, 100, 100, 1));
     ie_doc_stroke_end(d);
     CHECK(rgb_is(layer_px(d, 1, 100, 100), 128, 128, 128, 1));
@@ -132,7 +144,9 @@ static void test_multi_stroke(void) {
     ie_doc *d = doc_white(300, 300);
     CHECK(ie_doc_add_layer(d, "[roughness] R") && ie_doc_add_layer(d, "[height] H"));
     ie_doc_set_active(d, 0);
-    const ie_stroke_target also[4] = { { 1, { 40, 40, 40 } }, { 2, { 200, 200, 200 } }, { 9, { 0, 0, 0 } }, { 0, { 9, 9, 9 } } };
+    const ie_stroke_target also[4] = {
+        { 1, { 40, 40, 40 } }, { 2, { 200, 200, 200 } }, { 9, { 0, 0, 0 } }, { 0, { 9, 9, 9 } }
+    };
     ie_doc_stroke_also(d, also, 4);
     ie_brush b = hard(30, 0, 0, 255);
     CHECK(ie_doc_stroke_begin(d, &b, 255, 150, 1));
@@ -140,8 +154,9 @@ static void test_multi_stroke(void) {
     ie_doc_stroke_end(d);
     CHECK(rgb_is(layer_px(d, 0, 260, 150), 0, 0, 255, 0));
     CHECK(rgb_is(layer_px(d, 1, 260, 150), 40, 40, 40, 0) && rgb_is(layer_px(d, 2, 250, 150), 200, 200, 200, 0));
-    CHECK(ie_doc_undo(d));                                      /* one step for all three */
-    CHECK(rgb_is(layer_px(d, 0, 260, 150), 255, 255, 255, 0) && layer_px(d, 1, 260, 150)[3] == 0 && layer_px(d, 2, 260, 150)[3] == 0);
+    CHECK(ie_doc_undo(d)); /* one step for all three */
+    CHECK(rgb_is(layer_px(d, 0, 260, 150), 255, 255, 255, 0) && layer_px(d, 1, 260, 150)[3] == 0 &&
+          layer_px(d, 2, 260, 150)[3] == 0);
     CHECK(ie_doc_redo(d) && layer_px(d, 2, 260, 150)[3] == 255);
     /* The extra layers are for one stroke only. */
     CHECK(ie_doc_stroke_begin(d, &b, 50, 50, 1));
@@ -156,13 +171,14 @@ static void test_attachments(void) {
     size_t n = 0;
     CHECK(ie_doc_is_flat(d) && !ie_doc_attachment(d, "shader.hlsl", &n));
     CHECK(ie_doc_set_attachment(d, "shader.hlsl", "one", 3, "Shader"));
-    CHECK(ie_doc_modified(d) && !ie_doc_is_flat(d));            /* a PNG would lose it */
+    CHECK(ie_doc_modified(d) && !ie_doc_is_flat(d)); /* a PNG would lose it */
     const uint32_t v = ie_doc_attachment_version(d);
     CHECK(ie_doc_set_attachment(d, "shader.hlsl", "one", 3, "Shader") && ie_doc_attachment_version(d) == v);
     CHECK(ie_doc_set_attachment(d, "shader.hlsl", "three", 5, "Shader"));
     CHECK(ie_doc_set_attachment(d, "model.glb", "\0\1\2", 3, "Model"));
     CHECK(ie_doc_undo(d) && ie_doc_undo(d));
-    CHECK(!strcmp((const char *)ie_doc_attachment(d, "shader.hlsl", &n), "one") && n == 3 && ie_doc_attachment_count(d) == 1);
+    CHECK(!strcmp((const char *)ie_doc_attachment(d, "shader.hlsl", &n), "one") && n == 3 &&
+          ie_doc_attachment_count(d) == 1);
     CHECK(ie_doc_redo(d) && ie_doc_redo(d) && ie_doc_attachment_count(d) == 2);
     CHECK(!ie_doc_set_attachment(d, "a name that is much too long to be stored in a project", "x", 1, "x"));
 
@@ -199,24 +215,39 @@ static void check_mesh(const ie_mesh *m) {
     for (uint32_t i = 0; i < m->index_count; i += 3) {
         const ie_vertex *v[3];
         float e1[3], e2[3], n[3];
-        for (int k = 0; k < 3; k++) { CHECK(m->indices[i + (uint32_t)k] < m->vert_count); v[k] = &m->verts[m->indices[i + (uint32_t)k]]; }
-        for (int k = 0; k < 3; k++) { e1[k] = v[1]->pos[k] - v[0]->pos[k]; e2[k] = v[2]->pos[k] - v[0]->pos[k]; }
-        n[0] = e1[1] * e2[2] - e1[2] * e2[1]; n[1] = e1[2] * e2[0] - e1[0] * e2[2]; n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+        for (int k = 0; k < 3; k++) {
+            CHECK(m->indices[i + (uint32_t)k] < m->vert_count);
+            v[k] = &m->verts[m->indices[i + (uint32_t)k]];
+        }
+        for (int k = 0; k < 3; k++) {
+            e1[k] = v[1]->pos[k] - v[0]->pos[k];
+            e2[k] = v[2]->pos[k] - v[0]->pos[k];
+        }
+        n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+        n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+        n[2] = e1[0] * e2[1] - e1[1] * e2[0];
         for (int k = 0; k < 3; k++) {
             total++;
-            if (dot(n, v[k]->normal) <= 0 || fabsf(dot(v[k]->normal, v[k]->normal) - 1) > 1e-3f) { bad++; continue; }
+            if (dot(n, v[k]->normal) <= 0 || fabsf(dot(v[k]->normal, v[k]->normal) - 1) > 1e-3f) {
+                bad++;
+                continue;
+            }
             /* Moving along +u must follow the tangent, along -v the bitangent. */
             const float *N = v[k]->normal, *T = v[k]->tangent;
-            const float B[3] = { (N[1] * T[2] - N[2] * T[1]) * T[3], (N[2] * T[0] - N[0] * T[2]) * T[3], (N[0] * T[1] - N[1] * T[0]) * T[3] };
+            const float B[3] = { (N[1] * T[2] - N[2] * T[1]) * T[3], (N[2] * T[0] - N[0] * T[2]) * T[3],
+                                 (N[0] * T[1] - N[1] * T[0]) * T[3] };
             const float u1 = v[1]->uv[0] - v[0]->uv[0], u2 = v[2]->uv[0] - v[0]->uv[0];
             const float v1 = v[1]->uv[1] - v[0]->uv[1], v2 = v[2]->uv[1] - v[0]->uv[1], det = u1 * v2 - u2 * v1;
             if (fabsf(det) < 1e-12f) continue;
             float du[3], dv[3];
-            for (int c = 0; c < 3; c++) { du[c] = (e1[c] * v2 - e2[c] * v1) / det; dv[c] = (e2[c] * u1 - e1[c] * u2) / det; }
+            for (int c = 0; c < 3; c++) {
+                du[c] = (e1[c] * v2 - e2[c] * v1) / det;
+                dv[c] = (e2[c] * u1 - e1[c] * u2) / det;
+            }
             if (dot(du, T) <= 0 || dot(dv, B) >= 0) bad++;
         }
     }
-    CHECK(bad * 50 <= total);                    /* poles have a few odd corners */
+    CHECK(bad * 50 <= total); /* poles have a few odd corners */
 }
 
 static ie_mesh *round_trip(const ie_mesh *m) {
@@ -230,10 +261,9 @@ static ie_mesh *round_trip(const ie_mesh *m) {
     return r;
 }
 
-static const char OBJ[] =
-    "mtllib none.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 -1\nv 0 1 -1\n"
-    "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
-    "usemtl front\nf 1/1 2/2 3/3 4/4\nusemtl side\nf 5/1 1/2 4/3 6/4\n";
+static const char OBJ[] = "mtllib none.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 -1\nv 0 1 -1\n"
+                          "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
+                          "usemtl front\nf 1/1 2/2 3/3 4/4\nusemtl side\nf 5/1 1/2 4/3 6/4\n";
 
 static void test_models(void) {
     char err[200] = "";
@@ -243,14 +273,16 @@ static void test_models(void) {
         ie_mesh *r = round_trip(m);
         check_mesh(r);
         CHECK(m && r && r->vert_count == m->vert_count && r->index_count == m->index_count && r->has_uv);
-        ie_mesh_free(m); ie_mesh_free(r);
+        ie_mesh_free(m);
+        ie_mesh_free(r);
     }
     ie_mesh *o = ie_mesh_load(OBJ, sizeof OBJ - 1, NULL, NULL, err, sizeof err);
     if (!o) fprintf(stderr, "%s\n", err);
     check_mesh(o);
     CHECK(o && o->part_count == 2 && o->index_count == 12 && !strcmp(o->parts[0].name, "front"));
-    if (o) for (uint32_t i = 0; i < o->vert_count; i++)       /* V flipped to start at the top */
-        if (o->verts[i].normal[2] > 0.5f) CHECK(fabsf(o->verts[i].uv[1] - (1 - o->verts[i].pos[1])) < 1e-6f);
+    if (o)
+        for (uint32_t i = 0; i < o->vert_count; i++) /* V flipped to start at the top */
+            if (o->verts[i].normal[2] > 0.5f) CHECK(fabsf(o->verts[i].uv[1] - (1 - o->verts[i].pos[1])) < 1e-6f);
     ie_mesh_free(o);
 
     /* Damaged files must fail cleanly. */
@@ -261,12 +293,12 @@ static void test_models(void) {
     memset(&b, 0, sizeof b);
     CHECK(ie_mesh_save_glb(c, NULL, &b));
     for (size_t cut = 0; cut < b.len; cut += b.len / 97 + 1) {
-        uint8_t *part = (uint8_t *)malloc(cut + 1);           /* exact size, for the address sanitizer */
+        uint8_t *part = (uint8_t *)malloc(cut + 1); /* exact size, for the address sanitizer */
         memcpy(part, b.data, cut);
         ie_mesh_free(ie_mesh_load(part, cut, NULL, NULL, err, sizeof err));
         free(part);
     }
-    for (uint32_t i = 0; i < 400; i++) {                       /* flipped bytes in the header and JSON */
+    for (uint32_t i = 0; i < 400; i++) { /* flipped bytes in the header and JSON */
         const size_t at = (i * 7919u) % 1500;
         const uint8_t was = b.data[at];
         b.data[at] = (uint8_t)(i * 31 + 7);
@@ -286,11 +318,17 @@ static void test_rays(void) {
     int wrong = 0;
     for (int i = 0; i < 2000; i++) {
         float o[3], d[3];
-        for (int k = 0; k < 3; k++) { seed = seed * 1103515245u + 12345u; o[k] = (float)(seed >> 16 & 1023) / 256.0f - 2.0f; }
-        for (int k = 0; k < 3; k++) { seed = seed * 1103515245u + 12345u; d[k] = (float)(seed >> 16 & 1023) / 512.0f - 1.0f; }
+        for (int k = 0; k < 3; k++) {
+            seed = seed * 1103515245u + 12345u;
+            o[k] = (float)(seed >> 16 & 1023) / 256.0f - 2.0f;
+        }
+        for (int k = 0; k < 3; k++) {
+            seed = seed * 1103515245u + 12345u;
+            d[k] = (float)(seed >> 16 & 1023) / 512.0f - 1.0f;
+        }
         const float A = dot(d, d), B = dot(o, d), C = dot(o, o) - 1.0f, D = B * B - A * C;
         const bool hit = ie_bvh_ray(b, o, d, 0, 1e9f, &h);
-        if (fabsf(D) < 0.02f * A || fabsf(C) < 0.02f) continue;     /* near misses depend on the facets */
+        if (fabsf(D) < 0.02f * A || fabsf(C) < 0.02f) continue; /* near misses depend on the facets */
         const float t0 = D > 0 ? (-B - sqrtf(D)) / A : -1, t1 = D > 0 ? (-B + sqrtf(D)) / A : -1;
         const float t = t0 > 0 ? t0 : t1;
         if (hit != (t > 0) || (hit && fabsf(h.t - t) * sqrtf(A) > 0.03f)) wrong++;
@@ -313,7 +351,7 @@ static void test_mesh_paint(void) {
     CHECK(px > 0.005f && px < 0.03f);
     ie_brush br = hard(20, 255, 0, 0);
     CHECK(ie_doc_cover_begin(d, &br, "Paint on model"));
-    ie_doc_stroke_to(d, 300, 100, 1);                         /* must not draw a line */
+    ie_doc_stroke_to(d, 300, 100, 1); /* must not draw a line */
     ie_mesh_dab(d, m, b, u, &h, 0.2f, 0.9f, 1.0f);
     ie_doc_cover_flush(d);
     ie_doc_stroke_end(d);
@@ -321,11 +359,14 @@ static void test_mesh_paint(void) {
     CHECK(rgb_is(layer_px(d, 0, 256, 128), 255, 255, 255, 0) && rgb_is(layer_px(d, 0, 300, 100), 255, 255, 255, 0));
     CHECK(rgb_is(layer_px(d, 0, 40, 128), 255, 255, 255, 0));
     CHECK(ie_doc_undo(d) && rgb_is(layer_px(d, 0, 2, 128), 255, 255, 255, 0));
-    ie_uvmap_free(u); ie_bvh_free(b); ie_mesh_free(m);
+    ie_uvmap_free(u);
+    ie_bvh_free(b);
+    ie_mesh_free(m);
     ie_doc_free(d);
 
     /* An island in the corner of the texture: paint bleeds a little past it. */
-    static const char TRI[] = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0.25 0.25\nvt 0.75 0.25\nvt 0.75 0.75\nvt 0.25 0.75\nf 1/1 2/2 3/3 4/4\n";
+    static const char TRI[] =
+        "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0.25 0.25\nvt 0.75 0.25\nvt 0.75 0.75\nvt 0.25 0.75\nf 1/1 2/2 3/3 4/4\n";
     char err[200];
     m = ie_mesh_load(TRI, sizeof TRI - 1, NULL, NULL, err, sizeof err);
     b = ie_bvh_new(m);
@@ -339,24 +380,29 @@ static void test_mesh_paint(void) {
     ie_doc_stroke_end(d);
     CHECK(rgb_is(layer_px(d, 0, 101, 200), 255, 0, 0, 0) && rgb_is(layer_px(d, 0, 98, 200), 255, 0, 0, 0));
     CHECK(rgb_is(layer_px(d, 0, 94, 200), 255, 255, 255, 0) && rgb_is(layer_px(d, 0, 125, 200), 255, 255, 255, 0));
-    ie_uvmap_free(u); ie_bvh_free(b); ie_mesh_free(m);
+    ie_uvmap_free(u);
+    ie_bvh_free(b);
+    ie_mesh_free(m);
     ie_doc_free(d);
 }
 
 static void test_height_normals(void) {
     enum { N = 32 };
     uint8_t in[N * N * 4], out[N * N * 4];
-    for (int i = 0; i < N * N; i++) { memset(in + i * 4, 100, 3); in[i * 4 + 3] = 255; }
+    for (int i = 0; i < N * N; i++) {
+        memset(in + i * 4, 100, 3);
+        in[i * 4 + 3] = 255;
+    }
     ie_bake_normal_from_height(in, N, N, 4, false, out);
     CHECK(rgb_is(out, 128, 128, 255, 0));
-    for (int i = 0; i < N * N; i++) memset(in + i * 4, (i % N) * 8, 3);       /* rises to the right */
+    for (int i = 0; i < N * N; i++) memset(in + i * 4, (i % N) * 8, 3); /* rises to the right */
     ie_bake_normal_from_height(in, N, N, 8, false, out);
     CHECK(out[(16 * N + 16) * 4] < 110 && abs(out[(16 * N + 16) * 4 + 1] - 128) <= 1);
-    for (int i = 0; i < N * N; i++) memset(in + i * 4, (i / N) * 8, 3);       /* rises downwards */
+    for (int i = 0; i < N * N; i++) memset(in + i * 4, (i / N) * 8, 3); /* rises downwards */
     ie_bake_normal_from_height(in, N, N, 8, false, out);
-    CHECK(out[(16 * N + 16) * 4 + 1] > 146);                                  /* so it leans up: green */
+    CHECK(out[(16 * N + 16) * 4 + 1] > 146); /* so it leans up: green */
     ie_bake_normal_from_height(in, N, N, 8, true, out);
-    CHECK(out[1] < 128);                                                      /* the wrap is a cliff */
+    CHECK(out[1] < 128); /* the wrap is a cliff */
 }
 
 static void test_bakes(void) {
@@ -364,26 +410,39 @@ static void test_bakes(void) {
     ie_bvh *b = ie_bvh_new(m), *tb = ie_bvh_new(t);
     ie_bake_desc q;
     memset(&q, 0, sizeof q);
-    q.kind = IE_BAKE_NORMAL; q.low = q.high = m; q.low_bvh = q.high_bvh = b;
-    q.width = 128; q.height = 64; q.distance = 0.02f; q.reach = 1; q.samples = 64;
+    q.kind = IE_BAKE_NORMAL;
+    q.low = q.high = m;
+    q.low_bvh = q.high_bvh = b;
+    q.width = 128;
+    q.height = 64;
+    q.distance = 0.02f;
+    q.reach = 1;
+    q.samples = 64;
     ie_bake *k = ie_bake_new(&q);
     CHECK(k != NULL);
-    ie_bake_rows(k, 32, 64); ie_bake_rows(k, 0, 32);
+    ie_bake_rows(k, 32, 64);
+    ie_bake_rows(k, 0, 32);
     const uint8_t *p = ie_bake_finish(k);
     int off = 0;
-    for (int y = 8; y < 56; y++) for (int x = 0; x < 128; x++) if (!rgb_is(p + (y * 128 + x) * 4, 128, 128, 255, 3)) off++;
-    CHECK(off == 0);                             /* a model baked onto itself is flat */
+    for (int y = 8; y < 56; y++)
+        for (int x = 0; x < 128; x++)
+            if (!rgb_is(p + (y * 128 + x) * 4, 128, 128, 255, 3)) off++;
+    CHECK(off == 0); /* a model baked onto itself is flat */
     ie_bake_free(k);
 
-    q.kind = IE_BAKE_AO; q.high = NULL;
+    q.kind = IE_BAKE_AO;
+    q.high = NULL;
     k = ie_bake_new(&q);
     ie_bake_rows(k, 0, 64);
     p = ie_bake_finish(k);
-    CHECK(p[(32 * 128 + 64) * 4] > 245);         /* nothing hides a ball */
+    CHECK(p[(32 * 128 + 64) * 4] > 245); /* nothing hides a ball */
     ie_bake_free(k);
     /* Some models keep all their coordinates in another repeat of the texture. */
     ie_mesh *far_uv = ie_mesh_shape(IE_SHAPE_SPHERE);
-    for (uint32_t i = 0; i < far_uv->vert_count; i++) { far_uv->verts[i].uv[0] -= 2; far_uv->verts[i].uv[1] += 1; }
+    for (uint32_t i = 0; i < far_uv->vert_count; i++) {
+        far_uv->verts[i].uv[0] -= 2;
+        far_uv->verts[i].uv[1] += 1;
+    }
     q.low = far_uv;
     k = ie_bake_new(&q);
     ie_bake_rows(k, 0, 64);
@@ -391,12 +450,13 @@ static void test_bakes(void) {
     CHECK(p[(32 * 128 + 64) * 4] > 245 && p[(32 * 128 + 64) * 4 + 3] == 255 && p[(10 * 128 + 5) * 4 + 3] == 255);
     ie_bake_free(k);
     ie_mesh_free(far_uv);
-    q.low = t; q.low_bvh = tb;
+    q.low = t;
+    q.low_bvh = tb;
     k = ie_bake_new(&q);
     ie_bake_rows(k, 0, 64);
     p = ie_bake_finish(k);
     const int inside = p[(1 * 128 + 64) * 4], rim = p[(32 * 128 + 64) * 4];
-    CHECK(rim > 245 && inside < 210);            /* the hole is darker than the rim */
+    CHECK(rim > 245 && inside < 210); /* the hole is darker than the rim */
     ie_bake_free(k);
 
     q.kind = IE_BAKE_CURVATURE;
@@ -406,40 +466,52 @@ static void test_bakes(void) {
     CHECK(p[(32 * 128 + 64) * 4] > p[(1 * 128 + 64) * 4]);
     ie_bake_free(k);
     q.kind = IE_BAKE_NORMAL;
-    CHECK(!ie_bake_new(&q));                     /* no detailed model */
-    ie_bvh_free(b); ie_bvh_free(tb); ie_mesh_free(m); ie_mesh_free(t);
+    CHECK(!ie_bake_new(&q)); /* no detailed model */
+    ie_bvh_free(b);
+    ie_bvh_free(tb);
+    ie_mesh_free(m);
+    ie_mesh_free(t);
 }
 
 static void test_shader_text(void) {
     char err[300] = "";
     int line = 0;
-    ie_shader *s = ie_shader_parse(
-        "// uniform float No = 1;\n"
-        "uniform float Power < label = \"Rim power\"; min = 0.5; max = 8; > = 3.5f;\n"
-        "uniform float3 Tint < type = \"color\"; >\n  = { 1, 0.5, 2.5e-1 };\n"
-        "uniform int Steps = -4; uniform bool On = true;\n"
-        "uniform float2 Both = 2;\n"
-        "float4 surface(Surface s) { return Power; }\n", "BEFORE", "AFTER", err, sizeof err, &line);
+    ie_shader *s = ie_shader_parse("// uniform float No = 1;\n"
+                                   "uniform float Power < label = \"Rim power\"; min = 0.5; max = 8; > = 3.5f;\n"
+                                   "uniform float3 Tint < type = \"color\"; >\n  = { 1, 0.5, 2.5e-1 };\n"
+                                   "uniform int Steps = -4; uniform bool On = true;\n"
+                                   "uniform float2 Both = 2;\n"
+                                   "float4 surface(Surface s) { return Power; }\n",
+                                   "BEFORE", "AFTER", err, sizeof err, &line);
     CHECK(s && s->param_count == 5 && s->kind == IE_SHADER_SURFACE && !s->has_vertex);
-    if (!s) { fprintf(stderr, "%d: %s\n", line, err); return; }
-    CHECK(!strcmp(s->params[0].label, "Rim power") && s->params[0].value[0] == 3.5f && s->params[0].lo == 0.5f && s->params[0].hi == 8);
+    if (!s) {
+        fprintf(stderr, "%d: %s\n", line, err);
+        return;
+    }
+    CHECK(!strcmp(s->params[0].label, "Rim power") && s->params[0].value[0] == 3.5f && s->params[0].lo == 0.5f &&
+          s->params[0].hi == 8);
     CHECK(s->params[1].type == IE_PARAM_COLOUR && s->params[1].value[2] == 0.25f);
     CHECK(s->params[2].value[0] == -4 && s->params[3].value[0] == 1 && s->params[4].value[1] == 2);
-    CHECK(strstr(s->code, "BEFORE") == s->code && strstr(s->code, "float Power : packoffset(c0);") && !strstr(s->code, "uniform float Power"));
+    CHECK(strstr(s->code, "BEFORE") == s->code && strstr(s->code, "float Power : packoffset(c0);") &&
+          !strstr(s->code, "uniform float Power"));
     /* Lines stay where they were. */
     const char *body = strstr(s->code, "#line 1 \"shader\"\n");
     int lines = 0;
     for (const char *c = body; c && c < strstr(s->code, "float4 surface"); c++) lines += *c == '\n';
     CHECK(lines == 7);
-    s->params[0].value[0] = 1.25f; s->params[1].value[0] = 0.75f;
+    s->params[0].value[0] = 1.25f;
+    s->params[1].value[0] = 0.75f;
     char *t = ie_shader_write_values(s);
-    ie_shader *u = ie_shader_parse("uniform float3 Tint < type = \"colour\"; > = 0; uniform float Other = 9; uniform float Power = 0;"
-                                   "float4 surface(Surface s) { return 0; } void vertex(inout float3 p, inout float3 n, inout float2 uv) {}", "", "", err, sizeof err, &line);
+    ie_shader *u = ie_shader_parse(
+        "uniform float3 Tint < type = \"colour\"; > = 0; uniform float Other = 9; uniform float Power = 0;"
+        "float4 surface(Surface s) { return 0; } void vertex(inout float3 p, inout float3 n, inout float2 uv) {}",
+        "", "", err, sizeof err, &line);
     CHECK(u && u->has_vertex);
     if (u && t) {
         ie_shader_read_values(u, t, strlen(t));
-        CHECK(u->params[0].value[0] == 0.75f && u->params[0].value[1] == 0.5f && u->params[1].value[0] == 9 && u->params[2].value[0] == 1.25f);
-        ie_shader_read_values(u, "Tint 1 Power 7 Tint", 19);           /* cut short */
+        CHECK(u->params[0].value[0] == 0.75f && u->params[0].value[1] == 0.5f && u->params[1].value[0] == 9 &&
+              u->params[2].value[0] == 1.25f);
+        ie_shader_read_values(u, "Tint 1 Power 7 Tint", 19); /* cut short */
         CHECK(u->params[0].value[0] == 0.75f && u->params[2].value[0] == 7);
         ie_shader_copy_values(s, u);
         CHECK(s->params[0].value[0] == 7);
@@ -447,20 +519,39 @@ static void test_shader_text(void) {
     free(t);
     ie_shader_free(u);
     ie_shader_free(s);
-    static const struct { const char *text; int line; } BAD[] = {
-        { "float4 other() {}", 0 }, { "float4 surface(Surface s) {} float4 image(float2 a, float4 b) {}", 0 },
-        { "\nuniform matrix M;", 2 }, { "\n\nuniform float A = x;", 3 }, { "uniform float A", 1 }, { "uniform float3 A = { 1, 2 };", 1 },
-        { "uniform float A < min 3; >;", 1 }, { "uniform float A = 1;\nuniform float A = 1;", 2 }, { "uniform", 1 }, { "uniform float A <", 1 }, { "/* open", 0 }, { "", 0 } };
+    static const struct {
+        const char *text;
+        int line;
+    } BAD[] = { { "float4 other() {}", 0 },
+                { "float4 surface(Surface s) {} float4 image(float2 a, float4 b) {}", 0 },
+                { "\nuniform matrix M;", 2 },
+                { "\n\nuniform float A = x;", 3 },
+                { "uniform float A", 1 },
+                { "uniform float3 A = { 1, 2 };", 1 },
+                { "uniform float A < min 3; >;", 1 },
+                { "uniform float A = 1;\nuniform float A = 1;", 2 },
+                { "uniform", 1 },
+                { "uniform float A <", 1 },
+                { "/* open", 0 },
+                { "", 0 } };
     for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) {
         err[0] = 0;
         CHECK(!ie_shader_parse(BAD[i].text, "", "", err, sizeof err, &line) && err[0]);
-        if (line != BAD[i].line) { fprintf(stderr, "case %d: line %d, %s\n", (int)i, line, err); CHECK(false); }
+        if (line != BAD[i].line) {
+            fprintf(stderr, "case %d: line %d, %s\n", (int)i, line, err);
+            CHECK(false);
+        }
     }
 }
 
 static void add_solid(ie_doc *d, const char *name, int r, int g, int b) {
     static uint8_t px[64 * 32 * 4];
-    for (int i = 0; i < 64 * 32; i++) { px[i * 4] = (uint8_t)r; px[i * 4 + 1] = (uint8_t)g; px[i * 4 + 2] = (uint8_t)b; px[i * 4 + 3] = 255; }
+    for (int i = 0; i < 64 * 32; i++) {
+        px[i * 4] = (uint8_t)r;
+        px[i * 4 + 1] = (uint8_t)g;
+        px[i * 4 + 2] = (uint8_t)b;
+        px[i * 4 + 3] = 255;
+    }
     CHECK(ie_doc_add_image_layer(d, name, 0, 0, 64, 32, px));
 }
 
@@ -473,17 +564,20 @@ static void test_export(void) {
     add_solid(d, "[roughness] R", 50, 50, 50);
     add_solid(d, "[metallic] M", 90, 90, 90);
     CHECK(ie_export_list(d, IE_EXPORT_GODOT, f, IE_CH_COUNT) == 3);
-    CHECK(ie_export_pixels(d, IE_EXPORT_GODOT, "_orm", px) && px[0] == 255 && px[1] == 50 && px[2] == 90 && px[3] == 255);
+    CHECK(ie_export_pixels(d, IE_EXPORT_GODOT, "_orm", px) && px[0] == 255 && px[1] == 50 && px[2] == 90 &&
+          px[3] == 255);
     CHECK(ie_export_pixels(d, IE_EXPORT_GODOT, "_normal", px) && px[0] == 140 && px[1] == 200 && px[2] == 230);
     CHECK(ie_export_pixels(d, IE_EXPORT_UNREAL, "_Normal", px) && px[0] == 140 && px[1] == 56 && px[2] == 230);
-    CHECK(ie_export_pixels(d, IE_EXPORT_UNITY, "_MetallicSmoothness", px) && px[0] == 90 && px[2] == 90 && px[3] == 205);
+    CHECK(ie_export_pixels(d, IE_EXPORT_UNITY, "_MetallicSmoothness", px) && px[0] == 90 && px[2] == 90 &&
+          px[3] == 205);
     CHECK(!ie_export_pixels(d, IE_EXPORT_UNITY, "_orm", px));
 
     ie_buf b;
     memset(&b, 0, sizeof b);
     CHECK(ie_write_ktx2(px, 64, 32, false, false, &b));
     const size_t levels = b.data[40], top = b.data[80] | (size_t)b.data[81] << 8;
-    CHECK(levels == 7 && b.data[20] == 64 && b.data[24] == 32 && top + 64 * 32 * 4 == b.len && !memcmp(b.data + top, px, sizeof px));
+    CHECK(levels == 7 && b.data[20] == 64 && b.data[24] == 32 && top + 64 * 32 * 4 == b.len &&
+          !memcmp(b.data + top, px, sizeof px));
     const size_t last = 80 + 6 * 24, at = b.data[last] | (size_t)b.data[last + 1] << 8;
     CHECK(b.data[last + 8] == 4 && at % 4 == 0 && b.data[at] == 90 && b.data[at + 3] == 205);
     const char *dir = getenv("IE_TEST_OUT");
@@ -491,7 +585,10 @@ static void test_export(void) {
         char path[400];
         snprintf(path, sizeof path, "%s/test.ktx2", dir);
         FILE *o = fopen(path, "wb");
-        if (o) { fwrite(b.data, 1, b.len, o); fclose(o); }
+        if (o) {
+            fwrite(b.data, 1, b.len, o);
+            fclose(o);
+        }
     }
     ie_buf_free(&b);
     ie_doc_free(d);
@@ -505,17 +602,19 @@ static void test_channel_tree(void) {
     if (!px) return;
     add_solid(d, "Wear", 100, 100, 100);
     CHECK(ie_doc_group_layer(d, 1, "[roughness] Metal parts"));
-    CHECK(ie_doc_layer_channel(d, 1) == IE_CH_ROUGHNESS && ie_doc_layer_channel(d, 2) == IE_CH_ROUGHNESS && ie_doc_layer_channel(d, 0) == IE_CH_COLOUR);
+    CHECK(ie_doc_layer_channel(d, 1) == IE_CH_ROUGHNESS && ie_doc_layer_channel(d, 2) == IE_CH_ROUGHNESS &&
+          ie_doc_layer_channel(d, 0) == IE_CH_COLOUR);
     CHECK(ie_doc_pick(d, 10, 10, p) && rgb_is(p, 255, 255, 255, 0));
     ie_doc_set_view_channel(d, IE_CH_ROUGHNESS);
     CHECK(ie_doc_pick(d, 10, 10, p) && rgb_is(p, 100, 100, 100, 0));
-    CHECK(ie_material_has_channel(d, IE_CH_ROUGHNESS) && ie_material_flatten(d, IE_CH_ROUGHNESS, px) && rgb_is(px, 100, 100, 100, 0));
+    CHECK(ie_material_has_channel(d, IE_CH_ROUGHNESS) && ie_material_flatten(d, IE_CH_ROUGHNESS, px) &&
+          rgb_is(px, 100, 100, 100, 0));
     /* A tag of its own takes a layer out of the group's channel, in one undo step. */
     ie_layer_props q = *ie_doc_layer(d, 1);
     snprintf(q.name, sizeof q.name, "[colour] Wear");
     CHECK(ie_doc_set_props(d, 1, &q, NULL) && ie_doc_layer_channel(d, 1) == IE_CH_COLOUR);
     CHECK(ie_doc_pick(d, 10, 10, p) && p[3] == 0 && !ie_material_has_channel(d, IE_CH_ROUGHNESS));
-    CHECK(!ie_doc_merge_group(d, 2));                 /* would lose a channel */
+    CHECK(!ie_doc_merge_group(d, 2)); /* would lose a channel */
     CHECK(ie_doc_undo(d) && ie_doc_pick(d, 10, 10, p) && rgb_is(p, 100, 100, 100, 0));
     /* Inverting numbers is exact: no colour curve gets in the way. */
     ie_doc_set_active(d, 1);
@@ -543,7 +642,7 @@ static void test_channel_tree(void) {
     ie_doc_stroke_end(d);
     CHECK(rgb_is(layer_px(d, 0, 10, 30), 255, 255, 255, 0) && rgb_is(layer_px(d, 1, 10, 30), 100, 100, 100, 0));
     CHECK(ie_material_flatten(d, IE_CH_ROUGHNESS, px));
-    CHECK(rgb_is(px + 30 * 300 * 4 + 40, 127, 127, 127, 1));      /* the default, inverted */
+    CHECK(rgb_is(px + 30 * 300 * 4 + 40, 127, 127, 127, 1)); /* the default, inverted */
     /* A hidden group takes its channel along. */
     q = *ie_doc_layer(d, 3);
     q.visible = false;
@@ -551,13 +650,15 @@ static void test_channel_tree(void) {
     CHECK(ie_doc_undo(d));
     /* Flattening keeps one layer for each channel. */
     CHECK(ie_doc_flatten_layers(d) && ie_doc_layer_count(d) == 2);
-    CHECK(ie_doc_layer_channel(d, 0) == IE_CH_COLOUR && ie_doc_layer_channel(d, 1) == IE_CH_ROUGHNESS && ie_doc_active(d) == 1);
+    CHECK(ie_doc_layer_channel(d, 0) == IE_CH_COLOUR && ie_doc_layer_channel(d, 1) == IE_CH_ROUGHNESS &&
+          ie_doc_active(d) == 1);
     CHECK(rgb_is(layer_px(d, 1, 10, 5), 155, 155, 155, 1) && rgb_is(layer_px(d, 0, 10, 5), 255, 255, 255, 0));
     CHECK(ie_doc_undo(d) && ie_doc_layer_count(d) == 4);
     /* Textures made for the old size do not touch a resized document. */
     ie_material *m = ie_material_new(d, 4096);
     CHECK(m && !ie_material_update(m, d, 100));
-    CHECK(ie_doc_scale_image(d, 700, 500, IE_FILTER_SMOOTH) && !ie_material_update(m, d, 100) && ie_material_width(m) == 300);
+    CHECK(ie_doc_scale_image(d, 700, 500, IE_FILTER_SMOOTH) && !ie_material_update(m, d, 100) &&
+          ie_material_width(m) == 300);
     ie_material_free(m);
     /* Infinite canvases refuse what needs a texture. */
     ie_doc *e = ie_doc_to_infinite(d);
@@ -578,7 +679,8 @@ static void test_examples(void) {
         const int w = ie_doc_width(d), h = ie_doc_height(d);
         CHECK(w == e->width && h == e->height && ie_doc_mode(d) == IE_CANVAS_WRAP);
         CHECK(!ie_doc_can_undo(d) && !ie_doc_modified(d) && ie_doc_layer_channel(d, ie_doc_active(d)) == e->show);
-        CHECK(ie_material_has_channel(d, IE_CH_COLOUR) && ie_material_has_channel(d, IE_CH_NORMAL) && ie_material_has_channel(d, IE_CH_HEIGHT));
+        CHECK(ie_material_has_channel(d, IE_CH_COLOUR) && ie_material_has_channel(d, IE_CH_NORMAL) &&
+              ie_material_has_channel(d, IE_CH_HEIGHT));
         uint8_t *px = (uint8_t *)malloc((size_t)w * (size_t)h * 4);
         CHECK(px && ie_material_flatten(d, IE_CH_NORMAL, px));
         /* Normals are unit vectors that point out, lean both ways alike and differ from place to place. */
@@ -588,19 +690,23 @@ static void test_examples(void) {
             const double x = px[k * 4] - 128.0, y = px[k * 4 + 1] - 128.0, z = px[k * 4 + 2] - 128.0;
             if (fabs(sqrt(x * x + y * y + z * z) - 127.0) > 2.0 || z <= 0) wrong++;
             if (fabs(x) + fabs(y) > 12) lean++;
-            sum[0] += x; sum[1] += y;
+            sum[0] += x;
+            sum[1] += y;
         }
         CHECK(wrong == 0 && lean > w * h / 50 && fabs(sum[0]) < w * h && fabs(sum[1]) < w * h);
         /* No seam: the step across the edges is like the steps inside. */
         for (int c = 0; px && c < 2; c++) {
             CHECK(ie_material_flatten(d, c ? IE_CH_HEIGHT : IE_CH_COLOUR, px));
             double edge[2] = { 0, 0 }, in[2] = { 0, 0 };
-            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
-                const int here = px[(y * w + x) * 4], right = px[(y * w + (x + 1) % w) * 4], down = px[((y + 1) % h * w + x) * 4];
-                *(x == w - 1 ? &edge[0] : &in[0]) += abs(here - right) / (double)(x == w - 1 ? h : h * (w - 1));
-                *(y == h - 1 ? &edge[1] : &in[1]) += abs(here - down) / (double)(y == h - 1 ? w : w * (h - 1));
-            }
-            if (edge[0] > in[0] * 4 + 3 || edge[1] > in[1] * 4 + 3) fprintf(stderr, "seam in %s: %g %g, inside %g %g\n", e->name, edge[0], edge[1], in[0], in[1]);
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++) {
+                    const int here = px[(y * w + x) * 4], right = px[(y * w + (x + 1) % w) * 4],
+                              down = px[((y + 1) % h * w + x) * 4];
+                    *(x == w - 1 ? &edge[0] : &in[0]) += abs(here - right) / (double)(x == w - 1 ? h : h * (w - 1));
+                    *(y == h - 1 ? &edge[1] : &in[1]) += abs(here - down) / (double)(y == h - 1 ? w : w * (h - 1));
+                }
+            if (edge[0] > in[0] * 4 + 3 || edge[1] > in[1] * 4 + 3)
+                fprintf(stderr, "seam in %s: %g %g, inside %g %g\n", e->name, edge[0], edge[1], in[0], in[1]);
             CHECK(edge[0] <= in[0] * 4 + 3 && edge[1] <= in[1] * 4 + 3);
         }
         free(px);

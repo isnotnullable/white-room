@@ -8,27 +8,27 @@
 /* A name as a picture. Fonts are read from disk for this, so it is done only
  * for what is in view, and for a few of them in each frame. */
 struct Row {
-    bool         used, bad;             /* bad: not a font that we can draw */
-    bool         plain;                 /* the name is not readable in this font: the picture is a sample of it */
-    int          font, w, h, seen;      /* seen: the last frame that showed it */
+    bool used, bad;       /* bad: not a font that we can draw */
+    bool plain;           /* the name is not readable in this font: the picture is a sample of it */
+    int font, w, h, seen; /* seen: the last frame that showed it */
     SDL_Texture *tex;
 };
 
 /* The characters of the font under the pointer. */
 struct Sheet {
-    bool         on, bad;
-    int          font, count, first;    /* first: of the page in the picture */
-    uint32_t    *chars;
+    bool on, bad;
+    int font, count, first; /* first: of the page in the picture */
+    uint32_t *chars;
     SDL_Texture *tex;
-    int          cols, rows, cell, drawn, w, h;
+    int cols, rows, cell, drawn, w, h;
 };
 
 static struct {
-    Row    rows[96];
-    Sheet  sheet;
-    bool   busy;
-    Uint64 since;                       /* start of this frame's work */
-    int    frame;
+    Row rows[96];
+    Sheet sheet;
+    bool busy;
+    Uint64 since; /* start of this frame's work */
+    int frame;
 } g;
 
 static const uint8_t *bytes(int font, size_t *len, int *index) {
@@ -58,7 +58,10 @@ static SDL_Texture *upload(SDL_Renderer *ren, const uint8_t *cov, int w, int h) 
         ok = SDL_UpdateTexture(t, NULL, px, w * 4) && SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
     }
     SDL_free(px);
-    if (!ok) { SDL_DestroyTexture(t); t = NULL; }
+    if (!ok) {
+        SDL_DestroyTexture(t);
+        t = NULL;
+    }
     return t;
 }
 
@@ -66,7 +69,8 @@ static void put(ImDrawList *dl, SDL_Texture *t, ImVec2 at, int w, int h, float d
     /* On whole pixels, or it blurs. */
     at.x = SDL_roundf(at.x * density) / density;
     at.y = SDL_roundf(at.y * density) / density;
-    dl->AddImage((ImTextureID)(intptr_t)t, at, ImVec2(at.x + (float)w / density, at.y + (float)h / density), ImVec2(0, 0), ImVec2(1, 1), colour);
+    dl->AddImage((ImTextureID)(intptr_t)t, at, ImVec2(at.x + (float)w / density, at.y + (float)h / density),
+                 ImVec2(0, 0), ImVec2(1, 1), colour);
 }
 
 static const char *name_of(int font) { return font >= 0 ? fonts_name(font) : "Built in"; }
@@ -90,7 +94,7 @@ static void draw_row(SDL_Renderer *ren, Row *r, float size) {
         }
         /* A little room on the left, for letters that reach back. */
         const float end = r->bad ? 0 : ie_font_line(f, size, text, size * 0.15f, cov, r->w, r->h, r->w);
-        if (!r->plain && end > (float)r->w) {                 /* a long name: smaller, down to a point */
+        if (!r->plain && end > (float)r->w) { /* a long name: smaller, down to a point */
             SDL_memset(cov, 0, (size_t)r->w * (size_t)r->h);
             ie_font_line(f, size * SDL_max(0.6f, (float)r->w / (end + 2)), text, size * 0.15f, cov, r->w, r->h, r->w);
         }
@@ -104,15 +108,24 @@ static void draw_row(SDL_Renderer *ren, Row *r, float size) {
 static Row *row_for(SDL_Renderer *ren, int font, int w, int h, float size) {
     Row *old = NULL;
     for (Row &r : g.rows) {
-        if (r.used && r.font == font && r.w == w && r.h == h) { r.seen = g.frame; return &r; }
-        if (r.used && r.seen >= g.frame - 1) continue;        /* may be in a draw list */
+        if (r.used && r.font == font && r.w == w && r.h == h) {
+            r.seen = g.frame;
+            return &r;
+        }
+        if (r.used && r.seen >= g.frame - 1) continue; /* may be in a draw list */
         if (!old || (old->used && (!r.used || r.seen < old->seen))) old = &r;
     }
-    if (!old || SDL_GetTicksNS() - g.since > 8 * SDL_NS_PER_MS) { g.busy = g.busy || old; return NULL; }
+    if (!old || SDL_GetTicksNS() - g.since > 8 * SDL_NS_PER_MS) {
+        g.busy = g.busy || old;
+        return NULL;
+    }
     SDL_DestroyTexture(old->tex);
     SDL_zerop(old);
     old->used = true;
-    old->font = font; old->w = w; old->h = h; old->seen = g.frame;
+    old->font = font;
+    old->w = w;
+    old->h = h;
+    old->seen = g.frame;
     draw_row(ren, old, size);
     return old;
 }
@@ -142,7 +155,10 @@ static void sheet_draw(SDL_Renderer *ren, int cols, int rows, int cell) {
     if (s->tex && s->cols == cols && s->rows == rows && s->cell == cell && s->drawn == s->first) return;
     SDL_DestroyTexture(s->tex);
     s->tex = NULL;
-    s->cols = cols; s->rows = rows; s->cell = cell; s->drawn = s->first;
+    s->cols = cols;
+    s->rows = rows;
+    s->cell = cell;
+    s->drawn = s->first;
     const int n = SDL_min(s->count - s->first, cols * rows);
     s->w = cols * cell;
     s->h = (n + cols - 1) / cols * cell;
@@ -151,7 +167,8 @@ static void sheet_draw(SDL_Renderer *ren, int cols, int rows, int cell) {
     const int pad = SDL_max(1, cell / 16), in = cell - pad * 2;
     for (int i = 0; f && i < n; i++)
         ie_font_cell(f, (float)cell * 0.66f, s->chars[s->first + i],
-                     cov + (size_t)(i / cols * cell + pad) * (size_t)s->w + (size_t)(i % cols * cell + pad), in, in, s->w);
+                     cov + (size_t)(i / cols * cell + pad) * (size_t)s->w + (size_t)(i % cols * cell + pad), in, in,
+                     s->w);
     if (f) s->tex = upload(ren, cov, s->w, s->h);
     ie_font_close(f);
     SDL_free(cov);
@@ -170,7 +187,8 @@ static void sheet_show(SDL_Renderer *ren, float density, int font, ImVec2 min, I
     const int cell = SDL_max(8, (int)SDL_roundf(em * 3.0f * density));
     const float side = (float)cell / density;
     const float wide = SDL_min((on_left ? left : right) - gap * 2, em * 52.0f) - st.WindowPadding.x * 2;
-    const float high = vp->WorkSize.y - gap * 2 - st.WindowPadding.y * 2 - ImGui::GetTextLineHeightWithSpacing() * 2 - st.ItemSpacing.y;
+    const float high = vp->WorkSize.y - gap * 2 - st.WindowPadding.y * 2 - ImGui::GetTextLineHeightWithSpacing() * 2 -
+                       st.ItemSpacing.y;
     const int cols = SDL_max(1, (int)(wide / side)), rows = SDL_max(1, (int)(high / side)), page = cols * rows;
     if (s->count > page) {
         /* Dear ImGui turns the wheel sideways while Shift is down. */
@@ -180,19 +198,25 @@ static void sheet_show(SDL_Renderer *ren, float density, int font, ImVec2 min, I
         s->first = s->first / page * page;
         if (turn < 0) s->first = SDL_min(s->first + page, last);
         if (turn > 0) s->first = SDL_max(s->first - page, 0);
-    } else s->first = 0;
+    } else
+        s->first = 0;
     if (!s->bad) sheet_draw(ren, cols, rows, cell);
 
-    ImGui::SetNextWindowPos(ImVec2(on_left ? min.x - gap : max.x + gap, vp->WorkPos.y + gap), ImGuiCond_Always, ImVec2(on_left ? 1.0f : 0.0f, 0.0f));
+    ImGui::SetNextWindowPos(ImVec2(on_left ? min.x - gap : max.x + gap, vp->WorkPos.y + gap), ImGuiCond_Always,
+                            ImVec2(on_left ? 1.0f : 0.0f, 0.0f));
     if (!ImGui::BeginTooltip()) return;
     ImGui::TextUnformatted(name_of(font));
-    if (s->bad || !s->tex) ImGui::TextDisabled("The editor cannot draw this font.");
+    if (s->bad || !s->tex)
+        ImGui::TextDisabled("The editor cannot draw this font.");
     else {
         const ImVec2 at = ImGui::GetCursorScreenPos();
         ImGui::Dummy(ImVec2((float)s->w / density, (float)s->h / density));
         put(ImGui::GetWindowDrawList(), s->tex, at, s->w, s->h, density, ImGui::GetColorU32(ImGuiCol_Text));
-        if (s->count > page) ImGui::TextDisabled("%d to %d of %d characters. Shift + mouse wheel shows the rest.", s->first + 1, SDL_min(s->first + page, s->count), s->count);
-        else ImGui::TextDisabled(s->count == 1 ? "1 character" : "%d characters", s->count);
+        if (s->count > page)
+            ImGui::TextDisabled("%d to %d of %d characters. Shift + mouse wheel shows the rest.", s->first + 1,
+                                SDL_min(s->first + page, s->count), s->count);
+        else
+            ImGui::TextDisabled(s->count == 1 ? "1 character" : "%d characters", s->count);
     }
     ImGui::EndTooltip();
 }
@@ -207,9 +231,11 @@ static void name_in(SDL_Renderer *ren, float density, int font, ImVec2 min, ImVe
     dl->PushClipRect(min, max, true);
     float x = min.x + pad;
     if (!r || !r->tex || r->plain) {
-        dl->AddText(ImVec2(x, mid - ImGui::GetFontSize() * 0.5f), r && r->bad ? ImGui::GetColorU32(ImGuiCol_TextDisabled) : colour, name);
+        dl->AddText(ImVec2(x, mid - ImGui::GetFontSize() * 0.5f),
+                    r && r->bad ? ImGui::GetColorU32(ImGuiCol_TextDisabled) : colour, name);
         x += ImGui::CalcTextSize(name).x + pad;
-    } else x -= size * 0.15f / density;
+    } else
+        x -= size * 0.15f / density;
     if (r && r->tex) put(dl, r->tex, ImVec2(x, mid - (float)h * 0.5f / density), w, h, density, colour);
     dl->PopClipRect();
 }
@@ -222,7 +248,8 @@ bool font_list(SDL_Renderer *ren, float density, int *font) {
     const float em = ImGui::GetFontSize(), tall = SDL_roundf(em * 2.0f), wide = em * 24.0f;
     const float size = em * 1.35f * density;
     const ImGuiStyle &st = ImGui::GetStyle();
-    const int w = (int)SDL_ceilf((wide - st.WindowPadding.x * 2 - st.ScrollbarSize - st.FramePadding.x) * density), h = (int)(tall * density);
+    const int w = (int)SDL_ceilf((wide - st.WindowPadding.x * 2 - st.ScrollbarSize - st.FramePadding.x) * density),
+              h = (int)(tall * density);
 
     /* Tall enough for the larger letters. */
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, SDL_floorf(em * 0.42f)));
@@ -237,27 +264,37 @@ bool font_list(SDL_Renderer *ren, float density, int *font) {
         if (opened) filter[0] = 0;
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##filter", "Search fonts", filter, sizeof filter);
-        const ImVec2 list = ImGui::GetWindowPos(), end(list.x + ImGui::GetWindowSize().x, list.y + ImGui::GetWindowSize().y);
+        const ImVec2 list = ImGui::GetWindowPos(),
+                     end(list.x + ImGui::GetWindowSize().x, list.y + ImGui::GetWindowSize().y);
         int over = -2;
         for (int i = -1; i < fonts_count(); i++) {
             if (filter[0] && !SDL_strcasestr(name_of(i), filter)) continue;
             ImGui::PushID(i);
-            if (ImGui::Selectable("##name", i == *font, 0, ImVec2(0, tall))) { *font = i; changed = true; }
+            if (ImGui::Selectable("##name", i == *font, 0, ImVec2(0, tall))) {
+                *font = i;
+                changed = true;
+            }
             if (opened && i == *font) ImGui::SetScrollHereY();
-            if (ImGui::IsItemVisible()) name_in(ren, density, i, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), w, h, size);
+            if (ImGui::IsItemVisible())
+                name_in(ren, density, i, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), w, h, size);
             if (ImGui::IsItemHovered()) over = i;
             ImGui::PopID();
         }
         if (over != -2) sheet_show(ren, density, over, list, end);
         ImGui::EndCombo();
-    } else sheet_drop();
+    } else
+        sheet_drop();
     /* On top of the closed list, left of its arrow. */
     name_in(ren, density, *font, at, ImVec2(at.x + box.x - box.y, at.y + box.y), w, h, size);
     if (!g.sheet.on) fonts_peek_done();
     return changed;
 }
 
-bool font_list_busy(void) { const bool b = g.busy; g.busy = false; return b; }
+bool font_list_busy(void) {
+    const bool b = g.busy;
+    g.busy = false;
+    return b;
+}
 
 void font_list_forget(void) {
     for (Row &r : g.rows) SDL_DestroyTexture(r.tex);

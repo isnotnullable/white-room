@@ -22,10 +22,25 @@ static void SDLCALL picked(void *user, const char *const *files, int filter) {
     SDL_PushEvent(&e);
 }
 
-void mobile_pick(SDL_Window *win, Uint32 event) { SDL_ShowOpenFileDialog(picked, (void *)(uintptr_t)event, win, NULL, 0, NULL, false); }
-bool mobile_export(SDL_Window *win, const char *path, const char *mime) { (void)win; SDL_Log("export %s as %s", path, mime); return true; }
+void mobile_pick(SDL_Window *win, Uint32 event) {
+    SDL_ShowOpenFileDialog(picked, (void *)(uintptr_t)event, win, NULL, 0, NULL, false);
+}
+bool mobile_export(SDL_Window *win, const char *path, const char *mime) {
+    (void)win;
+    SDL_Log("export %s as %s", path, mime);
+    return true;
+}
 void mobile_keeping(void) {}
 void mobile_kept(void) {}
 void mobile_leave(SDL_Window *win) { SDL_MinimizeWindow(win); }
-bool mobile_secret_save(const char *name, const char *value) { (void)name; (void)value; return false; }
-bool mobile_secret_load(const char *name, char *out, size_t cap) { (void)name; (void)out; (void)cap; return false; }
+bool mobile_secret_save(const char *name, const char *value) {
+    (void)name;
+    (void)value;
+    return false;
+}
+bool mobile_secret_load(const char *name, char *out, size_t cap) {
+    (void)name;
+    (void)out;
+    (void)cap;
+    return false;
+}

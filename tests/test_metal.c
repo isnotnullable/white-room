@@ -14,14 +14,23 @@
 #include <string.h>
 
 static int g_failed = 0, g_checks = 0;
-#define CHECK(cond) do { g_checks++; if (!(cond)) { g_failed++; \
-    fprintf(stderr, "%s:%d: CHECK failed: %s (%s)\n", __FILE__, __LINE__, #cond, g_name); } } while (0)
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        g_checks++;                                                                                                    \
+        if (!(cond)) {                                                                                                 \
+            g_failed++;                                                                                                \
+            fprintf(stderr, "%s:%d: CHECK failed: %s (%s)\n", __FILE__, __LINE__, #cond, g_name);                      \
+        }                                                                                                              \
+    } while (0)
 static const char *g_name = "", *g_dir;
 
 static char *translate(const ie_shader *s, bool vertex) {
     char msg[4096] = "";
     sc_blob b;
-    if (!sc_compile(s->code, vertex, SDL_GPU_SHADERFORMAT_SPIRV, &b, msg, sizeof msg)) { fprintf(stderr, "%s\n", msg); return NULL; }
+    if (!sc_compile(s->code, vertex, SDL_GPU_SHADERFORMAT_SPIRV, &b, msg, sizeof msg)) {
+        fprintf(stderr, "%s\n", msg);
+        return NULL;
+    }
     char *t = spirv_to_msl((const uint32_t *)b.data, b.size / 4, msg, sizeof msg);
     if (!t) fprintf(stderr, "%s\n", msg);
     if (t && g_dir) {
@@ -41,7 +50,8 @@ static bool names(const char *t, const char *mark, const char *what) {
 }
 
 int main(int argc, char **argv) {
-    static const char *const CH[] = { "Colour", "Normal", "Roughness", "Metallic", "Occlusion", "Height", "Emissive", "Texture1", "Texture2", "Texture3", "Texture4" };
+    static const char *const CH[] = { "Colour",   "Normal",   "Roughness", "Metallic", "Occlusion", "Height",
+                                      "Emissive", "Texture1", "Texture2",  "Texture3", "Texture4" };
     if (argc > 1) g_dir = argv[1];
     for (int i = 0; i < shader_library_count; i++) {
         char err[1000];
@@ -73,10 +83,13 @@ int main(int argc, char **argv) {
                 CHECK(!strstr(f, what) || names(f, mark, what));
             }
             if (s->kind == IE_SHADER_SURFACE)
-                CHECK(strstr(v, "position [[attribute(0)]]") && strstr(v, "normal [[attribute(1)]]") && strstr(v, "tangent [[attribute(2)]]") && strstr(v, "uv [[attribute(3)]]"));
-            CHECK(strstr(v, "[[user(locn3)]]") && strstr(f, "[[user(locn3)]]"));       /* uv leaves and arrives in the same place */
+                CHECK(strstr(v, "position [[attribute(0)]]") && strstr(v, "normal [[attribute(1)]]") &&
+                      strstr(v, "tangent [[attribute(2)]]") && strstr(v, "uv [[attribute(3)]]"));
+            CHECK(strstr(v, "[[user(locn3)]]") &&
+                  strstr(f, "[[user(locn3)]]")); /* uv leaves and arrives in the same place */
         }
-        free(v); free(f);
+        free(v);
+        free(f);
         ie_shader_free(s);
     }
     /* Something else than SPIR-V is refused, not a crash. */

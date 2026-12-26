@@ -28,24 +28,24 @@ extern "C" {
 typedef enum ie_layer_kind {
     IE_LAYER_RASTER = 0,
     IE_LAYER_GROUP,
-    IE_LAYER_ADJUST,      /* changes the colours of what is below it in its group */
-    IE_LAYER_TEXT         /* pixels made from a stored ie_text */
+    IE_LAYER_ADJUST, /* changes the colours of what is below it in its group */
+    IE_LAYER_TEXT    /* pixels made from a stored ie_text */
 } ie_layer_kind;
 
 ie_layer_kind ie_doc_layer_kind(const ie_doc *d, int i);
-int           ie_doc_layer_depth(const ie_doc *d, int i);
+int ie_doc_layer_depth(const ie_doc *d, int i);
 /* Lowest index that belongs to entry i: its bottom child, or i itself. */
-int           ie_doc_layer_first(const ie_doc *d, int i);
+int ie_doc_layer_first(const ie_doc *d, int i);
 
-bool ie_doc_add_group(ie_doc *d, const char *name);           /* empty, above the active layer */
-bool ie_doc_group_layer(ie_doc *d, int i, const char *name);  /* put entry i into a new group */
+bool ie_doc_add_group(ie_doc *d, const char *name);          /* empty, above the active layer */
+bool ie_doc_group_layer(ie_doc *d, int i, const char *name); /* put entry i into a new group */
 bool ie_doc_ungroup(ie_doc *d, int i);
 bool ie_doc_add_adjustment(ie_doc *d, const char *name, const ie_adjust *a);
 /* One place up or down, into and out of groups as they come. */
 bool ie_doc_move_layer_step(ie_doc *d, int i, bool up);
-bool ie_doc_merge_group(ie_doc *d, int i);                    /* a group becomes one raster layer, if it holds one texture channel */
-bool ie_doc_flatten_layers(ie_doc *d);                        /* everything visible becomes one layer per texture channel */
-bool ie_doc_rasterize(ie_doc *d, int i);                      /* text to plain pixels */
+bool ie_doc_merge_group(ie_doc *d, int i); /* a group becomes one raster layer, if it holds one texture channel */
+bool ie_doc_flatten_layers(ie_doc *d);     /* everything visible becomes one layer per texture channel */
+bool ie_doc_rasterize(ie_doc *d, int i);   /* text to plain pixels */
 
 /* Clipping. An entry with props.clip belongs to the nearest entry below it, at
  * the same depth, that has not: its base. It is blended with the base's colours
@@ -54,36 +54,36 @@ bool ie_doc_rasterize(ie_doc *d, int i);                      /* text to plain p
  * group with entries clipped to it is composed on its own first. */
 /* The base of entry i, or -1 when it is not clipped or has nothing to be
  * clipped to: an adjustment layer, or another texture channel. */
-int  ie_doc_clip_base(const ie_doc *d, int i);
-bool ie_doc_can_clip(const ie_doc *d, int i);                 /* would props.clip do something? */
+int ie_doc_clip_base(const ie_doc *d, int i);
+bool ie_doc_can_clip(const ie_doc *d, int i); /* would props.clip do something? */
 /* One undo step. Releasing an entry also releases those clipped above it. */
 bool ie_doc_set_clip(ie_doc *d, int i, bool on);
 
 /* For file loaders: append an entry on top without history. NULL pixels mean
  * none. Children come before their group. */
-bool ie_doc_load_entry(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p,
-                       int x, int y, int w, int h, const uint8_t *rgba);
-bool ie_doc_load_entry_px(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p,
-                          int x, int y, int w, int h, ie_format fmt, const void *px);
+bool ie_doc_load_entry(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p, int x, int y, int w, int h,
+                       const uint8_t *rgba);
+bool ie_doc_load_entry_px(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p, int x, int y, int w, int h,
+                          ie_format fmt, const void *px);
 
 /* ---- layer masks ----
  * The store holds how much is HIDDEN (A8), so a missing tile hides nothing. */
 typedef enum ie_mask_init { IE_MASK_SHOW_ALL = 0, IE_MASK_HIDE_ALL, IE_MASK_FROM_SELECTION } ie_mask_init;
 
-bool                 ie_doc_has_mask(const ie_doc *d, int i);
+bool ie_doc_has_mask(const ie_doc *d, int i);
 const ie_tile_store *ie_doc_mask_store(const ie_doc *d, int i);
-bool                 ie_doc_add_mask(ie_doc *d, int i, ie_mask_init init);
-bool                 ie_doc_remove_mask(ie_doc *d, int i, bool apply);
-bool                 ie_doc_invert_mask(ie_doc *d, int i);
+bool ie_doc_add_mask(ie_doc *d, int i, ie_mask_init init);
+bool ie_doc_remove_mask(ie_doc *d, int i, bool apply);
+bool ie_doc_invert_mask(ie_doc *d, int i);
 /* For file loaders: hide[] is w*h bytes. Sets the mask of the top entry. */
-bool                 ie_doc_load_mask(ie_doc *d, int x, int y, int w, int h, const uint8_t *hide);
+bool ie_doc_load_mask(ie_doc *d, int x, int y, int w, int h, const uint8_t *hide);
 
 /* What painting on the active layer changes. Adjustment layers and groups
  * have no pixels, so there it is always the mask. On a mask, paint in light
  * colours shows and in dark colours hides; the eraser hides. */
 typedef enum ie_target { IE_TARGET_NONE = 0, IE_TARGET_PIXELS, IE_TARGET_MASK } ie_target;
 ie_target ie_doc_target(const ie_doc *d);
-void      ie_doc_edit_mask(ie_doc *d, bool on);               /* not an undo step */
+void ie_doc_edit_mask(ie_doc *d, bool on); /* not an undo step */
 
 /* ---- selection ----
  * An A8 store; no selection means everything can be edited. An operation that
@@ -91,11 +91,11 @@ void      ie_doc_edit_mask(ie_doc *d, bool on);               /* not an undo ste
  * undone but does not make the document modified. */
 typedef enum ie_sel_op { IE_SEL_REPLACE = 0, IE_SEL_ADD, IE_SEL_SUBTRACT, IE_SEL_INTERSECT } ie_sel_op;
 
-bool                 ie_doc_has_selection(const ie_doc *d);
+bool ie_doc_has_selection(const ie_doc *d);
 const ie_tile_store *ie_doc_selection(const ie_doc *d);
-uint32_t             ie_doc_selection_version(const ie_doc *d);
+uint32_t ie_doc_selection_version(const ie_doc *d);
 /* The smallest rectangle with everything that is at all selected. */
-bool                 ie_doc_selection_bounds(const ie_doc *d, int *x0, int *y0, int *x1, int *y1);
+bool ie_doc_selection_bounds(const ie_doc *d, int *x0, int *y0, int *x1, int *y1);
 
 bool ie_doc_select_rect(ie_doc *d, double x0, double y0, double x1, double y1, ie_sel_op op);
 bool ie_doc_select_ellipse(ie_doc *d, double x0, double y0, double x1, double y1, ie_sel_op op);
@@ -103,28 +103,28 @@ bool ie_doc_select_polygon(ie_doc *d, const double *xy, int n, ie_sel_op op);
 /* Pixels like the one at (x, y): only the connected area, or everywhere; from
  * the active layer or from the whole picture. */
 bool ie_doc_select_similar(ie_doc *d, int x, int y, int tolerance, bool connected, bool whole_picture, ie_sel_op op);
-bool ie_doc_select_layer(ie_doc *d, int i, ie_sel_op op);     /* the layer's opaque pixels */
+bool ie_doc_select_layer(ie_doc *d, int i, ie_sel_op op); /* the layer's opaque pixels */
 bool ie_doc_select_all(ie_doc *d);
 bool ie_doc_select_none(ie_doc *d);
 bool ie_doc_select_invert(ie_doc *d);
-bool ie_doc_select_grow(ie_doc *d, int px);                   /* negative shrinks */
+bool ie_doc_select_grow(ie_doc *d, int px); /* negative shrinks */
 bool ie_doc_select_feather(ie_doc *d, float radius);
 
-bool ie_doc_clear_selected(ie_doc *d);                        /* on the active layer */
+bool ie_doc_clear_selected(ie_doc *d); /* on the active layer */
 /* The selected part of the active layer, or of the whole picture. Returns
  * malloc'd RGBA8, NULL when nothing is there. */
 uint8_t *ie_doc_copy_selected(ie_doc *d, bool whole_picture, int *x, int *y, int *w, int *h);
 /* The same as RGBA8 or RGBA16. */
-void    *ie_doc_copy_selected_px(ie_doc *d, bool whole_picture, ie_format fmt, int *x, int *y, int *w, int *h);
+void *ie_doc_copy_selected_px(ie_doc *d, bool whole_picture, ie_format fmt, int *x, int *y, int *w, int *h);
 bool ie_doc_layer_from_selected(ie_doc *d, bool cut);
 
 /* ---- painting ---- */
 typedef enum ie_gradient_shape { IE_GRADIENT_LINEAR = 0, IE_GRADIENT_RADIAL, IE_GRADIENT_MIRROR } ie_gradient_shape;
 typedef struct ie_gradient {
     ie_gradient_shape shape;
-    double  x0, y0, x1, y1;
-    uint8_t from[4], to[4];       /* sRGB, straight alpha */
-    float   opacity;
+    double x0, y0, x1, y1;
+    uint8_t from[4], to[4]; /* sRGB, straight alpha */
+    float opacity;
 } ie_gradient;
 bool ie_doc_gradient(ie_doc *d, const ie_gradient *g);
 
@@ -139,11 +139,11 @@ bool ie_doc_transform(ie_doc *d, const double m[6], ie_filter f);
 
 /* For a live preview: take the pixels that ie_doc_transform would move out of
  * the picture and show them some other way. No other edit works until lift_end. */
-bool     ie_doc_lift_begin(ie_doc *d);
-void     ie_doc_lift_end(ie_doc *d);
-bool     ie_doc_lifted(const ie_doc *d);
+bool ie_doc_lift_begin(ie_doc *d);
+void ie_doc_lift_end(ie_doc *d);
+bool ie_doc_lifted(const ie_doc *d);
 /* Bounds of those pixels. False when there are none. */
-bool     ie_doc_lift_bounds(const ie_doc *d, int *x0, int *y0, int *x1, int *y1);
+bool ie_doc_lift_bounds(const ie_doc *d, int *x0, int *y0, int *x1, int *y1);
 /* The same pixels as malloc'd RGBA8 at 1/k of the size, k chosen so that no
  * side is over max_side. */
 uint8_t *ie_doc_lift_image(ie_doc *d, int max_side, int *w, int *h, int *k);
@@ -159,20 +159,20 @@ bool ie_doc_turn_image(ie_doc *d, ie_turn t);
 /* ---- text ---- */
 #define IE_TEXT_MAX 2048
 typedef struct ie_text {
-    char    text[IE_TEXT_MAX];    /* UTF-8, lines separated by \n */
-    char    font[256];            /* a name, for finding the font again */
-    double  x, y;                 /* anchor: start of the first baseline */
-    float   size;                 /* pixels per em */
-    float   line;                 /* line distance, 1 = the font's own */
-    int32_t align;                /* 0 left, 1 centre, 2 right of the anchor */
+    char text[IE_TEXT_MAX]; /* UTF-8, lines separated by \n */
+    char font[256];         /* a name, for finding the font again */
+    double x, y;            /* anchor: start of the first baseline */
+    float size;             /* pixels per em */
+    float line;             /* line distance, 1 = the font's own */
+    int32_t align;          /* 0 left, 1 centre, 2 right of the anchor */
     uint8_t rgb[3];
 } ie_text;
-const ie_text *ie_doc_text(const ie_doc *d, int i);           /* NULL for other layers */
+const ie_text *ie_doc_text(const ie_doc *d, int i); /* NULL for other layers */
 /* Show the text on layer i, or on a new layer above the active one when i < 0.
  * Works like ie_doc_preview_props: call it on each keystroke and end with
  * ie_doc_commit_preview. `font` is a TrueType or OpenType file. */
 bool ie_doc_preview_text(ie_doc *d, int i, const ie_text *t, const uint8_t *font, size_t font_len, int font_index);
-bool ie_doc_load_text(ie_doc *d, const ie_text *t);           /* for loaders: mark the top entry */
+bool ie_doc_load_text(ie_doc *d, const ie_text *t); /* for loaders: mark the top entry */
 bool ie_font_ok(const uint8_t *font, size_t len, int index);
 
 #ifdef __cplusplus

@@ -1,0 +1,36 @@
+# How the project's own C and C++ is laid out. third_party/ is left alone.
+# One statement per line, and lines no wider than 120 columns.
+BasedOnStyle: LLVM
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 120
+UseTab: Never
+PointerAlignment: Right
+DerivePointerAlignment: false
+BreakBeforeBraces: Attach
+IndentCaseLabels: false
+SortIncludes: Never
+IncludeBlocks: Preserve
+ReflowComments: false
+MaxEmptyLinesToKeep: 1
+KeepEmptyLinesAtTheStartOfBlocks: false
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Empty
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortEnumsOnASingleLine: true
+AlignTrailingComments: true
+AlignConsecutiveMacros: Consecutive
+AlignAfterOpenBracket: Align
+AlignOperands: Align
+BinPackArguments: true
+BinPackParameters: true
+Cpp11BracedListStyle: false
+SpaceBeforeParens: ControlStatements
+SpacesInContainerLiterals: false
+IndentPPDirectives: AfterHash
+PPIndentWidth: 2
+PenaltyBreakAssignment: 50
+PenaltyReturnTypeOnItsOwnLine: 1000
+BreakStringLiterals: false

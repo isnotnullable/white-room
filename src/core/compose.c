@@ -14,14 +14,14 @@
 #include <string.h>
 
 typedef struct comp {
-    const ie_doc         *d;
-    const uint8_t        *px[IE_DOC_MAX_LAYERS];     /* tile in the document's format, or NULL */
-    const uint8_t        *hide[IE_DOC_MAX_LAYERS];   /* mask tile, or NULL */
+    const ie_doc *d;
+    const uint8_t *px[IE_DOC_MAX_LAYERS];   /* tile in the document's format, or NULL */
+    const uint8_t *hide[IE_DOC_MAX_LAYERS]; /* mask tile, or NULL */
     const ie_adjust_prog *adj[IE_DOC_MAX_LAYERS];
-    const uint8_t        *sel;                       /* for lifted pixels */
-    int                   w;                         /* pixels per row */
-    ie_channel            channel;
-    int16_t               base[IE_DOC_MAX_LAYERS];   /* what the entry is clipped to, or -1 */
+    const uint8_t *sel; /* for lifted pixels */
+    int w;              /* pixels per row */
+    ie_channel channel;
+    int16_t base[IE_DOC_MAX_LAYERS]; /* what the entry is clipped to, or -1 */
 } comp;
 
 static bool shown(const layer_item *it) { return it->props.visible && it->props.opacity > 0.0f; }
@@ -40,7 +40,10 @@ static const ie_adjust_prog *prog_for(ie_doc *d, const ie_adjust *a) {
     int pick = 0;
     for (int i = 0; i < ADJUST_SLOTS; i++) {
         adjust_slot *s = &d->adjust[i];
-        if (s->prog && memcmp(&s->key, a, sizeof *a) == 0) { s->used = ++d->adjust_clock; return s->prog; }
+        if (s->prog && memcmp(&s->key, a, sizeof *a) == 0) {
+            s->used = ++d->adjust_clock;
+            return s->prog;
+        }
         if (s->used < d->adjust[pick].used) pick = i;
     }
     adjust_slot *s = &d->adjust[pick];
@@ -60,7 +63,8 @@ void doc_from_f32(const ie_doc *d, ie_channel ch, ie_format fmt, void *dst, cons
 
 /* Blend what the adjustment makes of the colours onto them. The adjustment
  * itself expects linear light, so plain numbers get that form for a moment. */
-static void adjust_row(const comp *c, const ie_adjust_prog *p, float *acc, const float *weight, const ie_layer_props *q, int y) {
+static void adjust_row(const comp *c, const ie_adjust_prog *p, float *acc, const float *weight, const ie_layer_props *q,
+                       int y) {
     const size_t n = (size_t)c->w;
     const bool plain = doc_mix_encoded(c->d, c->channel), number = !ie_channel_is_colour(c->channel);
     float was[IE_TILE_SIZE * 4], now[IE_TILE_SIZE * 4];
@@ -70,7 +74,7 @@ static void adjust_row(const comp *c, const ie_adjust_prog *p, float *acc, const
             const float u = a > 0.0f ? acc[v] / a : 0.0f;
             was[v] = u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u;
             now[v] = plain ? ie_srgb_to_linear(was[v]) : was[v];
-            if (number) was[v] = now[v];                  /* numbers have always been blended in this form */
+            if (number) was[v] = now[v]; /* numbers have always been blended in this form */
         }
         was[x * 4 + 3] = now[x * 4 + 3] = a > 0.0f ? 1.0f : 0.0f;
     }
@@ -82,7 +86,8 @@ static void adjust_row(const comp *c, const ie_adjust_prog *p, float *acc, const
     }
     ie_composite_row(was, now, n, q->blend, q->opacity, plain && !number, y);
     for (size_t x = 0; x < n; x++)
-        for (size_t v = x * 4; v < x * 4 + 3; v++) acc[v] = (number ? ie_linear_to_srgb(was[v]) : was[v]) * acc[x * 4 + 3];
+        for (size_t v = x * 4; v < x * 4 + 3; v++)
+            acc[v] = (number ? ie_linear_to_srgb(was[v]) : was[v]) * acc[x * 4 + 3];
 }
 
 static void compose_range(const comp *c, int lo, int hi, int depth, float *acc, int y);
@@ -110,7 +115,9 @@ static bool entry_row(const comp *c, int first, int i, int depth, const float *w
                 for (size_t v = x * 4; v < x * 4 + 4; v++) buf[v] *= k;
             }
     }
-    if (weight) for (size_t x = 0; x < n; x++) for (size_t v = x * 4; v < x * 4 + 4; v++) buf[v] *= weight[x];
+    if (weight)
+        for (size_t x = 0; x < n; x++)
+            for (size_t v = x * 4; v < x * 4 + 4; v++) buf[v] *= weight[x];
     return true;
 }
 
@@ -122,7 +129,8 @@ static void draw_entry(const comp *c, int first, int i, int hi, int depth, float
     if (!shown(it)) return;
     const uint8_t *hide = c->hide[i] ? c->hide[i] + row : NULL;
     float weight[IE_TILE_SIZE], buf[IE_TILE_SIZE * 4];
-    if (hide) for (size_t x = 0; x < n; x++) weight[x] = (float)(255 - hide[x]) / 255.0f;
+    if (hide)
+        for (size_t x = 0; x < n; x++) weight[x] = (float)(255 - hide[x]) / 255.0f;
 
     if (it->kind == IE_LAYER_ADJUST) {
         if (c->adj[i]) adjust_row(c, c->adj[i], acc, hide ? weight : NULL, &it->props, y);
@@ -136,10 +144,11 @@ static void draw_entry(const comp *c, int first, int i, int hi, int depth, float
         const bool fade = hide || it->props.opacity < 1.0f;
         if (fade) memcpy(buf, acc, n * 4 * sizeof(float));
         compose_range(c, first, i, depth + 1, acc, y);
-        if (fade) for (size_t x = 0; x < n; x++) {
-            const float k = it->props.opacity * (hide ? weight[x] : 1.0f);
-            for (size_t v = x * 4; v < x * 4 + 4; v++) acc[v] = buf[v] + (acc[v] - buf[v]) * k;
-        }
+        if (fade)
+            for (size_t x = 0; x < n; x++) {
+                const float k = it->props.opacity * (hide ? weight[x] : 1.0f);
+                for (size_t v = x * 4; v < x * 4 + 4; v++) acc[v] = buf[v] + (acc[v] - buf[v]) * k;
+            }
         return;
     }
     if (!entry_row(c, first, i, depth, hide ? weight : NULL, buf, y)) return;
@@ -147,14 +156,16 @@ static void draw_entry(const comp *c, int first, int i, int hi, int depth, float
         float cover[IE_TILE_SIZE];
         for (size_t x = 0; x < n; x++) {
             const float a = cover[x] = buf[x * 4 + 3];
-            if (a > 0.0f) for (size_t v = x * 4; v < x * 4 + 4; v++) buf[v] /= a;
+            if (a > 0.0f)
+                for (size_t v = x * 4; v < x * 4 + 4; v++) buf[v] /= a;
         }
         for (int k = i + 1; k < hi; k++) {
             const int from = k;
             k = head_of(c, k, hi, depth);
             if (c->base[k] == i) draw_entry(c, from, k, hi, depth, buf, y);
         }
-        for (size_t x = 0; x < n; x++) for (size_t v = x * 4; v < x * 4 + 4; v++) buf[v] *= cover[x];
+        for (size_t x = 0; x < n; x++)
+            for (size_t v = x * 4; v < x * 4 + 4; v++) buf[v] *= cover[x];
     }
     ie_composite_row(acc, buf, n, through ? IE_BLEND_NORMAL : it->props.blend, it->props.opacity, encoded, y);
 }
@@ -169,7 +180,10 @@ static void compose_range(const comp *c, int lo, int hi, int depth, float *acc, 
 
 /* The tile of a store at k. In infinite documents it may have to be enlarged
  * from a coarser one; such buffers are kept in *made until the end. */
-typedef struct made { struct made *next; uint8_t px[]; } made;
+typedef struct made {
+    struct made *next;
+    uint8_t px[];
+} made;
 static const uint8_t *layer_tile(const ie_doc *d, const layer_px *p, ie_tile_key k, made **list) {
     if (!d->space) {
         const ie_tile *t = ie_tile_store_get(p->store, k);
@@ -179,14 +193,21 @@ static const uint8_t *layer_tile(const ie_doc *d, const layer_px *p, ie_tile_key
     made *m = (made *)malloc(sizeof *m + size);
     if (!m) return NULL;
     const uint8_t *t = space_tile(d, p, (int32_t)k.tx, m->px);
-    if (!t && p->outside) { memset(m->px, p->outside, size); t = m->px; }
-    if (t != m->px) { free(m); return t; }
+    if (!t && p->outside) {
+        memset(m->px, p->outside, size);
+        t = m->px;
+    }
+    if (t != m->px) {
+        free(m);
+        return t;
+    }
     m->next = *list;
     *list = m;
     return t;
 }
 
-bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel ch, bool based, ie_format fmt, void *out) {
+bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel ch, bool based, ie_format fmt,
+                 void *out) {
     comp c;
     made *extra = NULL;
     if (d->space) clip = false;
@@ -211,15 +232,24 @@ bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel
         /* Groups let every channel through; what is inside them counts. */
         if (!shown(it) || (it->kind != IE_LAYER_GROUP && ie_doc_layer_channel(d, i) != ch)) continue;
         const bool gone = d->lift_on && !d->lift_sel && i >= d->lift_lo && i <= d->lift_hi;
-        if (it->kind == IE_LAYER_ADJUST) { if (!gone) c.adj[i] = prog_for(d, &it->props.adjust); }
-        else if (!gone) {
+        if (it->kind == IE_LAYER_ADJUST) {
+            if (!gone) c.adj[i] = prog_for(d, &it->props.adjust);
+        } else if (!gone) {
             c.px[i] = layer_tile(d, it->px, k, &extra);
             any |= c.px[i] != NULL;
         }
         if (it->mask && !it->props.mask_off) c.hide[i] = layer_tile(d, it->mask, k, &extra);
     }
-#define DROP_EXTRA() while (extra) { made *m = extra; extra = m->next; free(m); }
-    if (!any && !based) { DROP_EXTRA(); return false; }         /* adjusting nothing gives nothing */
+#define DROP_EXTRA()                                                                                                   \
+    while (extra) {                                                                                                    \
+        made *m = extra;                                                                                               \
+        extra = m->next;                                                                                               \
+        free(m);                                                                                                       \
+    }
+    if (!any && !based) {
+        DROP_EXTRA();
+        return false;
+    } /* adjusting nothing gives nothing */
     /* The range may be the inside of a group. */
     int depth = d->list.items[hi - 1].depth;
     float acc[IE_TILE_SIZE * 4], base[4] = { 0, 0, 0, 0 };
@@ -231,14 +261,18 @@ bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel
     const size_t bpp = ie_format_bpp(fmt);
     for (int y = 0; y < IE_TILE_SIZE; y++) {
         uint8_t *o = (uint8_t *)out + (size_t)y * IE_TILE_SIZE * bpp;
-        if (y >= h) { memset(o, 0, IE_TILE_SIZE * bpp); continue; }
+        if (y >= h) {
+            memset(o, 0, IE_TILE_SIZE * bpp);
+            continue;
+        }
         for (int x = 0; x < IE_TILE_SIZE; x++) memcpy(acc + x * 4, base, sizeof base);
         compose_range(&c, lo, hi, depth, acc, y);
         if (fmt == IE_FMT_RGBA8 && d->fmt == IE_FMT_RGBA16) {
             uint16_t fine[IE_TILE_SIZE * 4];
             doc_from_f32(d, ch, IE_FMT_RGBA16, fine, acc, (size_t)c.w);
             ie_rgba16_dither(o, fine, (size_t)c.w, 0, y);
-        } else doc_from_f32(d, ch, fmt, o, acc, (size_t)c.w);
+        } else
+            doc_from_f32(d, ch, fmt, o, acc, (size_t)c.w);
         memset(o + (size_t)c.w * bpp, 0, (size_t)(IE_TILE_SIZE - c.w) * bpp);
     }
     DROP_EXTRA();
@@ -250,7 +284,10 @@ void px_over(ie_format fmt, uint8_t *o, const uint8_t *s, size_t n) {
     const size_t bpp = ie_format_bpp(fmt);
     for (size_t i = 0; i < n; i++, o += bpp, s += bpp) {
         if (!px_filled(s, bpp)) continue;
-        if (px_opaque(s, bpp) || !px_filled(o, bpp)) { memcpy(o, s, bpp); continue; }
+        if (px_opaque(s, bpp) || !px_filled(o, bpp)) {
+            memcpy(o, s, bpp);
+            continue;
+        }
         float x[4], y[4];
         ie_channel_load(IE_CH_COLOUR, fmt, x, o, 1);
         ie_channel_load(IE_CH_COLOUR, fmt, y, s, 1);
@@ -259,15 +296,28 @@ void px_over(ie_format fmt, uint8_t *o, const uint8_t *s, size_t n) {
     }
 }
 
-typedef struct px_ctx { ie_doc *d; ie_tile_store *out; int lo, hi; bool clip, ok; ie_channel channel; } px_ctx;
+typedef struct px_ctx {
+    ie_doc *d;
+    ie_tile_store *out;
+    int lo, hi;
+    bool clip, ok;
+    ie_channel channel;
+} px_ctx;
 
 static void px_visit(ie_tile_key k, const ie_tile *t, void *user) {
     px_ctx *c = (px_ctx *)user;
     (void)t;
     if (!c->ok || ie_tile_store_get(c->out, k)) return;
     ie_tile *n = ie_tile_new(c->d->fmt);
-    if (!n) { c->ok = false; return; }
-    if (!doc_compose(c->d, c->lo, c->hi, k, c->clip, c->channel, false, c->d->fmt, (void *)(uintptr_t)ie_tile_data(n))) { ie_tile_unref(n); return; }
+    if (!n) {
+        c->ok = false;
+        return;
+    }
+    if (!doc_compose(c->d, c->lo, c->hi, k, c->clip, c->channel, false, c->d->fmt,
+                     (void *)(uintptr_t)ie_tile_data(n))) {
+        ie_tile_unref(n);
+        return;
+    }
     ie_tile_unref(ie_tile_store_swap(c->out, k, n));
     if (!ie_tile_store_get(c->out, k)) c->ok = false;
 }

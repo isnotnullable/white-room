@@ -12,35 +12,46 @@
 #include "yyjson/yyjson.h"
 
 const ai_task_info AI_TASK[AI_TASKS] = {
-    { IE_TASK_INPAINT,       "inpaint",   "Fill selected area",     "Replaces the selected area, or what you paint with the AI mask tool, so that it continues the picture around it." },
-    { IE_TASK_OUTPAINT,      "outpaint",  "Extend picture",       "Fills transparent areas, or space added around the picture." },
-    { IE_TASK_UPSCALE,       "upscale",   "Upscale",              "Makes a larger copy of the picture, as a new image." },
-    { IE_TASK_SEAMLESS,      "seamless",  "Make seamless",        "Turns the picture into a texture that repeats without visible edges." },
-    { IE_TASK_PBR_MAPS,      "pbr",       "Texture maps (PBR)",   "Makes height, normal, roughness, metallic and occlusion maps. Each goes into its own texture channel." },
-    { IE_TASK_BG_REMOVE,     "cutout",    "Remove background",    "Adds a layer with only the main subject and hides the others." },
-    { IE_TASK_DEPTH,         "depth",     "Depth map",            "Estimates how near everything is: white is near, black is far." },
-    { IE_TASK_TEXT_TO_IMAGE, "generate",  "Image from text",      "Makes a picture or texture from a description, as a new layer." },
-    { IE_TASK_FILTER,        "restyle",   "Change with text",     "Changes the picture as described. With a mask, only the part under it." },
+    { IE_TASK_INPAINT, "inpaint", "Fill selected area",
+      "Replaces the selected area, or what you paint with the AI mask tool, so that it continues the picture around it." },
+    { IE_TASK_OUTPAINT, "outpaint", "Extend picture", "Fills transparent areas, or space added around the picture." },
+    { IE_TASK_UPSCALE, "upscale", "Upscale", "Makes a larger copy of the picture, as a new image." },
+    { IE_TASK_SEAMLESS, "seamless", "Make seamless",
+      "Turns the picture into a texture that repeats without visible edges." },
+    { IE_TASK_PBR_MAPS, "pbr", "Texture maps (PBR)",
+      "Makes height, normal, roughness, metallic and occlusion maps. Each goes into its own texture channel." },
+    { IE_TASK_BG_REMOVE, "cutout", "Remove background",
+      "Adds a layer with only the main subject and hides the others." },
+    { IE_TASK_DEPTH, "depth", "Depth map", "Estimates how near everything is: white is near, black is far." },
+    { IE_TASK_TEXT_TO_IMAGE, "generate", "Image from text",
+      "Makes a picture or texture from a description, as a new layer." },
+    { IE_TASK_FILTER, "restyle", "Change with text",
+      "Changes the picture as described. With a mask, only the part under it." },
 };
 
 const ai_template AI_TEMPLATE[AI_TEMPLATES] = {
-    { "builtin", "ie_builtin", "Built in", "Works everywhere, without any model.", NULL, NULL, false, false, false, false },
-    { "local", "ie_onnx_local", "Models on this computer", "Open models that run here. Nothing leaves this computer.", NULL, NULL, false, false, false, false },
+    { "builtin", "ie_builtin", "Built in", "Works everywhere, without any model.", NULL, NULL, false, false, false,
+      false },
+    { "local", "ie_onnx_local", "Models on this computer", "Open models that run here. Nothing leaves this computer.",
+      NULL, NULL, false, false, false, false },
     { "sdapi", "ie_sdapi", "Stable Diffusion server",
       "A server with the /sdapi/v1 interface, such as Stable Diffusion WebUI, Forge or SD.Next started with its API on.",
       "http://127.0.0.1:7860", "", false, true, false, true },
     { "openai_compatible", "ie_openai_images", "OpenAI-style server",
-      "Any other server that offers the /v1/images interface, on your network or rented.",
-      "http://127.0.0.1:8000/v1", "", false, true, false, true },
+      "Any other server that offers the /v1/images interface, on your network or rented.", "http://127.0.0.1:8000/v1",
+      "", false, true, false, true },
     { "ie_http", "ie_ie_http", "Own model server",
-      "A small server you write yourself, for any model. docs/AI_SERVER.md describes it.",
-      "http://127.0.0.1:8910", NULL, false, true, false, true },
+      "A small server you write yourself, for any model. docs/AI_SERVER.md describes it.", "http://127.0.0.1:8910",
+      NULL, false, true, false, true },
     { "comfyui", "ie_comfyui", "ComfyUI (SeedVR2)",
       "Upscaling with SeedVR2, which ComfyUI runs on your graphics card. Needs ComfyUI 0.28 or newer with the SeedVR2 models.",
       "http://127.0.0.1:8188", NULL, false, true, false, true },
-    { "openai", "ie_openai_images", "OpenAI", "Paid service. Needs an API key from OpenAI.", NULL, "gpt-image-2.6-sunburst", true, true, true, true },
-    { "google", "ie_google_images", "Google Gemini", "Paid service. Needs an API key from Google AI Studio.", NULL, "gemini-3.1-flash-image", true, true, false, true },
-    { "stability", "ie_stability_images", "Stability AI", "Paid service. Needs an API key from Stability AI.", NULL, NULL, true, true, false, true },
+    { "openai", "ie_openai_images", "OpenAI", "Paid service. Needs an API key from OpenAI.", NULL,
+      "gpt-image-2.6-sunburst", true, true, true, true },
+    { "google", "ie_google_images", "Google Gemini", "Paid service. Needs an API key from Google AI Studio.", NULL,
+      "gemini-3.1-flash-image", true, true, false, true },
+    { "stability", "ie_stability_images", "Stability AI", "Paid service. Needs an API key from Stability AI.", NULL,
+      NULL, true, true, false, true },
 };
 
 #if defined(_WIN32)
@@ -80,7 +91,10 @@ static void this_month(char out[8]) {
 double ai_spent(ai_connection *c) {
     char now[8];
     this_month(now);
-    if (SDL_strcmp(now, c->month) != 0) { SDL_strlcpy(c->month, now, sizeof c->month); c->spent = 0; }
+    if (SDL_strcmp(now, c->month) != 0) {
+        SDL_strlcpy(c->month, now, sizeof c->month);
+        c->spent = 0;
+    }
     return c->spent;
 }
 
@@ -91,13 +105,15 @@ ai_connection *ai_settings_add(ai_settings *s, int kind) {
     SDL_zerop(c);
     c->kind = kind;
     c->enabled = true;
-    if (kind < AI_FIRST_ADDED) SDL_strlcpy(c->id, t->key, sizeof c->id);
-    else for (int n = 1; ; n++) {
-        SDL_snprintf(c->id, sizeof c->id, "%s-%d", t->key, n);
-        bool taken = false;
-        for (int i = 0; i < s->count; i++) taken = taken || !SDL_strcmp(s->c[i].id, c->id);
-        if (!taken) break;
-    }
+    if (kind < AI_FIRST_ADDED)
+        SDL_strlcpy(c->id, t->key, sizeof c->id);
+    else
+        for (int n = 1;; n++) {
+            SDL_snprintf(c->id, sizeof c->id, "%s-%d", t->key, n);
+            bool taken = false;
+            for (int i = 0; i < s->count; i++) taken = taken || !SDL_strcmp(s->c[i].id, c->id);
+            if (!taken) break;
+        }
     if (t->endpoint) SDL_strlcpy(c->endpoint, t->endpoint, sizeof c->endpoint);
     if (t->model) SDL_strlcpy(c->model, t->model, sizeof c->model);
     if (t->quality) SDL_strlcpy(c->quality, "medium", sizeof c->quality);
@@ -149,9 +165,9 @@ void ai_settings_load(ai_settings *s) {
         char *cut = SDL_strrchr(exe, '/'), *back = SDL_strrchr(exe, '\\');
         if (back > cut) cut = back;
         if (cut) *cut = 0;
-#if defined(__APPLE__)
+#  if defined(__APPLE__)
         SDL_strlcat(exe, "/../Resources", sizeof exe);
-#endif
+#  endif
         SDL_strlcpy(s->app_dir, exe, sizeof s->app_dir);
     }
 #endif
@@ -179,8 +195,9 @@ void ai_settings_load(ai_settings *s) {
         }
     }
     for (int t = 0; t < AI_TASKS; t++)
-        yyjson_arr_foreach(yyjson_obj_get(yyjson_obj_get(root, "order"), AI_TASK[t].key), i, max, o)
-            if (i < AI_ORDER && yyjson_is_str(o)) SDL_strlcpy(s->order[t][i], yyjson_get_str(o), sizeof s->order[t][i]);
+        yyjson_arr_foreach(yyjson_obj_get(yyjson_obj_get(root, "order"), AI_TASK[t].key), i, max,
+                           o) if (i < AI_ORDER && yyjson_is_str(o))
+            SDL_strlcpy(s->order[t][i], yyjson_get_str(o), sizeof s->order[t][i]);
     yyjson_doc_free(d);
 }
 
@@ -209,7 +226,8 @@ bool ai_settings_save(const ai_settings *s) {
     yyjson_mut_obj_add_val(d, root, "order", order);
     for (int t = 0; t < AI_TASKS; t++) {
         yyjson_mut_val *a = yyjson_mut_obj_add_arr(d, order, AI_TASK[t].key);
-        for (int k = 0; k < AI_ORDER; k++) if (s->order[t][k][0]) yyjson_mut_arr_add_str(d, a, s->order[t][k]);
+        for (int k = 0; k < AI_ORDER; k++)
+            if (s->order[t][k][0]) yyjson_mut_arr_add_str(d, a, s->order[t][k]);
     }
     size_t n = 0;
     char *text = yyjson_mut_write(d, YYJSON_WRITE_PRETTY | YYJSON_WRITE_ALLOW_INVALID_UNICODE, &n);
@@ -274,9 +292,14 @@ char *ai_request_json(const ai_settings *s, ai_connection *c, const ai_request *
 /* ---- downloadable models ---- */
 
 int ai_catalog(const ai_settings *s, ai_download *out, int max) {
-    static const struct { const char *name; ie_task task; } NAMES[] = {
-        { "inpaint", IE_TASK_INPAINT }, { "upscale", IE_TASK_UPSCALE }, { "background_removal", IE_TASK_BG_REMOVE },
-        { "depth", IE_TASK_DEPTH }, { "edit", IE_TASK_FILTER } };
+    static const struct {
+        const char *name;
+        ie_task task;
+    } NAMES[] = { { "inpaint", IE_TASK_INPAINT },
+                  { "upscale", IE_TASK_UPSCALE },
+                  { "background_removal", IE_TASK_BG_REMOVE },
+                  { "depth", IE_TASK_DEPTH },
+                  { "edit", IE_TASK_FILTER } };
     char path[1300];
     int n = 0;
     SDL_snprintf(path, sizeof path, "%s/ai_models.json", s->app_dir);
@@ -299,8 +322,10 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
         m->bytes = yyjson_get_uint(yyjson_obj_get(o, "bytes"));
         m->task = -1;
         const char *task = yyjson_get_str(yyjson_obj_get(o, "task"));
-        for (size_t k = 0; k < SDL_arraysize(NAMES); k++) if (task && !SDL_strcmp(task, NAMES[k].name))
-            for (int t = 0; t < AI_TASKS; t++) if (AI_TASK[t].task == NAMES[k].task) m->task = t;
+        for (size_t k = 0; k < SDL_arraysize(NAMES); k++)
+            if (task && !SDL_strcmp(task, NAMES[k].name))
+                for (int t = 0; t < AI_TASKS; t++)
+                    if (AI_TASK[t].task == NAMES[k].task) m->task = t;
         if (!m->file[0] || SDL_strpbrk(m->file, "/\\:")) continue;
         SDL_snprintf(path, sizeof path, "%s/%s", s->models_dir, m->file);
         m->installed = SDL_GetPathInfo(path, NULL);
@@ -332,7 +357,7 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
 
 bool ai_runtime_offer(const ai_settings *s, ai_runtime *out) {
     SDL_zerop(out);
-#if !defined(IE_MOBILE)                         /* phones have it in the app */
+#if !defined(IE_MOBILE) /* phones have it in the app */
     char path[1300];
     SDL_snprintf(path, sizeof path, "%s/ai_models.json", s->app_dir);
     yyjson_doc *d = read_json(path);
@@ -384,7 +409,7 @@ bool ai_runtime_present(const ai_settings *s) {
     (void)s;
     return true;
 #elif defined(__ANDROID__)
-    static int found = -1;                 /* it comes with the app, under a name the system resolves */
+    static int found = -1; /* it comes with the app, under a name the system resolves */
     (void)s;
     if (found < 0) found = SDL_LoadObject(RUNTIME) != NULL;
     return found == 1;

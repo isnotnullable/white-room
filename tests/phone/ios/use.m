@@ -23,24 +23,29 @@
 - (XCUICoordinate *)x:(CGFloat)x y:(CGFloat)y {
     return [[app coordinateWithNormalizedOffset:CGVectorMake(0, 0)] coordinateWithOffset:CGVectorMake(x, y)];
 }
-- (void)tap:(CGFloat)x :(CGFloat)y { [[self x:x y:y] tap]; [NSThread sleepForTimeInterval:1]; }
-- (void)draw:(CGFloat)x :(CGFloat)y to:(CGFloat)x2 :(CGFloat)y2 {
+- (void)tap:(CGFloat)x:(CGFloat)y {
+    [[self x:x y:y] tap];
+    [NSThread sleepForTimeInterval:1];
+}
+- (void)draw:(CGFloat)x:(CGFloat)y to:(CGFloat)x2:(CGFloat)y2 {
     [[self x:x y:y] pressForDuration:0.1 thenDragToCoordinate:[self x:x2 y:y2]];
 }
-- (void)alive:(NSString *)when { XCTAssertEqual(app.state, XCUIApplicationStateRunningForeground, @"%@", when); }
+- (void)alive:(NSString *)when {
+    XCTAssertEqual(app.state, XCUIApplicationStateRunningForeground, @"%@", when);
+}
 
 - (void)testUse {
     self.continueAfterFailure = NO;
     app = [[XCUIApplication alloc] initWithBundleIdentifier:@"io.github.isnotnullable.whiteroom"];
-    app.launchEnvironment = @{ @"SDL_EVENT_LOGGING": @"1" };      /* see app.txt */
+    app.launchEnvironment = @{ @"SDL_EVENT_LOGGING": @"1" }; /* see app.txt */
     [app launch];
     [self shot:@"start" after:5];
-    [self draw:80 :380 to:300 :520];
+    [self draw:80:380 to:300:520];
     [self shot:@"stroke" after:1];
-    [self tap:119 :97];                        /* Undo. XCTest's two fingers would land outside the picture */
+    [self tap:119:97]; /* Undo. XCTest's two fingers would land outside the picture */
     [self shot:@"undone" after:1];
-    [self tap:177 :97];                        /* Redo */
-    [self draw:80 :520 to:300 :400];
+    [self tap:177:97]; /* Redo */
+    [self draw:80:520 to:300:400];
     [self shot:@"second-stroke" after:1];
     [app pinchWithScale:2 velocity:2];
     [self shot:@"zoomed" after:1];
@@ -57,22 +62,22 @@
     XCUIDevice.sharedDevice.orientation = UIDeviceOrientationPortrait;
     [NSThread sleepForTimeInterval:3];
 
-    [self tap:45 :97];                         /* Menu */
-    [self tap:360 :149];                       /* View */
+    [self tap:45:97];   /* Menu */
+    [self tap:360:149]; /* View */
     [self shot:@"menu" after:1];
-    [self tap:170 :466];                       /* Material and shader workspace */
+    [self tap:170:466]; /* Material and shader workspace */
     [self shot:@"model" after:15];
     [self alive:@"the 3D view"];
-    [self tap:45 :97];
-    [self tap:360 :149];
-    [self tap:170 :466];
+    [self tap:45:97];
+    [self tap:360:149];
+    [self tap:170:466];
 
-    [self tap:45 :97];
-    [self tap:34 :149];                        /* File */
+    [self tap:45:97];
+    [self tap:34:149]; /* File */
     [self shot:@"file" after:1];
-    [self tap:110 :401];                       /* Save as / Export */
+    [self tap:110:401]; /* Save as / Export */
     [self shot:@"save" after:1];
-    [self tap:201 :526];                       /* Export a copy */
+    [self tap:201:526]; /* Export a copy */
     [self shot:@"export" after:15];
     [self alive:@"exporting"];
 }

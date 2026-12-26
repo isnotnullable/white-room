@@ -16,101 +16,101 @@
 #include <stdlib.h>
 
 /* Attachments in the project file. */
-#define KEY_MODEL  "model"           /* a .glb, or "shape:Cube" */
+#define KEY_MODEL  "model" /* a .glb, or "shape:Cube" */
 #define KEY_SHADER "shader.hlsl"
 #define KEY_VALUES "shader.values"
 
-#define TEXT_MAX (256 * 1024)
+#define TEXT_MAX         (256 * 1024)
 #define MAX_TEXTURE_SIDE 4096
-#define PREVIEW_SIDE 1024
+#define PREVIEW_SIDE     1024
 
 enum { FILE_NONE, FILE_MODEL, FILE_DETAIL, FILE_SHADER_OPEN, FILE_SHADER_SAVE, FILE_EXPORT, FILE_EXPORT_GLB };
 
 struct compile_job {
-    SDL_Thread   *thread;
+    SDL_Thread *thread;
     SDL_AtomicInt done;
-    r3d          *r;
-    ie_shader    *shader;
-    r3d_code     *code;
-    char          messages[8192];
+    r3d *r;
+    ie_shader *shader;
+    r3d_code *code;
+    char messages[8192];
 };
 
 struct matws {
-    SDL_Window   *win;
+    SDL_Window *win;
     SDL_Renderer *ren;
-    Uint32        ev_file;
-    int           dialog;                /* FILE_... that is showing */
-    int           ask_path;              /* FILE_... to be typed in, without a system dialog */
-    char          typed[1024];
+    Uint32 ev_file;
+    int dialog;   /* FILE_... that is showing */
+    int ask_path; /* FILE_... to be typed in, without a system dialog */
+    char typed[1024];
 
-    bool   open, want_open;
-    int    layout;                       /* 0 image, 1 both, 2 model */
-    bool   seen;                         /* was open before */
-    float  split;                        /* share of the image in "both" */
+    bool open, want_open;
+    int layout;  /* 0 image, 1 both, 2 model */
+    bool seen;   /* was open before */
+    float split; /* share of the image in "both" */
 
     /* 3D */
-    r3d           *r;
-    char           r_error[400];
-    bool           r_tried;
-    SDL_Texture   *tex;
-    int            tex_w, tex_h;
-    uint8_t       *px;
-    r3d_scene      scene, drawn;
-    bool           redraw;
-    float          yaw, pitch, dist, centre[3];
-    float          light_yaw, light_pitch;
-    bool           playing;
-    Uint64         clock;
-    double         time;
+    r3d *r;
+    char r_error[400];
+    bool r_tried;
+    SDL_Texture *tex;
+    int tex_w, tex_h;
+    uint8_t *px;
+    r3d_scene scene, drawn;
+    bool redraw;
+    float yaw, pitch, dist, centre[3];
+    float light_yaw, light_pitch;
+    bool playing;
+    Uint64 clock;
+    double time;
 
     /* document */
-    const ie_doc  *doc;
-    uint32_t       extras;               /* attachment version that was read */
-    ie_material   *mat;
-    uint64_t       model_key, shader_key, values_key;
-    ie_mesh       *mesh, *detail;
-    ie_bvh        *bvh, *detail_bvh;
-    ie_uvmap      *uvmap;
-    bool           mesh_new, frame_model;
-    char           detail_name[128];
+    const ie_doc *doc;
+    uint32_t extras; /* attachment version that was read */
+    ie_material *mat;
+    uint64_t model_key, shader_key, values_key;
+    ie_mesh *mesh, *detail;
+    ie_bvh *bvh, *detail_bvh;
+    ie_uvmap *uvmap;
+    bool mesh_new, frame_model;
+    char detail_name[128];
 
     /* shader */
-    char          *text;                 /* TEXT_MAX */
-    bool           text_dirty;           /* differs from what was compiled last */
-    bool           text_uncommitted;     /* differs from the document */
-    Uint64         text_changed;
-    ie_shader     *shader;               /* matches program */
-    r3d_program   *program;
-    compile_job   *job;
-    char           messages[8192];
-    bool           failed;
-    char          *watch;                /* .hlsl file to reload when it changes */
-    SDL_Time       watch_time;
-    Uint64         watch_next;
-    SDL_Texture   *image_tex;
-    int            image_w, image_h;
-    bool           image_dirty;
+    char *text;            /* TEXT_MAX */
+    bool text_dirty;       /* differs from what was compiled last */
+    bool text_uncommitted; /* differs from the document */
+    Uint64 text_changed;
+    ie_shader *shader; /* matches program */
+    r3d_program *program;
+    compile_job *job;
+    char messages[8192];
+    bool failed;
+    char *watch; /* .hlsl file to reload when it changes */
+    SDL_Time watch_time;
+    Uint64 watch_next;
+    SDL_Texture *image_tex;
+    int image_w, image_h;
+    bool image_dirty;
 
     /* painting */
-    bool           paint_mode, stroking, have_last;
-    float          last_x, last_y;
-    int            docw, doch;    /* document size that mat, uvmap and bake are for */
-    bool           also[IE_CH_COUNT];
-    float          also_value[IE_CH_COUNT][3];
+    bool paint_mode, stroking, have_last;
+    float last_x, last_y;
+    int docw, doch; /* document size that mat, uvmap and bake are for */
+    bool also[IE_CH_COUNT];
+    float also_value[IE_CH_COUNT][3];
 
     /* tools */
-    float          normal_strength;
-    bool           normal_wrap;
-    bake_job      *bake;
-    ie_bake_kind   bake_kind;
-    int            bake_samples;
-    float          bake_distance, bake_reach;
-    int            preset;
-    bool           ktx2;
-    char          *export_dir;
-    bool           ask_replace;
-    int            tab;
-    int            replace_count;
+    float normal_strength;
+    bool normal_wrap;
+    bake_job *bake;
+    ie_bake_kind bake_kind;
+    int bake_samples;
+    float bake_distance, bake_reach;
+    int preset;
+    bool ktx2;
+    char *export_dir;
+    bool ask_replace;
+    int tab;
+    int replace_count;
 };
 
 /* ---- small helpers ---- */
@@ -154,7 +154,8 @@ static void reset_camera(matws *m) {
     }
     size = SDL_max(SDL_sqrtf(size), 1e-4f);
     const bool flat = m->mesh && m->mesh->hi[1] - m->mesh->lo[1] < size * 0.02f;
-    m->yaw = 0.6f; m->pitch = flat ? 0.8f : 0.35f;       /* look down on what lies flat */
+    m->yaw = 0.6f;
+    m->pitch = flat ? 0.8f : 0.35f; /* look down on what lies flat */
     m->dist = size * 1.25f;
     m->redraw = true;
 }
@@ -163,22 +164,44 @@ matws *matws_new(SDL_Window *w, SDL_Renderer *r) {
     matws *m = (matws *)SDL_calloc(1, sizeof *m);
     if (!m) return NULL;
     m->text = (char *)SDL_calloc(1, TEXT_MAX);
-    if (!m->text) { SDL_free(m); return NULL; }
-    m->win = w; m->ren = r;
+    if (!m->text) {
+        SDL_free(m);
+        return NULL;
+    }
+    m->win = w;
+    m->ren = r;
     m->ev_file = SDL_RegisterEvents(1);
-    m->layout = 1; m->split = 0.42f;
-    m->light_yaw = 0.9f; m->light_pitch = 0.8f;
+    m->layout = 1;
+    m->split = 0.42f;
+    m->light_yaw = 0.9f;
+    m->light_pitch = 0.8f;
     r3d_scene *s = &m->scene;
     s->fov = 0.7f;
-    s->light_strength = 1.6f; s->environment = 0.8f; s->exposure = 1; s->repeat = 1;
-    s->light_colour[0] = 1; s->light_colour[1] = 0.97f; s->light_colour[2] = 0.92f;
-    s->background[0] = s->background[1] = 0.13f; s->background[2] = 0.14f;
+    s->light_strength = 1.6f;
+    s->environment = 0.8f;
+    s->exposure = 1;
+    s->repeat = 1;
+    s->light_colour[0] = 1;
+    s->light_colour[1] = 0.97f;
+    s->light_colour[2] = 0.92f;
+    s->background[0] = s->background[1] = 0.13f;
+    s->background[2] = 0.14f;
     s->height_strength = 0;
-    for (int c = 0; c < IE_CH_COUNT; c++) for (int k = 0; k < 3; k++) m->also_value[c][k] = 0.5f;
+    for (int c = 0; c < IE_CH_COUNT; c++)
+        for (int k = 0; k < 3; k++) m->also_value[c][k] = 0.5f;
     /* Values that differ from what is there without a layer. */
-    for (int k = 0; k < 3; k++) { m->also_value[IE_CH_ROUGHNESS][k] = 0.2f; m->also_value[IE_CH_HEIGHT][k] = 1; m->also_value[IE_CH_METALLIC][k] = 1; m->also_value[IE_CH_EMISSIVE][k] = 1; }
-    m->normal_strength = 8; m->normal_wrap = true;
-    m->bake_kind = IE_BAKE_AO; m->bake_samples = 128; m->bake_distance = 0.02f; m->bake_reach = 0.5f;
+    for (int k = 0; k < 3; k++) {
+        m->also_value[IE_CH_ROUGHNESS][k] = 0.2f;
+        m->also_value[IE_CH_HEIGHT][k] = 1;
+        m->also_value[IE_CH_METALLIC][k] = 1;
+        m->also_value[IE_CH_EMISSIVE][k] = 1;
+    }
+    m->normal_strength = 8;
+    m->normal_wrap = true;
+    m->bake_kind = IE_BAKE_AO;
+    m->bake_samples = 128;
+    m->bake_distance = 0.02f;
+    m->bake_reach = 0.5f;
     m->clock = SDL_GetTicks();
     return m;
 }
@@ -194,23 +217,32 @@ static void drop_job(matws *m) {
 
 static void stop_3d(matws *m) {
     drop_job(m);
-    if (m->r) { r3d_program_free(m->r, m->program); r3d_free(m->r); }
+    if (m->r) {
+        r3d_program_free(m->r, m->program);
+        r3d_free(m->r);
+    }
     m->program = NULL;
     m->r = NULL;
     m->r_tried = false;
     m->text_dirty = true;
     m->mesh_new = m->redraw = true;
-    ie_material_free(m->mat);            /* made again, so that all textures go up again */
+    ie_material_free(m->mat); /* made again, so that all textures go up again */
     m->mat = NULL;
 }
 
 static void free_model(matws *m) {
-    ie_uvmap_free(m->uvmap); ie_bvh_free(m->bvh); ie_mesh_free(m->mesh);
-    m->uvmap = NULL; m->bvh = NULL; m->mesh = NULL;
+    ie_uvmap_free(m->uvmap);
+    ie_bvh_free(m->bvh);
+    ie_mesh_free(m->mesh);
+    m->uvmap = NULL;
+    m->bvh = NULL;
+    m->mesh = NULL;
 }
 static void free_detail(matws *m) {
-    ie_bvh_free(m->detail_bvh); ie_mesh_free(m->detail);
-    m->detail_bvh = NULL; m->detail = NULL;
+    ie_bvh_free(m->detail_bvh);
+    ie_mesh_free(m->detail);
+    m->detail_bvh = NULL;
+    m->detail = NULL;
     m->detail_name[0] = 0;
 }
 
@@ -230,14 +262,22 @@ void matws_free(matws *m) {
     free_model(m);
     free_detail(m);
     ie_shader_free(m->shader);
-    SDL_free(m->px); SDL_free(m->text); SDL_free(m->watch); SDL_free(m->export_dir);
+    SDL_free(m->px);
+    SDL_free(m->text);
+    SDL_free(m->watch);
+    SDL_free(m->export_dir);
     SDL_free(m);
 }
 
 bool matws_is_open(const matws *m) { return m->open; }
-void matws_toggle(matws *m) { m->open = !m->open; m->redraw = true; }
+void matws_toggle(matws *m) {
+    m->open = !m->open;
+    m->redraw = true;
+}
 bool matws_waiting(const matws *m) { return m->dialog != FILE_NONE || m->ask_path != FILE_NONE; }
-float matws_canvas_share(const matws *m) { return !m->open || m->docw < 1 || m->layout == 0 ? 1.0f : m->layout == 2 ? 0.0f : m->split; }
+float matws_canvas_share(const matws *m) {
+    return !m->open || m->docw < 1 || m->layout == 0 ? 1.0f : m->layout == 2 ? 0.0f : m->split;
+}
 
 void matws_document_changed(matws *m, const ie_doc *d) {
     bake_job_free(m->bake);
@@ -261,7 +301,8 @@ void matws_document_changed(matws *m, const ie_doc *d) {
 /* ---- examples ---- */
 
 static const char *library_shader(const char *name) {
-    for (int i = 0; i < shader_library_count; i++) if (!SDL_strcmp(shader_library[i].name, name)) return shader_library[i].text;
+    for (int i = 0; i < shader_library_count; i++)
+        if (!SDL_strcmp(shader_library[i].name, name)) return shader_library[i].text;
     return shader_library[0].text;
 }
 
@@ -269,13 +310,17 @@ ie_doc *matws_example(matws *m, int i) {
     const ie_example *e = ie_example_at(i);
     ie_doc *d = ie_example_new(i);
     if (!d) return NULL;
-    ie_doc_set_srgb_blending(d, true);   /* like every new image */
+    ie_doc_set_srgb_blending(d, true); /* like every new image */
     ie_doc_mark_saved(d);
     const char *text = library_shader(e->shader);
     char shape[32];
     SDL_snprintf(shape, sizeof shape, "shape:%s", ie_shape_name(e->shape));
-    if (!ie_doc_load_attachment(d, KEY_MODEL, shape, SDL_strlen(shape)) || !ie_doc_load_attachment(d, KEY_SHADER, text, SDL_strlen(text)) ||
-        (e->values && !ie_doc_load_attachment(d, KEY_VALUES, e->values, SDL_strlen(e->values)))) { ie_doc_free(d); return NULL; }
+    if (!ie_doc_load_attachment(d, KEY_MODEL, shape, SDL_strlen(shape)) ||
+        !ie_doc_load_attachment(d, KEY_SHADER, text, SDL_strlen(text)) ||
+        (e->values && !ie_doc_load_attachment(d, KEY_VALUES, e->values, SDL_strlen(e->values)))) {
+        ie_doc_free(d);
+        return NULL;
+    }
     /* Show it the way it is meant to look. */
     m->playing = SDL_strstr(text, "Time") != NULL;
     m->scene.view = R3D_VIEW_SHADED;
@@ -283,7 +328,7 @@ ie_doc *matws_example(matws *m, int i) {
     m->scene.height_strength = 0;
     m->scene.wireframe = m->scene.cutout = false;
     if (m->layout == 0) m->layout = 1;
-    m->tab = 2;                          /* the shader and its settings */
+    m->tab = 2; /* the shader and its settings */
     return d;
 }
 
@@ -337,14 +382,20 @@ static ie_mesh *load_mesh(const char *path, char *err, size_t errlen) {
 static void set_model_file(matws *m, const matws_host *h, const char *path) {
     char err[400] = "";
     ie_mesh *mesh = load_mesh(path, err, sizeof err);
-    if (!mesh) { h->error(h->user, err); return; }
+    if (!mesh) {
+        h->error(h->user, err);
+        return;
+    }
     /* The project keeps its own copy, always as .glb. */
     ie_buf b;
     SDL_zero(b);
     if (!ie_mesh_save_glb(mesh, NULL, &b) || !ie_doc_set_attachment(h->doc, KEY_MODEL, b.data, b.len, "Load model"))
         h->error(h->user, "The model does not fit into memory.");
-    else if (!mesh->has_uv) say(h, "Loaded %s. It has no texture coordinates: use the triplanar shader, or unwrap it first.", app_basename(path));
-    else say(h, "Loaded %s: %u triangles", app_basename(path), mesh->index_count / 3);
+    else if (!mesh->has_uv)
+        say(h, "Loaded %s. It has no texture coordinates: use the triplanar shader, or unwrap it first.",
+            app_basename(path));
+    else
+        say(h, "Loaded %s: %u triangles", app_basename(path), mesh->index_count / 3);
     ie_buf_free(&b);
     ie_mesh_free(mesh);
     m->open = true;
@@ -357,7 +408,7 @@ static void set_text(matws *m, const char *t, size_t n) {
     SDL_memcpy(m->text, t, n);
     m->text[n] = 0;
     m->text_dirty = true;
-    m->text_changed = 0;                 /* compile right away */
+    m->text_changed = 0; /* compile right away */
 }
 
 void matws_flush(matws *m, ie_doc *d) {
@@ -366,7 +417,7 @@ void matws_flush(matws *m, ie_doc *d) {
     if (ie_doc_set_attachment(d, KEY_SHADER, m->text, SDL_strlen(m->text), "Edit shader")) {
         size_t n = 0;
         const void *p = ie_doc_attachment(d, KEY_SHADER, &n);
-        m->shader_key = key_of(p, n);    /* our own change, no need to read it back */
+        m->shader_key = key_of(p, n); /* our own change, no need to read it back */
     }
 }
 
@@ -400,7 +451,8 @@ static void read_document(matws *m, const matws_host *h) {
         char err[400] = "";
         ie_mesh *mesh = NULL;
         if (p && n < 64 && !SDL_strncmp(p, "shape:", 6)) {
-            for (int s = 0; s < IE_SHAPE_COUNT; s++) if (!SDL_strcmp(p + 6, ie_shape_name((ie_shape)s))) mesh = ie_mesh_shape((ie_shape)s);
+            for (int s = 0; s < IE_SHAPE_COUNT; s++)
+                if (!SDL_strcmp(p + 6, ie_shape_name((ie_shape)s))) mesh = ie_mesh_shape((ie_shape)s);
         } else if (p) {
             mesh = ie_mesh_load(p, n, NULL, NULL, err, sizeof err);
             if (!mesh) h->error(h->user, err);
@@ -411,8 +463,10 @@ static void read_document(matws *m, const matws_host *h) {
     k = key_of(p, n);
     if (k != m->shader_key) {
         m->shader_key = k;
-        if (p) set_text(m, p, n);
-        else set_text(m, shader_library[0].text, SDL_strlen(shader_library[0].text));
+        if (p)
+            set_text(m, p, n);
+        else
+            set_text(m, shader_library[0].text, SDL_strlen(shader_library[0].text));
         m->text_uncommitted = false;
         m->values_key = ~0ull;
     }
@@ -442,8 +496,10 @@ static void compile_step(matws *m) {
         SDL_strlcpy(m->messages, j->messages, sizeof m->messages);
         r3d_program *p = j->code ? r3d_program_new(m->r, j->code) : NULL;
         m->failed = !p;
-        if (j->code && !p) SDL_snprintf(m->messages, sizeof m->messages, "The graphics driver refused this shader: %s", SDL_GetError());
-        if (p) {                         /* otherwise the last good one stays */
+        if (j->code && !p)
+            SDL_snprintf(m->messages, sizeof m->messages, "The graphics driver refused this shader: %s",
+                         SDL_GetError());
+        if (p) { /* otherwise the last good one stays */
             r3d_program_free(m->r, m->program);
             m->program = p;
             /* Values from the document first, then what is being changed now. */
@@ -458,19 +514,24 @@ static void compile_step(matws *m) {
         drop_job(m);
     }
     if (m->job || !m->r || !m->text_dirty) return;
-    if (m->text_changed && SDL_GetTicks() - m->text_changed < 500) return;    /* still typing */
+    if (m->text_changed && SDL_GetTicks() - m->text_changed < 500) return; /* still typing */
     m->text_dirty = false;
     char err[400] = "";
     int line = 0;
     ie_shader *s = ie_shader_parse(m->text, shader_before, shader_after, err, sizeof err, &line);
     if (!s) {
         m->failed = true;
-        if (line) SDL_snprintf(m->messages, sizeof m->messages, "shader(%d): %s", line, err);
-        else SDL_strlcpy(m->messages, err, sizeof m->messages);
+        if (line)
+            SDL_snprintf(m->messages, sizeof m->messages, "shader(%d): %s", line, err);
+        else
+            SDL_strlcpy(m->messages, err, sizeof m->messages);
         return;
     }
     compile_job *j = (compile_job *)SDL_calloc(1, sizeof *j);
-    if (!j) { ie_shader_free(s); return; }
+    if (!j) {
+        ie_shader_free(s);
+        return;
+    }
     j->r = m->r;
     j->shader = s;
     m->job = j;
@@ -480,12 +541,21 @@ static void compile_step(matws *m) {
 
 /* ---- files ---- */
 
-static const struct { SDL_DialogFileFilter f; } FILTER_MODEL = { { "3D models (glTF, FBX, OBJ)", "glb;gltf;fbx;obj" } };
-static const struct { SDL_DialogFileFilter f; } FILTER_HLSL = { { "HLSL shader", "hlsl;fx;hlsli;txt" } };
-static const struct { SDL_DialogFileFilter f; } FILTER_GLB = { { "Model with textures (.glb)", "glb" } };
+static const struct {
+    SDL_DialogFileFilter f;
+} FILTER_MODEL = { { "3D models (glTF, FBX, OBJ)", "glb;gltf;fbx;obj" } };
+static const struct {
+    SDL_DialogFileFilter f;
+} FILTER_HLSL = { { "HLSL shader", "hlsl;fx;hlsli;txt" } };
+static const struct {
+    SDL_DialogFileFilter f;
+} FILTER_GLB = { { "Model with textures (.glb)", "glb" } };
 
 /* Results may come from another thread. code = kind, data1 = path, data2 = failed. */
-struct dialog_call { matws *m; int kind; };
+struct dialog_call {
+    matws *m;
+    int kind;
+};
 static void SDLCALL dialog_done(void *user, const char *const *files, int filter) {
     (void)filter;
     dialog_call *c = (dialog_call *)user;
@@ -503,15 +573,23 @@ static void ask_file(matws *m, const matws_host *h, int kind) {
     if (m->dialog != FILE_NONE) return;
     dialog_call *c = (dialog_call *)SDL_malloc(sizeof *c);
     if (!c) return;
-    c->m = m; c->kind = kind;
+    c->m = m;
+    c->kind = kind;
     m->dialog = kind;
     char name[300];
     base_name(h->path, name, sizeof name);
     switch (kind) {
-    case FILE_MODEL: case FILE_DETAIL: SDL_ShowOpenFileDialog(dialog_done, c, m->win, &FILTER_MODEL.f, 1, NULL, false); break;
+    case FILE_MODEL:
+    case FILE_DETAIL: SDL_ShowOpenFileDialog(dialog_done, c, m->win, &FILTER_MODEL.f, 1, NULL, false); break;
     case FILE_SHADER_OPEN: SDL_ShowOpenFileDialog(dialog_done, c, m->win, &FILTER_HLSL.f, 1, NULL, false); break;
-    case FILE_SHADER_SAVE: SDL_strlcat(name, ".hlsl", sizeof name); SDL_ShowSaveFileDialog(dialog_done, c, m->win, &FILTER_HLSL.f, 1, name); break;
-    case FILE_EXPORT_GLB: SDL_strlcat(name, ".glb", sizeof name); SDL_ShowSaveFileDialog(dialog_done, c, m->win, &FILTER_GLB.f, 1, name); break;
+    case FILE_SHADER_SAVE:
+        SDL_strlcat(name, ".hlsl", sizeof name);
+        SDL_ShowSaveFileDialog(dialog_done, c, m->win, &FILTER_HLSL.f, 1, name);
+        break;
+    case FILE_EXPORT_GLB:
+        SDL_strlcat(name, ".glb", sizeof name);
+        SDL_ShowSaveFileDialog(dialog_done, c, m->win, &FILTER_GLB.f, 1, name);
+        break;
     default: SDL_ShowOpenFolderDialog(dialog_done, c, m->win, m->export_dir, false); break;
     }
 }
@@ -527,12 +605,16 @@ static bool load_shader_file(matws *m, const matws_host *h, const char *path) {
     char err[300] = "";
     size_t n = 0;
     char *t = (char *)app_read_file(path, &n, err, sizeof err);
-    if (!t) { h->error(h->user, err); return false; }
+    if (!t) {
+        h->error(h->user, err);
+        return false;
+    }
     const bool ok = n < TEXT_MAX && SDL_strlen(t) == n;
     if (ok) {
         const size_t bom = n >= 3 && !SDL_memcmp(t, "\xEF\xBB\xBF", 3) ? 3 : 0;
         set_shader(m, h->doc, t + bom, n - bom);
-    } else h->error(h->user, "This file is not a shader the editor can read.");
+    } else
+        h->error(h->user, "This file is not a shader the editor can read.");
     SDL_free(t);
     return ok;
 }
@@ -553,7 +635,8 @@ static int export_paths(const matws *m, const matws_host *h, int i, const ie_exp
     base_name(h->path, name, sizeof name);
     const size_t n = SDL_strlen(m->export_dir);
     const bool slash = n && (m->export_dir[n - 1] == '/' || m->export_dir[n - 1] == '\\');
-    return SDL_snprintf(out, cap, "%s%s%s%s.%s", m->export_dir, slash ? "" : "/", name, f[i].suffix, m->ktx2 ? "ktx2" : "png");
+    return SDL_snprintf(out, cap, "%s%s%s%s.%s", m->export_dir, slash ? "" : "/", name, f[i].suffix,
+                        m->ktx2 ? "ktx2" : "png");
 }
 
 static void export_now(matws *m, const matws_host *h, bool replace) {
@@ -563,8 +646,14 @@ static void export_now(matws *m, const matws_host *h, bool replace) {
     char path[2048], err[400] = "";
     if (!replace) {
         m->replace_count = 0;
-        for (int i = 0; i < n; i++) { export_paths(m, h, i, f, path, sizeof path); if (app_file_exists(path)) m->replace_count++; }
-        if (m->replace_count) { m->ask_replace = true; return; }
+        for (int i = 0; i < n; i++) {
+            export_paths(m, h, i, f, path, sizeof path);
+            if (app_file_exists(path)) m->replace_count++;
+        }
+        if (m->replace_count) {
+            m->ask_replace = true;
+            return;
+        }
     }
     const ie_format fmt = m->ktx2 ? IE_FMT_RGBA8 : ie_doc_format(h->doc);
     uint8_t *px = (uint8_t *)SDL_malloc((size_t)w * (size_t)ht * ie_format_bpp(fmt));
@@ -580,20 +669,27 @@ static void export_now(matws *m, const matws_host *h, bool replace) {
         ie_buf_free(&b);
     }
     SDL_free(px);
-    if (ok) say(h, "Exported %d textures for %s", n, ie_export_preset_name((ie_export_preset)m->preset));
-    else h->error(h->user, err[0] ? err : "Out of memory.");
+    if (ok)
+        say(h, "Exported %d textures for %s", n, ie_export_preset_name((ie_export_preset)m->preset));
+    else
+        h->error(h->user, err[0] ? err : "Out of memory.");
 }
 
 static void export_glb(matws *m, const matws_host *h, const char *path) {
-    static const struct { const char *suffix; size_t at; } T[4] = {
-        { "_albedo", offsetof(ie_glb_textures, colour) }, { "_normal", offsetof(ie_glb_textures, normal) },
-        { "_orm", offsetof(ie_glb_textures, orm) }, { "_emission", offsetof(ie_glb_textures, emissive) } };
+    static const struct {
+        const char *suffix;
+        size_t at;
+    } T[4] = { { "_albedo", offsetof(ie_glb_textures, colour) },
+               { "_normal", offsetof(ie_glb_textures, normal) },
+               { "_orm", offsetof(ie_glb_textures, orm) },
+               { "_emission", offsetof(ie_glb_textures, emissive) } };
     char full[2048], err[400] = "";
     SDL_strlcpy(full, path, sizeof full);
     const size_t len = SDL_strlen(full);
     if (len < 4 || SDL_strcasecmp(full + len - 4, ".glb")) SDL_strlcat(full, ".glb", sizeof full);
     ie_export_file f[IE_CH_COUNT];
-    const int n = ie_export_list(h->doc, IE_EXPORT_GODOT, f, IE_CH_COUNT), w = ie_doc_width(h->doc), ht = ie_doc_height(h->doc);
+    const int n = ie_export_list(h->doc, IE_EXPORT_GODOT, f, IE_CH_COUNT), w = ie_doc_width(h->doc),
+              ht = ie_doc_height(h->doc);
     uint8_t *px = (uint8_t *)SDL_malloc((size_t)w * (size_t)ht * 4);
     ie_glb_textures t;
     SDL_zero(t);
@@ -602,12 +698,20 @@ static void export_glb(matws *m, const matws_host *h, const char *path) {
     for (int i = 0; ok && i < n; i++)
         for (int k = 0; ok && k < 4; k++)
             if (!SDL_strcmp(f[i].suffix, T[k].suffix))
-                ok = ie_export_pixels(h->doc, IE_EXPORT_GODOT, f[i].suffix, px) && ie_write_png(px, w, ht, (ie_buf *)((char *)&t + T[k].at));
+                ok = ie_export_pixels(h->doc, IE_EXPORT_GODOT, f[i].suffix, px) &&
+                     ie_write_png(px, w, ht, (ie_buf *)((char *)&t + T[k].at));
     ie_buf out;
     SDL_zero(out);
     ok = ok && ie_mesh_save_glb(m->mesh, &t, &out) && app_write_file(full, out.data, out.len, err, sizeof err);
-    if (ok) say(h, "Exported %s", app_basename(full)); else h->error(h->user, err[0] ? err : "Out of memory.");
-    ie_buf_free(&t.colour); ie_buf_free(&t.normal); ie_buf_free(&t.orm); ie_buf_free(&t.emissive); ie_buf_free(&out);
+    if (ok)
+        say(h, "Exported %s", app_basename(full));
+    else
+        h->error(h->user, err[0] ? err : "Out of memory.");
+    ie_buf_free(&t.colour);
+    ie_buf_free(&t.normal);
+    ie_buf_free(&t.orm);
+    ie_buf_free(&t.emissive);
+    ie_buf_free(&out);
     SDL_free(px);
 }
 
@@ -618,7 +722,10 @@ static void file_chosen(matws *m, const matws_host *h, int kind, const char *pat
     case FILE_MODEL: set_model_file(m, h, path); break;
     case FILE_DETAIL: {
         ie_mesh *d = load_mesh(path, err, sizeof err);
-        if (!d) { h->error(h->user, err); break; }
+        if (!d) {
+            h->error(h->user, err);
+            break;
+        }
         bake_job_free(m->bake);
         m->bake = NULL;
         free_detail(m);
@@ -628,13 +735,22 @@ static void file_chosen(matws *m, const matws_host *h, int kind, const char *pat
         m->bake_kind = IE_BAKE_NORMAL;
         break;
     }
-    case FILE_SHADER_OPEN: if (load_shader_file(m, h, path)) { watch_file(m, path); say(h, "Watching %s: it reloads whenever you save it.", app_basename(path)); } break;
+    case FILE_SHADER_OPEN:
+        if (load_shader_file(m, h, path)) {
+            watch_file(m, path);
+            say(h, "Watching %s: it reloads whenever you save it.", app_basename(path));
+        }
+        break;
     case FILE_SHADER_SAVE: {
         char full[2048];
         SDL_strlcpy(full, path, sizeof full);
         if (!SDL_strchr(app_basename(full), '.')) SDL_strlcat(full, ".hlsl", sizeof full);
-        if (!app_write_file(full, m->text, SDL_strlen(m->text), err, sizeof err)) h->error(h->user, err);
-        else { watch_file(m, full); say(h, "Saved %s. Edits from other programs reload here.", app_basename(full)); }
+        if (!app_write_file(full, m->text, SDL_strlen(m->text), err, sizeof err))
+            h->error(h->user, err);
+        else {
+            watch_file(m, full);
+            say(h, "Saved %s. Edits from other programs reload here.", app_basename(full));
+        }
         break;
     }
     case FILE_EXPORT:
@@ -650,8 +766,11 @@ static void file_chosen(matws *m, const matws_host *h, int kind, const char *pat
 bool matws_event(matws *m, const matws_host *h, const SDL_Event *e) {
     if (e->type != m->ev_file) return false;
     m->dialog = FILE_NONE;
-    if (e->user.data2) { m->ask_path = e->user.code; m->typed[0] = 0; }
-    else if (e->user.data1) file_chosen(m, h, e->user.code, (const char *)e->user.data1);
+    if (e->user.data2) {
+        m->ask_path = e->user.code;
+        m->typed[0] = 0;
+    } else if (e->user.data1)
+        file_chosen(m, h, e->user.code, (const char *)e->user.data1);
     SDL_free(e->user.data1);
     return true;
 }
@@ -659,11 +778,20 @@ bool matws_event(matws *m, const matws_host *h, const SDL_Event *e) {
 bool matws_drop(matws *m, const matws_host *h, const char *path) {
     const char *dot = SDL_strrchr(app_basename(path), '.');
     if (!dot) return false;
-    static const struct { const char *ext; int kind; } EXT[] = { { ".glb", FILE_MODEL }, { ".gltf", FILE_MODEL }, { ".fbx", FILE_MODEL },
-        { ".obj", FILE_MODEL }, { ".hlsl", FILE_SHADER_OPEN } };
+    static const struct {
+        const char *ext;
+        int kind;
+    } EXT[] = { { ".glb", FILE_MODEL },
+                { ".gltf", FILE_MODEL },
+                { ".fbx", FILE_MODEL },
+                { ".obj", FILE_MODEL },
+                { ".hlsl", FILE_SHADER_OPEN } };
     for (int i = 0; i < (int)SDL_arraysize(EXT); i++)
         if (!SDL_strcasecmp(dot, EXT[i].ext)) {
-            if (ie_doc_mode(h->doc) == IE_CANVAS_INFINITE) { h->status(h->user, ED_NEEDS_SIZE); return true; }
+            if (ie_doc_mode(h->doc) == IE_CANVAS_INFINITE) {
+                h->status(h->user, ED_NEEDS_SIZE);
+                return true;
+            }
             m->open = true;
             file_chosen(m, h, EXT[i].kind, path);
             return true;
@@ -674,7 +802,8 @@ bool matws_drop(matws *m, const matws_host *h, const char *path) {
 /* ---- layers and channels ---- */
 
 static bool holds(const ie_doc *d, int i, ie_channel ch) {
-    return ie_doc_layer(d, i)->visible && ie_doc_layer_kind(d, i) == IE_LAYER_RASTER && ie_doc_layer_channel(d, i) == ch;
+    return ie_doc_layer(d, i)->visible && ie_doc_layer_kind(d, i) == IE_LAYER_RASTER &&
+           ie_doc_layer_channel(d, i) == ch;
 }
 
 static int top_layer(const ie_doc *d, ie_channel ch) {
@@ -690,12 +819,14 @@ static int top_layer(const ie_doc *d, ie_channel ch) {
 static void channel_name(char *out, size_t cap, const ie_doc *d, int around, ie_channel ch, const char *plain) {
     if (ch == IE_CH_COLOUR && around >= 0 && ie_doc_layer_channel(d, around) != ch)
         SDL_snprintf(out, cap, "[colour] %s", ie_channel_plain_name(plain));
-    else ie_channel_layer_name(out, cap, ch, plain);
+    else
+        ie_channel_layer_name(out, cap, ch, plain);
 }
 
 static int group_around(const ie_doc *d, int i) {
     const int depth = ie_doc_layer_depth(d, i);
-    for (int k = i + 1; depth > 0 && k < ie_doc_layer_count(d); k++) if (ie_doc_layer_depth(d, k) < depth) return k;
+    for (int k = i + 1; depth > 0 && k < ie_doc_layer_count(d); k++)
+        if (ie_doc_layer_depth(d, k) < depth) return k;
     return -1;
 }
 
@@ -728,8 +859,7 @@ void matws_before_stroke(matws *m, ie_doc *d) {
     for (int c = 0; c < IE_CH_COUNT; c++) {
         if (!m->also[c] || c == own) continue;
         t[n].layer = top_layer(d, (ie_channel)c);
-        for (int k = 0; k < 3; k++)
-            t[n].rgb[k] = (uint8_t)(SDL_clamp(m->also_value[c][k], 0.0f, 1.0f) * 255.0f + 0.5f);
+        for (int k = 0; k < 3; k++) t[n].rgb[k] = (uint8_t)(SDL_clamp(m->also_value[c][k], 0.0f, 1.0f) * 255.0f + 0.5f);
         if (t[n].layer >= 0) n++;
     }
     ie_doc_stroke_also(d, t, n);
@@ -744,10 +874,14 @@ static uint8_t *source_pixels(const ie_doc *d, int layer) {
         for (int tx = 0; tx * IE_TILE_SIZE < w; tx++) {
             const ie_tile *t = ie_tile_store_get(ie_doc_layer_store(d, layer), ie_key(0, tx, ty));
             if (!t) continue;
-            const int cw = SDL_min(IE_TILE_SIZE, w - tx * IE_TILE_SIZE), ch = SDL_min(IE_TILE_SIZE, h - ty * IE_TILE_SIZE);
+            const int cw = SDL_min(IE_TILE_SIZE, w - tx * IE_TILE_SIZE),
+                      ch = SDL_min(IE_TILE_SIZE, h - ty * IE_TILE_SIZE);
             for (int y = 0; y < ch; y++)
-                ie_rgba_convert(IE_FMT_RGBA8, px + ((size_t)(ty * IE_TILE_SIZE + y) * (size_t)w + (size_t)(tx * IE_TILE_SIZE)) * 4, ie_tile_format(t),
-                                (const uint8_t *)ie_tile_data(t) + (size_t)y * IE_TILE_SIZE * ie_format_bpp(ie_tile_format(t)), (size_t)cw);
+                ie_rgba_convert(
+                    IE_FMT_RGBA8, px + ((size_t)(ty * IE_TILE_SIZE + y) * (size_t)w + (size_t)(tx * IE_TILE_SIZE)) * 4,
+                    ie_tile_format(t),
+                    (const uint8_t *)ie_tile_data(t) + (size_t)y * IE_TILE_SIZE * ie_format_bpp(ie_tile_format(t)),
+                    (size_t)cw);
         }
     return px;
 }
@@ -756,8 +890,10 @@ static void add_pixels(matws *m, const matws_host *h, ie_channel ch, const char 
     char name[IE_LAYER_NAME_MAX];
     (void)m;
     channel_name(name, sizeof name, h->doc, group_for_new(h->doc), ch, plain);
-    if (ie_doc_add_image_layer_px(h->doc, name, 0, 0, ie_doc_width(h->doc), ie_doc_height(h->doc), fmt, px)) say(h, "Added the layer \"%s\"", name);
-    else h->error(h->user, "The layer could not be added (layer limit or memory).");
+    if (ie_doc_add_image_layer_px(h->doc, name, 0, 0, ie_doc_width(h->doc), ie_doc_height(h->doc), fmt, px))
+        say(h, "Added the layer \"%s\"", name);
+    else
+        h->error(h->user, "The layer could not be added (layer limit or memory).");
 }
 
 static void make_normals(matws *m, const matws_host *h) {
@@ -769,9 +905,11 @@ static void make_normals(matws *m, const matws_host *h) {
     if (in && out && ie_material_flatten_px(h->doc, from, fmt, in)) {
         ie_bake_normal_from_height_px(fmt, in, w, ht, m->normal_strength, m->normal_wrap, out);
         add_pixels(m, h, IE_CH_NORMAL, from == IE_CH_HEIGHT ? "From height" : "From colour", fmt, out);
-        m->scene.height_strength = 0;                    /* or the relief would count twice */
-    } else h->error(h->user, "Out of memory.");
-    SDL_free(in); SDL_free(out);
+        m->scene.height_strength = 0; /* or the relief would count twice */
+    } else
+        h->error(h->user, "Out of memory.");
+    SDL_free(in);
+    SDL_free(out);
 }
 
 /* ---- 3D view ---- */
@@ -784,13 +922,19 @@ static void update_camera(matws *m) {
     for (int i = 0; i < 3; i++) {
         s->target[i] = m->centre[i];
         s->eye[i] = m->centre[i] + d[i] * m->dist;
-        if (m->mesh) { const float e = m->mesh->hi[i] - m->mesh->lo[i], o = m->centre[i] - (m->mesh->hi[i] + m->mesh->lo[i]) * 0.5f; size += e * e + o * o * 4; }
+        if (m->mesh) {
+            const float e = m->mesh->hi[i] - m->mesh->lo[i],
+                        o = m->centre[i] - (m->mesh->hi[i] + m->mesh->lo[i]) * 0.5f;
+            size += e * e + o * o * 4;
+        }
     }
     size = SDL_sqrtf(size);
     s->far_z = m->dist + size;
     s->near_z = SDL_max(m->dist - size, s->far_z * 0.001f);
     const float lp = SDL_cosf(m->light_pitch);
-    s->light[0] = SDL_sinf(m->light_yaw) * lp; s->light[1] = SDL_sinf(m->light_pitch); s->light[2] = SDL_cosf(m->light_yaw) * lp;
+    s->light[0] = SDL_sinf(m->light_yaw) * lp;
+    s->light[1] = SDL_sinf(m->light_pitch);
+    s->light[2] = SDL_cosf(m->light_yaw) * lp;
 }
 
 static bool pick(const matws *m, float x, float y, ie_hit *hit) {
@@ -832,9 +976,12 @@ static void paint_to(matws *m, const matws_host *h, float x, float y) {
             gap = SDL_max(dab_radius(m, h, &hit) / per_px * 0.25f, 1.0f);
         }
         const int n = SDL_clamp((int)SDL_ceilf(len / gap), 1, 200);
-        for (int i = 1; i <= n; i++) dab(m, h, m->last_x + dx * (float)i / (float)n, m->last_y + dy * (float)i / (float)n);
-    } else dab(m, h, x, y);
-    m->last_x = x; m->last_y = y;
+        for (int i = 1; i <= n; i++)
+            dab(m, h, m->last_x + dx * (float)i / (float)n, m->last_y + dy * (float)i / (float)n);
+    } else
+        dab(m, h, x, y);
+    m->last_x = x;
+    m->last_y = y;
     m->have_last = true;
     ie_doc_cover_flush(h->doc);
 }
@@ -850,22 +997,29 @@ static void view_input(matws *m, const matws_host *h, bool hovered, bool active,
     ImGuiIO &io = ImGui::GetIO();
     const ImVec2 d = io.MouseDelta;
     if (hovered && io.MouseWheel != 0) m->dist *= SDL_powf(0.88f, io.MouseWheel);
-    if (active && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && m->paint_mode && !io.KeyAlt && !io.KeyShift && !h->busy) {
+    if (active && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && m->paint_mode && !io.KeyAlt && !io.KeyShift &&
+        !h->busy) {
         const char *why = paint_problem(m, h);
-        if (why) h->status(h->user, why);
+        if (why)
+            h->status(h->user, why);
         else {
             if (!m->uvmap) m->uvmap = ie_uvmap_new(m->mesh, ie_doc_width(h->doc), ie_doc_height(h->doc));
             matws_before_stroke(m, h->doc);
-            if (m->uvmap && ie_doc_cover_begin(h->doc, h->brush, h->brush->erase ? "Erase on model" : "Paint on model")) {
+            if (m->uvmap &&
+                ie_doc_cover_begin(h->doc, h->brush, h->brush->erase ? "Erase on model" : "Paint on model")) {
                 m->stroking = true;
                 m->have_last = false;
             }
         }
     }
     if (m->stroking) {
-        if (!ie_doc_in_stroke(h->doc)) m->stroking = false;     /* cancelled with Esc */
-        else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) { ie_doc_stroke_end(h->doc); m->stroking = false; }
-        else paint_to(m, h, x, y);
+        if (!ie_doc_in_stroke(h->doc))
+            m->stroking = false; /* cancelled with Esc */
+        else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            ie_doc_stroke_end(h->doc);
+            m->stroking = false;
+        } else
+            paint_to(m, h, x, y);
         return;
     }
     if (!active) return;
@@ -889,7 +1043,8 @@ static bool put_texture(matws *m, SDL_Texture **t, int *tw, int *th, const uint8
     if (!*t || *tw != w || *th != h) {
         if (*t) SDL_DestroyTexture(*t);
         *t = SDL_CreateTexture(m->ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, w, h);
-        *tw = w; *th = h;
+        *tw = w;
+        *th = h;
         if (*t) SDL_SetTextureBlendMode(*t, SDL_BLENDMODE_BLEND);
     }
     return *t && SDL_UpdateTexture(*t, NULL, px, w * 4);
@@ -900,7 +1055,10 @@ static bool update_3d(matws *m, const matws_host *h) {
     if (m->r && r3d_lost(m->r)) {
         stop_3d(m);
         m->r_tried = true;
-        SDL_strlcpy(m->r_error, "The graphics card stopped answering, probably because the shader was too slow. Change it, then start the 3D view again.", sizeof m->r_error);
+        SDL_strlcpy(
+            m->r_error,
+            "The graphics card stopped answering, probably because the shader was too slow. Change it, then start the 3D view again.",
+            sizeof m->r_error);
         m->playing = false;
     }
     if (!m->r && !m->r_tried) {
@@ -920,13 +1078,16 @@ static bool update_3d(matws *m, const matws_host *h) {
     }
     bool more = false;
     if (m->mat) {
-        const Uint64 end = SDL_GetTicksNS() + 8000000;          /* 8 ms a frame at most */
+        const Uint64 end = SDL_GetTicksNS() + 8000000; /* 8 ms a frame at most */
         while ((more = ie_material_update(m->mat, h->doc, 4)) && SDL_GetTicksNS() < end) {}
         for (int c = 0; c < IE_CH_COUNT; c++) {
             const ie_channel ch = (ie_channel)c;
             const uint8_t *px = ie_material_pixels(m->mat, ch);
             ie_mat_rect q;
-            if (!px) { r3d_set_channel(m->r, ch, NULL, 0, 0, NULL); continue; }
+            if (!px) {
+                r3d_set_channel(m->r, ch, NULL, 0, 0, NULL);
+                continue;
+            }
             if (!ie_material_take_dirty(m->mat, ch, &q)) continue;
             r3d_set_channel(m->r, ch, px, ie_material_width(m->mat), ie_material_height(m->mat), &q);
             m->redraw = m->image_dirty = true;
@@ -952,18 +1113,23 @@ static void image_preview(matws *m, const matws_host *h, ImVec2 size) {
         const int pw = SDL_max(1, w / s), ph = SDL_max(1, ht / s);
         uint8_t *out = src ? (uint8_t *)SDL_malloc((size_t)pw * (size_t)ph * 4) : NULL;
         if (out) {
-            for (int y = 0; y < ph; y++) for (int x = 0; x < pw; x++)
-                SDL_memmove(src + ((size_t)y * (size_t)pw + (size_t)x) * 4, src + ((size_t)(y * s) * (size_t)w + (size_t)(x * s)) * 4, 4);
+            for (int y = 0; y < ph; y++)
+                for (int x = 0; x < pw; x++)
+                    SDL_memmove(src + ((size_t)y * (size_t)pw + (size_t)x) * 4,
+                                src + ((size_t)(y * s) * (size_t)w + (size_t)(x * s)) * 4, 4);
             float c[IE_SHADER_MAX_PARAMS][4];
             ie_shader_constants(m->shader, c);
-            if (r3d_run_image(m->r, m->program, src, pw, ph, ie_channel_is_colour(ie_doc_layer_channel(h->doc, layer)), (float)m->time, c, out))
+            if (r3d_run_image(m->r, m->program, src, pw, ph, ie_channel_is_colour(ie_doc_layer_channel(h->doc, layer)),
+                              (float)m->time, c, out))
                 put_texture(m, &m->image_tex, &m->image_w, &m->image_h, out, pw, ph);
         }
-        SDL_free(out); SDL_free(src);
+        SDL_free(out);
+        SDL_free(src);
     }
     if (!m->image_tex) return;
     const float k = SDL_min(size.x / (float)m->image_w, size.y / (float)m->image_h);
-    const ImVec2 show(SDL_max(1.0f, (float)m->image_w * k), SDL_max(1.0f, (float)m->image_h * k)), at = ImGui::GetCursorPos();
+    const ImVec2 show(SDL_max(1.0f, (float)m->image_w * k), SDL_max(1.0f, (float)m->image_h * k)),
+        at = ImGui::GetCursorPos();
     ImGui::SetCursorPos(ImVec2(at.x + (size.x - show.x) * 0.5f, at.y));
     ImGui::Image((ImTextureID)(intptr_t)m->image_tex, show);
 }
@@ -972,22 +1138,38 @@ static void apply_image(matws *m, const matws_host *h) {
     const int layer = ie_doc_active(h->doc), w = ie_doc_width(h->doc), ht = ie_doc_height(h->doc);
     const ie_channel ch = ie_doc_layer_channel(h->doc, layer);
     const ie_layer_kind kind = ie_doc_layer_kind(h->doc, layer);
-    if (kind != IE_LAYER_RASTER && kind != IE_LAYER_TEXT) { say(h, "Pick a layer with pixels to apply the shader to."); return; }
+    if (kind != IE_LAYER_RASTER && kind != IE_LAYER_TEXT) {
+        say(h, "Pick a layer with pixels to apply the shader to.");
+        return;
+    }
     uint8_t *src = source_pixels(h->doc, layer), *out = src ? (uint8_t *)SDL_malloc((size_t)w * (size_t)ht * 4) : NULL;
     float c[IE_SHADER_MAX_PARAMS][4];
     ie_shader_constants(m->shader, c);
-    if (!out) h->error(h->user, "Out of memory.");
-    else if (!r3d_run_image(m->r, m->program, src, w, ht, ie_channel_is_colour(ch), (float)m->time, c, out)) h->error(h->user, SDL_GetError());
-    else add_pixels(m, h, ch, "Shader result", IE_FMT_RGBA8, out);
-    SDL_free(src); SDL_free(out);
+    if (!out)
+        h->error(h->user, "Out of memory.");
+    else if (!r3d_run_image(m->r, m->program, src, w, ht, ie_channel_is_colour(ch), (float)m->time, c, out))
+        h->error(h->user, SDL_GetError());
+    else
+        add_pixels(m, h, ch, "Shader result", IE_FMT_RGBA8, out);
+    SDL_free(src);
+    SDL_free(out);
 }
 
 static void viewport(matws *m, const matws_host *h, ImVec2 size) {
     const float k = density(m);
     const bool image = m->shader && m->shader->kind == IE_SHADER_IMAGE;
-    if (!m->r) { error_box(m); return; }
-    if (!m->program || !m->shader) { ImGui::TextUnformatted(m->failed ? "The shader has errors. See the Shader tab." : "Compiling the shader..."); return; }
-    if (image) { image_preview(m, h, size); return; }
+    if (!m->r) {
+        error_box(m);
+        return;
+    }
+    if (!m->program || !m->shader) {
+        ImGui::TextUnformatted(m->failed ? "The shader has errors. See the Shader tab." : "Compiling the shader...");
+        return;
+    }
+    if (image) {
+        image_preview(m, h, size);
+        return;
+    }
 
     r3d_scene *s = &m->scene;
     s->width = SDL_clamp((int)(size.x * k), 16, 4096);
@@ -995,13 +1177,15 @@ static void viewport(matws *m, const matws_host *h, ImVec2 size) {
     update_camera(m);
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImGui::SetNextItemAllowOverlap();
-    ImGui::InvisibleButton("view", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
+    ImGui::InvisibleButton("view", size,
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
+                               ImGuiButtonFlags_MouseButtonMiddle);
     const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const float mx = (mouse.x - at.x) * k, my = (mouse.y - at.y) * k;
     view_input(m, h, hovered, active, mx, my);
     update_camera(m);
-    if (m->stroking) update_3d(m, h);    /* show this frame's paint */
+    if (m->stroking) update_3d(m, h); /* show this frame's paint */
 
     s->time = (float)m->time;
     ie_shader_constants(m->shader, s->constants);
@@ -1012,14 +1196,17 @@ static void viewport(matws *m, const matws_host *h, ImVec2 size) {
             /* The slider counts in document pixels, the shader in texture pixels. */
             r3d_scene q = *s;
             if (m->mat) q.height_strength *= (float)ie_material_width(m->mat) / (float)ie_doc_width(h->doc);
-            if (r3d_draw(m->r, m->program, &q, px)) put_texture(m, &m->tex, &m->tex_w, &m->tex_h, px, s->width, s->height);
+            if (r3d_draw(m->r, m->program, &q, px))
+                put_texture(m, &m->tex, &m->tex_w, &m->tex_h, px, s->width, s->height);
         }
         m->drawn = *s;
         m->redraw = false;
     }
     ImDrawList *dl = ImGui::GetWindowDrawList();
     const ImVec2 end(at.x + size.x, at.y + size.y);
-    if (m->tex) dl->AddImageRounded((ImTextureID)(intptr_t)m->tex, at, end, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, ImGui::GetStyle().ImageRounding);
+    if (m->tex)
+        dl->AddImageRounded((ImTextureID)(intptr_t)m->tex, at, end, ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE,
+                            ImGui::GetStyle().ImageRounding);
     ie_hit hit;
     if (hovered && m->paint_mode && h->can_paint && pick(m, mx, my, &hit)) {
         const float r = dab_radius(m, h, &hit) / (2 * SDL_tanf(s->fov * 0.5f) * hit.t / (float)s->height) / k;
@@ -1066,14 +1253,18 @@ static void tab_channels(matws *m, const matws_host *h) {
         for (int c = 0; c < IE_CH_COUNT; c++) {
             const ie_channel ch = (ie_channel)c;
             int count = 0;
-            for (int i = 0; i < ie_doc_layer_count(d); i++) count += ie_doc_layer_kind(d, i) != IE_LAYER_GROUP && ie_doc_layer_channel(d, i) == ch;
+            for (int i = 0; i < ie_doc_layer_count(d); i++)
+                count += ie_doc_layer_kind(d, i) != IE_LAYER_GROUP && ie_doc_layer_channel(d, i) == ch;
             ImGui::PushID(c);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
             if (ImGui::Selectable(ie_channel_label(ch), own == ch)) {
                 const int t = top_layer(d, ch);
-                if (t >= 0) ie_doc_set_active(d, t); else say(h, "%s has no visible layer yet. Press Add.", ie_channel_label(ch));
+                if (t >= 0)
+                    ie_doc_set_active(d, t);
+                else
+                    say(h, "%s has no visible layer yet. Press Add.", ie_channel_label(ch));
             }
             ImGui::SetItemTooltip("Select its top layer. The image view shows this channel then.");
             ImGui::TableNextColumn();
@@ -1085,9 +1276,14 @@ static void tab_channels(matws *m, const matws_host *h) {
             ImGui::SetItemTooltip("Every brush stroke also paints this value here, as one undo step");
             ImGui::TableNextColumn();
             ImGui::SetNextItemWidth(-1);
-            if (ch == IE_CH_COLOUR || ch == IE_CH_EMISSIVE || ch >= IE_CH_TEXTURE1) ImGui::ColorEdit3("##value", m->also_value[c], ImGuiColorEditFlags_NoInputs);
-            else if (ch == IE_CH_NORMAL) { m->also_value[c][0] = m->also_value[c][1] = 128.0f / 255.0f; m->also_value[c][2] = 1; ImGui::TextDisabled("flat"); }
-            else if (slider("##value", &m->also_value[c][0], 0, 1)) m->also_value[c][1] = m->also_value[c][2] = m->also_value[c][0];
+            if (ch == IE_CH_COLOUR || ch == IE_CH_EMISSIVE || ch >= IE_CH_TEXTURE1)
+                ImGui::ColorEdit3("##value", m->also_value[c], ImGuiColorEditFlags_NoInputs);
+            else if (ch == IE_CH_NORMAL) {
+                m->also_value[c][0] = m->also_value[c][1] = 128.0f / 255.0f;
+                m->also_value[c][2] = 1;
+                ImGui::TextDisabled("flat");
+            } else if (slider("##value", &m->also_value[c][0], 0, 1))
+                m->also_value[c][1] = m->also_value[c][2] = m->also_value[c][0];
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -1137,8 +1333,10 @@ static void tab_model(matws *m, const matws_host *h) {
     }
     r3d_scene *s = &m->scene;
     ImGui::PushItemWidth(em * 11);
-    static const char *const VIEWS[R3D_VIEW_COUNT] = { "Shaded", "Colour", "Normal map", "Final normals", "Roughness", "Metallic",
-        "Ambient occlusion", "Height", "Emissive", "Texture coordinates", "Clay" };
+    static const char *const VIEWS[R3D_VIEW_COUNT] = {
+        "Shaded", "Colour",   "Normal map",          "Final normals", "Roughness", "Metallic", "Ambient occlusion",
+        "Height", "Emissive", "Texture coordinates", "Clay"
+    };
     ImGui::Combo("Show", &s->view, VIEWS, R3D_VIEW_COUNT);
     slider("Texture repeat", &s->repeat, 1, 16, "%.0f");
     s->repeat = SDL_roundf(s->repeat);
@@ -1170,15 +1368,30 @@ static void shader_settings(matws *m, const matws_host *h) {
         ImGui::PushID(p->name);
         switch (p->type) {
         case IE_PARAM_COLOUR: changed = ImGui::ColorEdit3(p->label, p->value, ImGuiColorEditFlags_Float); break;
-        case IE_PARAM_BOOL: { bool b = p->value[0] > 0.5f; if (ImGui::Checkbox(p->label, &b)) { p->value[0] = b; changed = now = true; } break; }
+        case IE_PARAM_BOOL: {
+            bool b = p->value[0] > 0.5f;
+            if (ImGui::Checkbox(p->label, &b)) {
+                p->value[0] = b;
+                changed = now = true;
+            }
+            break;
+        }
         case IE_PARAM_INT: {
             int v = (int)SDL_roundf(p->value[0]);
-            if (range ? ImGui::SliderInt(p->label, &v, (int)p->lo, (int)p->hi, "%d", ImGuiSliderFlags_AlwaysClamp) : ImGui::DragInt(p->label, &v)) { p->value[0] = (float)v; changed = true; }
+            if (range ? ImGui::SliderInt(p->label, &v, (int)p->lo, (int)p->hi, "%d", ImGuiSliderFlags_AlwaysClamp)
+                      : ImGui::DragInt(p->label, &v)) {
+                p->value[0] = (float)v;
+                changed = true;
+            }
             break;
         }
         default: {
-            const int n = p->type == IE_PARAM_FLOAT ? 1 : p->type == IE_PARAM_FLOAT2 ? 2 : p->type == IE_PARAM_FLOAT3 ? 3 : 4;
-            changed = range ? ImGui::SliderScalarN(p->label, ImGuiDataType_Float, p->value, n, &p->lo, &p->hi, "%.3f", ImGuiSliderFlags_AlwaysClamp)
+            const int n = p->type == IE_PARAM_FLOAT    ? 1
+                          : p->type == IE_PARAM_FLOAT2 ? 2
+                          : p->type == IE_PARAM_FLOAT3 ? 3
+                                                       : 4;
+            changed = range ? ImGui::SliderScalarN(p->label, ImGuiDataType_Float, p->value, n, &p->lo, &p->hi, "%.3f",
+                                                   ImGuiSliderFlags_AlwaysClamp)
                             : ImGui::DragScalarN(p->label, ImGuiDataType_Float, p->value, n, 0.01f, NULL, NULL, "%.3f");
         }
         }
@@ -1242,8 +1455,13 @@ static void tab_shader(matws *m, const matws_host *h) {
         ImGui::PopStyleColor();
         if (m->failed && m->program) ImGui::TextDisabled("The view still shows the last version that worked.");
     }
-    if (ImGui::TreeNode("What can I use?")) { ImGui::TextWrapped("%s", HELP); ImGui::TreePop(); }
-    if (ImGui::InputTextMultiline("##source", m->text, TEXT_MAX, ImVec2(-1, SDL_max(ImGui::GetContentRegionAvail().y, em * 16)), ImGuiInputTextFlags_AllowTabInput)) {
+    if (ImGui::TreeNode("What can I use?")) {
+        ImGui::TextWrapped("%s", HELP);
+        ImGui::TreePop();
+    }
+    if (ImGui::InputTextMultiline("##source", m->text, TEXT_MAX,
+                                  ImVec2(-1, SDL_max(ImGui::GetContentRegionAvail().y, em * 16)),
+                                  ImGuiInputTextFlags_AllowTabInput)) {
         m->text_dirty = m->text_uncommitted = true;
         m->text_changed = SDL_max(SDL_GetTicks(), (Uint64)1);
     }
@@ -1263,17 +1481,22 @@ static void tab_bake(matws *m, const matws_host *h) {
         ImGui::Text("%s, %u triangles", m->detail_name, m->detail->index_count / 3);
         ImGui::SameLine();
         if (ImGui::SmallButton("Remove") && !m->bake) free_detail(m);
-    } else ImGui::TextDisabled(m->bake_kind == IE_BAKE_NORMAL ? "needed for normals" : "optional");
+    } else
+        ImGui::TextDisabled(m->bake_kind == IE_BAKE_NORMAL ? "needed for normals" : "optional");
     if (m->detail) slider("Largest gap between the two", &m->bake_distance, 0.001f, 0.2f, "%.3f");
     if (m->bake_kind == IE_BAKE_AO) {
-        ImGui::SliderInt("Quality", &m->bake_samples, 16, 1024, "%d rays", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SliderInt("Quality", &m->bake_samples, 16, 1024, "%d rays",
+                         ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
         slider("Reach", &m->bake_reach, 0.02f, 1);
     }
     ImGui::PopItemWidth();
     if (m->bake) {
         ImGui::ProgressBar(bake_job_progress(m->bake), ImVec2(em * 14, 0));
         ImGui::SameLine();
-        if (ImGui::Button("Cancel")) { bake_job_free(m->bake); m->bake = NULL; }
+        if (ImGui::Button("Cancel")) {
+            bake_job_free(m->bake);
+            m->bake = NULL;
+        }
         return;
     }
     const bool ready = m->mesh && m->mesh->has_uv && m->bvh && (m->bake_kind != IE_BAKE_NORMAL || m->detail_bvh);
@@ -1282,10 +1505,15 @@ static void tab_bake(matws *m, const matws_host *h) {
         ie_bake_desc d;
         SDL_zero(d);
         d.kind = m->bake_kind;
-        d.low = m->mesh; d.low_bvh = m->bvh;
-        d.high = m->detail; d.high_bvh = m->detail_bvh;
-        d.width = ie_doc_width(h->doc); d.height = ie_doc_height(h->doc);
-        d.distance = m->bake_distance; d.reach = m->bake_reach; d.samples = m->bake_samples;
+        d.low = m->mesh;
+        d.low_bvh = m->bvh;
+        d.high = m->detail;
+        d.high_bvh = m->detail_bvh;
+        d.width = ie_doc_width(h->doc);
+        d.height = ie_doc_height(h->doc);
+        d.distance = m->bake_distance;
+        d.reach = m->bake_reach;
+        d.samples = m->bake_samples;
         m->bake = bake_job_start(&d);
         if (!m->bake) h->error(h->user, "The bake could not start: out of memory.");
     }
@@ -1296,7 +1524,8 @@ static void tab_bake(matws *m, const matws_host *h) {
 static void finish_bake(matws *m, const matws_host *h) {
     static const ie_channel TO[3] = { IE_CH_NORMAL, IE_CH_AO, IE_CH_TEXTURE1 };
     static const char *const NAME[3] = { "Baked normals", "Baked occlusion", "Curvature" };
-    if (!m->bake || bake_job_progress(m->bake) < 1 || ie_doc_in_stroke(h->doc) || ie_doc_lifted(h->doc) || h->busy) return;
+    if (!m->bake || bake_job_progress(m->bake) < 1 || ie_doc_in_stroke(h->doc) || ie_doc_lifted(h->doc) || h->busy)
+        return;
     const int k = m->bake_kind;
     add_pixels(m, h, TO[k], NAME[k], IE_FMT_RGBA8, bake_job_result(m->bake));
     bake_job_free(m->bake);
@@ -1307,7 +1536,8 @@ static void tab_export(matws *m, const matws_host *h) {
     const float em = ImGui::GetFontSize();
     ImGui::SetNextItemWidth(em * 12);
     if (ImGui::BeginCombo("For", ie_export_preset_name((ie_export_preset)m->preset))) {
-        for (int i = 0; i < IE_EXPORT_PRESET_COUNT; i++) if (ImGui::Selectable(ie_export_preset_name((ie_export_preset)i), i == m->preset)) m->preset = i;
+        for (int i = 0; i < IE_EXPORT_PRESET_COUNT; i++)
+            if (ImGui::Selectable(ie_export_preset_name((ie_export_preset)i), i == m->preset)) m->preset = i;
         ImGui::EndCombo();
     }
     ImGui::Checkbox("KTX2 instead of PNG", &m->ktx2);
@@ -1328,11 +1558,17 @@ static void popups(matws *m, const matws_host *h) {
     const ImGuiWindowFlags fl = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
     const ImVec2 mid = ImGui::GetMainViewport()->GetCenter();
     const bool esc = ImGui::IsKeyPressed(ImGuiKey_Escape);
-    if (m->ask_replace) { ImGui::OpenPopup("Replace textures?"); m->ask_replace = false; }
+    if (m->ask_replace) {
+        ImGui::OpenPopup("Replace textures?");
+        m->ask_replace = false;
+    }
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("Replace textures?", NULL, fl)) {
         ImGui::Text("%d of these files already exist in this folder.", m->replace_count);
-        if (theme_primary("Replace", ImVec2(0, 0))) { ImGui::CloseCurrentPopup(); export_now(m, h, true); }
+        if (theme_primary("Replace", ImVec2(0, 0))) {
+            ImGui::CloseCurrentPopup();
+            export_now(m, h, true);
+        }
         ImGui::SameLine();
         if (ImGui::Button("Cancel") || esc) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -1351,7 +1587,10 @@ static void popups(matws *m, const matws_host *h) {
             file_chosen(m, h, kind, m->typed);
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel") || esc) { m->ask_path = FILE_NONE; ImGui::CloseCurrentPopup(); }
+        if (ImGui::Button("Cancel") || esc) {
+            m->ask_path = FILE_NONE;
+            ImGui::CloseCurrentPopup();
+        }
         ImGui::EndPopup();
     }
 }
@@ -1362,31 +1601,41 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
     const Uint64 now = SDL_GetTicks();
     if (m->playing) m->time += (double)SDL_min(now - m->clock, (Uint64)100) / 1000.0;
     m->clock = now;
-    if (ie_doc_width(h->doc) != m->docw || ie_doc_height(h->doc) != m->doch) {     /* cropped or scaled */
-        m->docw = ie_doc_width(h->doc); m->doch = ie_doc_height(h->doc);
+    if (ie_doc_width(h->doc) != m->docw || ie_doc_height(h->doc) != m->doch) { /* cropped or scaled */
+        m->docw = ie_doc_width(h->doc);
+        m->doch = ie_doc_height(h->doc);
         ie_material_free(m->mat);
         m->mat = NULL;
         ie_uvmap_free(m->uvmap);
         m->uvmap = NULL;
-        if (m->bake) { bake_job_free(m->bake); m->bake = NULL; say(h, "The bake stopped because the canvas changed size."); }
+        if (m->bake) {
+            bake_job_free(m->bake);
+            m->bake = NULL;
+            say(h, "The bake stopped because the canvas changed size.");
+        }
         m->image_dirty = m->redraw = true;
     }
-    if (m->docw < 1) return false;       /* infinite canvases have no texture to put on a model */
-    if (!m->open) { if (m->bake) finish_bake(m, h); return m->bake != NULL; }
+    if (m->docw < 1) return false; /* infinite canvases have no texture to put on a model */
+    if (!m->open) {
+        if (m->bake) finish_bake(m, h);
+        return m->bake != NULL;
+    }
     read_document(m, h);
     if (!ie_doc_in_stroke(h->doc)) check_watch(m, h);
     finish_bake(m, h);
     const bool more = update_3d(m, h);
 
-    if (!m->seen) {                      /* two views are too much for an upright phone */
+    if (!m->seen) { /* two views are too much for an upright phone */
         m->seen = true;
         if (area.w < ImGui::GetFontSize() * 36.0f) m->layout = 2;
     }
     const float share = matws_canvas_share(m), grip = theme_gap();
     const float x0 = area.x + area.w * share;
-    const ImGuiWindowFlags fl = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-    if (m->layout == 0) {                /* only a small bar, to get back */
+    const ImGuiWindowFlags fl = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
+                                ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar |
+                                ImGuiWindowFlags_NoScrollWithMouse;
+    if (m->layout == 0) { /* only a small bar, to get back */
         ImGui::SetNextWindowPos(ImVec2(area.x + area.w - grip, area.y + grip), ImGuiCond_Always, ImVec2(1, 0));
         ImGui::SetNextWindowSize(ImVec2(0, 0));
     } else {
@@ -1400,7 +1649,8 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
             ImGui::SameLine(0, ImGui::GetFontSize() * 1.5f);
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + SDL_roundf(ImGui::GetFontSize() * 0.2f));
             ImGui::Checkbox("Paint on model", &m->paint_mode);
-            ImGui::SetItemTooltip("Left button paints with the current brush on the active layer.\nRight button or Alt turns the view, middle button moves it, the wheel zooms, Shift moves the light.");
+            ImGui::SetItemTooltip(
+                "Left button paints with the current brush on the active layer.\nRight button or Alt turns the view, middle button moves it, the wheel zooms, Shift moves the light.");
             ImGui::SameLine(0, ImGui::GetFontSize());
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + SDL_roundf(ImGui::GetFontSize() * 0.2f));
             ImGui::BeginDisabled(ie_doc_in_stroke(h->doc) || h->busy);
@@ -1413,14 +1663,18 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
             }
             ImGui::EndDisabled();
             const float left = ImGui::GetContentRegionAvail().y;
-            const ImVec2 view(SDL_max(1.0f, ImGui::GetContentRegionAvail().x), SDL_max(ImGui::GetFontSize() * 8, left * 0.52f));
-            if (ImGui::BeginChild("viewport", view, 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) viewport(m, h, view);
+            const ImVec2 view(SDL_max(1.0f, ImGui::GetContentRegionAvail().x),
+                              SDL_max(ImGui::GetFontSize() * 8, left * 0.52f));
+            if (ImGui::BeginChild("viewport", view, 0,
+                                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+                viewport(m, h, view);
             ImGui::EndChild();
             ImGui::BeginDisabled(ie_doc_in_stroke(h->doc) || h->busy);
             static const char *const TABS[] = { "Channels", "Model", "Shader", "Bake", "Export" };
-            static void (*const DRAW[])(matws *, const matws_host *) = { tab_channels, tab_model, tab_shader, tab_bake, tab_export };
+            static void (*const DRAW[])(matws *, const matws_host *) = { tab_channels, tab_model, tab_shader, tab_bake,
+                                                                         tab_export };
             theme_segments("##tabs", TABS, (int)SDL_arraysize(TABS), &m->tab, 0);
-            ImGui::PushID(m->tab);       /* each tab keeps its own scroll position */
+            ImGui::PushID(m->tab); /* each tab keeps its own scroll position */
             if (ImGui::BeginChild("tab")) DRAW[m->tab](m, h);
             ImGui::EndChild();
             ImGui::PopID();
@@ -1429,7 +1683,7 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
         popups(m, h);
     }
     ImGui::End();
-    if (m->layout == 1) {                /* the border between image and model */
+    if (m->layout == 1) { /* the border between image and model */
         ImGui::SetNextWindowPos(ImVec2(x0 - grip, area.y));
         ImGui::SetNextWindowSize(ImVec2(grip, area.h));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -1439,10 +1693,13 @@ bool matws_frame(matws *m, const matws_host *h, SDL_FRect area) {
             ImGui::InvisibleButton("##grip", ImVec2(grip, SDL_max(1.0f, area.h)));
             const bool held = ImGui::IsItemHovered() || ImGui::IsItemActive();
             if (held) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-            const float my = area.y + area.h * 0.5f, half = SDL_min(area.h * 0.5f, ImGui::GetFontSize() * 1.5f), in = grip * 0.25f;
-            ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(x0 - grip + in, my - half), ImVec2(x0 - in, my + half),
+            const float my = area.y + area.h * 0.5f, half = SDL_min(area.h * 0.5f, ImGui::GetFontSize() * 1.5f),
+                        in = grip * 0.25f;
+            ImGui::GetWindowDrawList()->AddRectFilled(
+                ImVec2(x0 - grip + in, my - half), ImVec2(x0 - in, my + half),
                 ImGui::GetColorU32(held ? ImGuiCol_SeparatorActive : ImGuiCol_ScrollbarGrab), grip);
-            if (ImGui::IsItemActive() && area.w > 1) m->split = SDL_clamp((ImGui::GetIO().MousePos.x - area.x) / area.w, 0.1f, 0.8f);
+            if (ImGui::IsItemActive() && area.w > 1)
+                m->split = SDL_clamp((ImGui::GetIO().MousePos.x - area.x) / area.w, 0.1f, 0.8f);
         }
         ImGui::End();
         ImGui::PopStyleColor();

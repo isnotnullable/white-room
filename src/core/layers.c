@@ -20,7 +20,7 @@ int ie_doc_layer_first(const ie_doc *d, int i) {
 
 /* The nearest tag counts: the entry's own, or that of a group around it. */
 ie_channel ie_doc_layer_channel(const ie_doc *d, int i) {
-    if (!item(d, i) || d->space) return IE_CH_COLOUR;            /* no texture channels without a size */
+    if (!item(d, i) || d->space) return IE_CH_COLOUR; /* no texture channels without a size */
     for (int depth = IE_DOC_MAX_DEPTH + 1; depth > 0 && i < d->list.count; i++) {
         const char *name = d->list.items[i].props.name;
         if (d->list.items[i].depth >= depth) continue;
@@ -44,11 +44,12 @@ static int find_base(const ie_doc *d, int i) {
     return groups || ie_doc_layer_channel(d, k) == ie_doc_layer_channel(d, i) ? k : -1;
 }
 
-int  ie_doc_clip_base(const ie_doc *d, int i) { return item(d, i) && item(d, i)->props.clip ? find_base(d, i) : -1; }
+int ie_doc_clip_base(const ie_doc *d, int i) { return item(d, i) && item(d, i)->props.clip ? find_base(d, i) : -1; }
 bool ie_doc_can_clip(const ie_doc *d, int i) { return find_base(d, i) >= 0; }
 
 bool doc_has_clips(const ie_doc *d) {
-    for (int i = 0; i < d->list.count; i++) if (d->list.items[i].props.clip) return true;
+    for (int i = 0; i < d->list.count; i++)
+        if (d->list.items[i].props.clip) return true;
     return false;
 }
 
@@ -75,15 +76,18 @@ int doc_clip_top(const ie_doc *d, int i) {
 
 bool ie_doc_set_clip(ie_doc *d, int i, bool on) {
     if (!item(d, i) || item(d, i)->props.clip == on) return item(d, i) != NULL;
-    if ((on && find_base(d, i) < 0) || !doc_edit_begin(d, on ? "Clip to layer below" : "Release clipped layer")) return false;
+    if ((on && find_base(d, i) < 0) || !doc_edit_begin(d, on ? "Clip to layer below" : "Release clipped layer"))
+        return false;
     const int top = on ? i : clipped_above(d, i), depth = item(d, i)->depth;
-    for (int k = i; k <= top; k++) if (item(d, k)->depth == depth) item(d, k)->props.clip = on;
+    for (int k = i; k <= top; k++)
+        if (item(d, k)->depth == depth) item(d, k)->props.clip = on;
     doc_invalidate_all(d);
     return doc_edit_commit(d);
 }
 
 static bool too_deep(const ie_doc *d, int lo, int hi) {
-    for (int i = lo; i <= hi; i++) if (d->list.items[i].depth >= IE_DOC_MAX_DEPTH) return true;
+    for (int i = lo; i <= hi; i++)
+        if (d->list.items[i].depth >= IE_DOC_MAX_DEPTH) return true;
     return false;
 }
 
@@ -102,7 +106,7 @@ bool ie_doc_add_group(ie_doc *d, const char *name) {
 
 bool ie_doc_group_layer(ie_doc *d, int i, const char *name) {
     const int lo = ie_doc_layer_first(d, i), active = i;
-    i = doc_clip_top(d, i);                          /* what is clipped to it comes along */
+    i = doc_clip_top(d, i); /* what is clipped to it comes along */
     if (!item(d, active) || doc_busy(d) || too_deep(d, lo, i)) return false;
     layer_px *px = doc_px_new(d->fmt);
     if (!px) return false;
@@ -110,9 +114,15 @@ bool ie_doc_group_layer(ie_doc *d, int i, const char *name) {
     it.props.pass_through = true;
     it.depth = d->list.items[active].depth;
     it.props.clip = d->list.items[active].props.clip;
-    if (!doc_edit_begin(d, "Group")) { doc_px_unref(px); return false; }
+    if (!doc_edit_begin(d, "Group")) {
+        doc_px_unref(px);
+        return false;
+    }
     d->list.items[active].props.clip = false;
-    if (!doc_list_insert(&d->list, i + 1, &it)) { doc_px_unref(px); return doc_edit_abort(d); }
+    if (!doc_list_insert(&d->list, i + 1, &it)) {
+        doc_px_unref(px);
+        return doc_edit_abort(d);
+    }
     for (int k = lo; k <= i; k++) d->list.items[k].depth++;
     d->list.active = i + 1;
     d->edit_mask = false;
@@ -124,7 +134,8 @@ bool ie_doc_ungroup(ie_doc *d, int i) {
     const int lo = ie_doc_layer_first(d, i);
     if (!item(d, i) || item(d, i)->kind != IE_LAYER_GROUP || lo == i || !doc_edit_begin(d, "Ungroup")) return false;
     const bool clip = ie_doc_clip_base(d, i) >= 0;
-    for (int k = lo; k < i; k++) if (--d->list.items[k].depth == d->list.items[i].depth && clip) d->list.items[k].props.clip = true;
+    for (int k = lo; k < i; k++)
+        if (--d->list.items[k].depth == d->list.items[i].depth && clip) d->list.items[k].props.clip = true;
     doc_list_remove(&d->list, i);
     if (d->list.active >= i) d->list.active--;
     d->edit_mask = false;
@@ -134,9 +145,13 @@ bool ie_doc_ungroup(ie_doc *d, int i) {
 
 /* Reverse entries a..b (inclusive); three reversals swap two neighbours. */
 static void reverse(layer_list *l, int a, int b) {
-    for (; a < b; a++, b--) { layer_item t = l->items[a]; l->items[a] = l->items[b]; l->items[b] = t; }
+    for (; a < b; a++, b--) {
+        layer_item t = l->items[a];
+        l->items[a] = l->items[b];
+        l->items[b] = t;
+    }
 }
-static void swap_runs(layer_list *l, int a, int mid, int b) {     /* [a, mid) and [mid, b) */
+static void swap_runs(layer_list *l, int a, int mid, int b) { /* [a, mid) and [mid, b) */
     reverse(l, a, mid - 1);
     reverse(l, mid, b - 1);
     reverse(l, a, b - 1);
@@ -148,65 +163,89 @@ static void swap_runs(layer_list *l, int a, int mid, int b) {     /* [a, mid) an
 bool ie_doc_move_layer_step(ie_doc *d, int i, bool up) {
     if (!item(d, i)) return false;
     const int lo = ie_doc_layer_first(d, i), depth = d->list.items[i].depth, base = ie_doc_clip_base(d, i);
-    const int top = doc_clip_top(d, i);          /* entries lo..top move */
-    int step = 0, past = up ? top : lo;          /* change of depth, last entry to move past */
+    const int top = doc_clip_top(d, i); /* entries lo..top move */
+    int step = 0, past = up ? top : lo; /* change of depth, last entry to move past */
     bool clip = d->list.items[i].props.clip;
     const layer_item *above = item(d, top + 1), *below = item(d, lo - 1);
     if (up && base >= 0) {
         const int h = above && above->depth >= depth ? block_top(d, top + 1, depth) : -1;
-        if (h >= 0 && ie_doc_clip_base(d, h) == base) past = h;
-        else clip = false;
+        if (h >= 0 && ie_doc_clip_base(d, h) == base)
+            past = h;
+        else
+            clip = false;
     } else if (up) {
         if (!above) return false;
-        if (above->depth < depth) {                                         /* out, over its own group */
+        if (above->depth < depth) { /* out, over its own group */
             step = -1;
-            if (ie_doc_clip_base(d, top + 1) >= 0) { clip = true; past = top + 1; }
-            else past = doc_clip_top(d, top + 1);
+            if (ie_doc_clip_base(d, top + 1) >= 0) {
+                clip = true;
+                past = top + 1;
+            } else
+                past = doc_clip_top(d, top + 1);
         } else {
             const int h = block_top(d, top + 1, depth);
-            if (d->list.items[h].kind == IE_LAYER_GROUP) step = 1;          /* in, at the bottom */
-            else past = doc_clip_top(d, h);
+            if (d->list.items[h].kind == IE_LAYER_GROUP)
+                step = 1; /* in, at the bottom */
+            else
+                past = doc_clip_top(d, h);
         }
     } else if (base >= 0) {
         past = ie_doc_layer_first(d, lo - 1);
         if (lo - 1 == base) clip = false;
     } else if (!below || below->depth < depth) {
         if (depth == 0) return false;
-        step = -1;                                                          /* out, below its group */
+        step = -1; /* out, below its group */
         int g = top;
         while (d->list.items[g].depth >= depth) g++;
         clip = ie_doc_clip_base(d, g) >= 0;
     } else {
         const int under = ie_doc_clip_base(d, lo - 1);
-        if (under >= 0) past = ie_doc_layer_first(d, under);
-        else if (below->kind == IE_LAYER_GROUP) { step = 1; past = lo - 1; }        /* in, at the top */
-        else past = lo - 1;
+        if (under >= 0)
+            past = ie_doc_layer_first(d, under);
+        else if (below->kind == IE_LAYER_GROUP) {
+            step = 1;
+            past = lo - 1;
+        } /* in, at the top */
+        else
+            past = lo - 1;
     }
     if (step > 0 && too_deep(d, lo, top)) return false;
-    if (!doc_edit_begin(d, clip != d->list.items[i].props.clip && step == 0 && past == top ? "Release clipped layer" : "Move layer")) return false;
+    if (!doc_edit_begin(d, clip != d->list.items[i].props.clip && step == 0 && past == top ? "Release clipped layer"
+                                                                                           : "Move layer"))
+        return false;
     d->list.items[i].props.clip = clip;
     for (int k = lo; k <= top; k++) d->list.items[k].depth += step;
     const int n = top - lo + 1, over = up ? past - top : lo - past, a = d->list.active;
     if (up && over) swap_runs(&d->list, lo, top + 1, past + 1);
     if (!up && over) swap_runs(&d->list, past, lo, top + 1);
-    if (a >= lo && a <= top) d->list.active = up ? a + over : a - over;
-    else if (up && a > top && a <= past) d->list.active = a - n;
-    else if (!up && a >= past && a < lo) d->list.active = a + n;
+    if (a >= lo && a <= top)
+        d->list.active = up ? a + over : a - over;
+    else if (up && a > top && a <= past)
+        d->list.active = a - n;
+    else if (!up && a >= past && a < lo)
+        d->list.active = a + n;
     doc_invalidate_all(d);
     return doc_edit_commit(d);
 }
 
 /* Entries lo..i become one raster layer with these pixels. */
-static bool collapse(ie_doc *d, int lo, int i, layer_px *px, layer_px *mask, const ie_layer_props *p, const char *label) {
+static bool collapse(ie_doc *d, int lo, int i, layer_px *px, layer_px *mask, const ie_layer_props *p,
+                     const char *label) {
     if (!px) return false;
     layer_item it = doc_item_new(px, IE_LAYER_RASTER, "");
     it.props = *p;
     it.props.pass_through = false;
     it.depth = d->list.items[i].depth;
-    if (!doc_edit_begin(d, label)) { doc_px_unref(px); return false; }
+    if (!doc_edit_begin(d, label)) {
+        doc_px_unref(px);
+        return false;
+    }
     if ((it.mask = mask) != NULL) mask->refs++;
     for (int k = i; k >= lo; k--) doc_list_remove(&d->list, k);
-    if (!doc_list_insert(&d->list, lo, &it)) { doc_item_unref(&it); return doc_edit_abort(d); }
+    if (!doc_list_insert(&d->list, lo, &it)) {
+        doc_item_unref(&it);
+        return doc_edit_abort(d);
+    }
     d->list.active = lo;
     d->edit_mask = false;
     doc_invalidate_all(d);
@@ -219,7 +258,8 @@ bool ie_doc_merge_group(ie_doc *d, int i) {
     ie_doc_commit_preview(d, NULL);
     const ie_channel ch = ie_doc_layer_channel(d, i);
     /* One layer cannot hold several texture channels. */
-    for (int k = lo; k < i; k++) if (item(d, k)->kind != IE_LAYER_GROUP && ie_doc_layer_channel(d, k) != ch) return false;
+    for (int k = lo; k < i; k++)
+        if (item(d, k)->kind != IE_LAYER_GROUP && ie_doc_layer_channel(d, k) != ch) return false;
     ie_layer_props p = item(d, i)->props;
     if (p.pass_through) p.blend = IE_BLEND_NORMAL;
     return collapse(d, lo, i, doc_compose_px(d, lo, i, false, ch), item(d, i)->mask, &p, "Merge group");
@@ -238,11 +278,17 @@ bool ie_doc_flatten_layers(ie_doc *d) {
             if (d->list.items[i].kind != IE_LAYER_GROUP && ie_doc_layer_channel(d, i) == ch) first = i;
         if (first < 0) continue;
         layer_px *px = doc_compose_px(d, 0, d->list.count, true, ch);
-        if (!px) { ok = false; break; }
+        if (!px) {
+            ok = false;
+            break;
+        }
         layer_item it = doc_item_new(px, IE_LAYER_RASTER, "");
         ie_channel_layer_name(it.props.name, sizeof it.props.name, ch, d->list.items[first].props.name);
         it.props = doc_clean_props(&it.props);
-        if (!doc_list_insert(&flat, flat.count, &it)) { doc_px_unref(px); ok = false; }
+        if (!doc_list_insert(&flat, flat.count, &it)) {
+            doc_px_unref(px);
+            ok = false;
+        }
     }
     ok = ok && flat.count && doc_edit_begin(d, "Flatten image");
     if (ok) {
@@ -280,20 +326,29 @@ bool ie_doc_add_adjustment(ie_doc *d, const char *name, const ie_adjust *a) {
     /* With a selection the adjustment starts out limited to it. */
     if (d->sel) {
         it.mask = d->space ? space_inverse(d, d->sel) : doc_px_new(IE_FMT_A8);
-        if (!it.mask) { doc_px_unref(px); return false; }
-        for (int ty = 0; ty < d->ny; ty++) for (int tx = 0; tx < d->nx; tx++) {
-            const uint8_t *s = doc_sel_tile(d, tx, ty);
-            uint8_t *m = (uint8_t *)ie_tile_store_write(it.mask->store, ie_key(0, tx, ty));
-            if (!m) { doc_item_unref(&it); return false; }
-            for (int k = 0; k < IE_TILE_PIXELS; k++) m[k] = (uint8_t)(255 - (s ? s[k] : 0));
+        if (!it.mask) {
+            doc_px_unref(px);
+            return false;
         }
+        for (int ty = 0; ty < d->ny; ty++)
+            for (int tx = 0; tx < d->nx; tx++) {
+                const uint8_t *s = doc_sel_tile(d, tx, ty);
+                uint8_t *m = (uint8_t *)ie_tile_store_write(it.mask->store, ie_key(0, tx, ty));
+                if (!m) {
+                    doc_item_unref(&it);
+                    return false;
+                }
+                for (int k = 0; k < IE_TILE_PIXELS; k++) m[k] = (uint8_t)(255 - (s ? s[k] : 0));
+            }
     }
     if (doc_insert(d, &it, doc_insert_place(d, &it.depth), "Add adjustment layer")) return true;
     doc_item_unref(&it);
     return false;
 }
 
-const ie_text *ie_doc_text(const ie_doc *d, int i) { return item(d, i) && item(d, i)->text ? &item(d, i)->text->t : NULL; }
+const ie_text *ie_doc_text(const ie_doc *d, int i) {
+    return item(d, i) && item(d, i)->text ? &item(d, i)->text->t : NULL;
+}
 
 static layer_text *text_new(const ie_doc *d, const ie_text *t) {
     layer_text *n = (layer_text *)calloc(1, sizeof *n);
@@ -310,9 +365,13 @@ static layer_text *text_new(const ie_doc *d, const ie_text *t) {
 static void text_name(char name[IE_LAYER_NAME_MAX], const char *text) {
     while (*text == '\n' || *text == ' ') text++;
     size_t n = strcspn(text, "\n");
-    if (n > 40) for (n = 40; n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80;) n--;
-    if (n) { memcpy(name, text, n); name[n] = 0; }
-    else memcpy(name, "Text", 5);
+    if (n > 40)
+        for (n = 40; n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80;) n--;
+    if (n) {
+        memcpy(name, text, n);
+        name[n] = 0;
+    } else
+        memcpy(name, "Text", 5);
 }
 
 bool ie_doc_preview_text(ie_doc *d, int i, const ie_text *t, const uint8_t *font, size_t len, int index) {
@@ -336,7 +395,7 @@ bool ie_doc_preview_text(ie_doc *d, int i, const ie_text *t, const uint8_t *font
     layer_item *it = item(d, i);
     char was[IE_LAYER_NAME_MAX];
     text_name(was, it->text->t.text);
-    if (!strcmp(was, it->props.name)) text_name(it->props.name, tx->t.text);   /* unless renamed by hand */
+    if (!strcmp(was, it->props.name)) text_name(it->props.name, tx->t.text); /* unless renamed by hand */
     doc_invalidate_entry(d, i);
     doc_px_unref(it->px);
     doc_text_unref(it->text);
@@ -352,13 +411,13 @@ fail:
 
 /* ---- loading ---- */
 
-bool ie_doc_load_entry(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p,
-                       int x, int y, int w, int h, const uint8_t *rgba) {
+bool ie_doc_load_entry(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p, int x, int y, int w, int h,
+                       const uint8_t *rgba) {
     return ie_doc_load_entry_px(d, kind, depth, p, x, y, w, h, IE_FMT_RGBA8, rgba);
 }
 
-bool ie_doc_load_entry_px(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p,
-                          int x, int y, int w, int h, ie_format fmt, const void *data) {
+bool ie_doc_load_entry_px(ie_doc *d, ie_layer_kind kind, int depth, const ie_layer_props *p, int x, int y, int w, int h,
+                          ie_format fmt, const void *data) {
     if (depth < 0 || depth > IE_DOC_MAX_DEPTH) return false;
     layer_px *px = doc_px_new(d->fmt);
     if (!px) return false;
@@ -386,7 +445,10 @@ bool ie_doc_load_text(ie_doc *d, const ie_text *t) {
 bool ie_doc_load_mask(ie_doc *d, int x, int y, int w, int h, const uint8_t *hide) {
     layer_item *it = item(d, d->list.count - 1);
     layer_px *m = it && !it->mask ? doc_px_new(IE_FMT_A8) : NULL;
-    if (!m || !doc_px_fill(d, m, x, y, w, h, IE_FMT_A8, hide)) { doc_px_unref(m); return false; }
+    if (!m || !doc_px_fill(d, m, x, y, w, h, IE_FMT_A8, hide)) {
+        doc_px_unref(m);
+        return false;
+    }
     it->mask = m;
     doc_invalidate_all(d);
     return true;
@@ -395,7 +457,9 @@ bool ie_doc_load_mask(ie_doc *d, int x, int y, int w, int h, const uint8_t *hide
 /* ---- masks ---- */
 
 bool ie_doc_has_mask(const ie_doc *d, int i) { return item(d, i) && item(d, i)->mask; }
-const ie_tile_store *ie_doc_mask_store(const ie_doc *d, int i) { return ie_doc_has_mask(d, i) ? item(d, i)->mask->store : NULL; }
+const ie_tile_store *ie_doc_mask_store(const ie_doc *d, int i) {
+    return ie_doc_has_mask(d, i) ? item(d, i)->mask->store : NULL;
+}
 
 /* A mask over the whole canvas made from an optional mask or selection tile:
  * out = 255 - in, or all 255 when `from` is NULL. */
@@ -408,23 +472,39 @@ static layer_px *inverse_mask(ie_doc *d, const layer_px *in) {
     }
     const ie_tile_store *from = in ? in->store : NULL;
     layer_px *m = doc_px_new(IE_FMT_A8);
-    for (int ty = 0; m && ty < d->ny; ty++) for (int tx = 0; m && tx < d->nx; tx++) {
-        const ie_tile *t = from ? ie_tile_store_get(from, ie_key(0, tx, ty)) : NULL;
-        const uint8_t *s = t ? (const uint8_t *)ie_tile_data(t) : NULL;
-        ie_tile *n = ie_tile_new(IE_FMT_A8);
-        if (!n) { doc_px_unref(m); return NULL; }
-        uint8_t *o = (uint8_t *)(uintptr_t)ie_tile_data(n);
-        bool any = false;
-        for (int k = 0; k < IE_TILE_PIXELS; k++) { o[k] = (uint8_t)(255 - (s ? s[k] : 0)); any |= o[k] != 0; }
-        if (!any) { ie_tile_unref(n); continue; }
-        ie_tile_unref(ie_tile_store_swap(m->store, ie_key(0, tx, ty), n));
-        if (!ie_tile_store_get(m->store, ie_key(0, tx, ty))) { doc_px_unref(m); return NULL; }
-    }
+    for (int ty = 0; m && ty < d->ny; ty++)
+        for (int tx = 0; m && tx < d->nx; tx++) {
+            const ie_tile *t = from ? ie_tile_store_get(from, ie_key(0, tx, ty)) : NULL;
+            const uint8_t *s = t ? (const uint8_t *)ie_tile_data(t) : NULL;
+            ie_tile *n = ie_tile_new(IE_FMT_A8);
+            if (!n) {
+                doc_px_unref(m);
+                return NULL;
+            }
+            uint8_t *o = (uint8_t *)(uintptr_t)ie_tile_data(n);
+            bool any = false;
+            for (int k = 0; k < IE_TILE_PIXELS; k++) {
+                o[k] = (uint8_t)(255 - (s ? s[k] : 0));
+                any |= o[k] != 0;
+            }
+            if (!any) {
+                ie_tile_unref(n);
+                continue;
+            }
+            ie_tile_unref(ie_tile_store_swap(m->store, ie_key(0, tx, ty), n));
+            if (!ie_tile_store_get(m->store, ie_key(0, tx, ty))) {
+                doc_px_unref(m);
+                return NULL;
+            }
+        }
     return m;
 }
 
 static bool set_mask(ie_doc *d, int i, layer_px *m, const char *label) {
-    if (!doc_edit_begin(d, label)) { doc_px_unref(m); return false; }
+    if (!doc_edit_begin(d, label)) {
+        doc_px_unref(m);
+        return false;
+    }
     doc_px_unref(d->list.items[i].mask);
     d->list.items[i].mask = m;
     doc_invalidate_entry(d, i);
@@ -434,7 +514,7 @@ static bool set_mask(ie_doc *d, int i, layer_px *m, const char *label) {
 bool ie_doc_add_mask(ie_doc *d, int i, ie_mask_init init) {
     if (!item(d, i) || doc_busy(d) || item(d, i)->mask || (init == IE_MASK_FROM_SELECTION && !d->sel)) return false;
     layer_px *m = init == IE_MASK_SHOW_ALL ? doc_px_new(IE_FMT_A8)
-                : inverse_mask(d, init == IE_MASK_FROM_SELECTION ? d->sel : NULL);
+                                           : inverse_mask(d, init == IE_MASK_FROM_SELECTION ? d->sel : NULL);
     if (!m || !set_mask(d, i, m, "Add layer mask")) return false;
     if (i == d->list.active) d->edit_mask = true;
     return true;
@@ -446,14 +526,21 @@ bool ie_doc_invert_mask(ie_doc *d, int i) {
     return m && set_mask(d, i, m, "Invert layer mask");
 }
 
-typedef struct bake { const layer_px *mask; ie_tile_store *out; bool ok; } bake;
+typedef struct bake {
+    const layer_px *mask;
+    ie_tile_store *out;
+    bool ok;
+} bake;
 static void bake_visit(ie_tile_key k, const ie_tile *t, void *user) {
     bake *b = (bake *)user;
     const ie_tile *m = ie_tile_store_get(b->mask->store, k);
     if (!b->ok) return;
     if (!m) ie_tile_unref(ie_tile_store_swap(b->out, k, ie_tile_ref((ie_tile *)(uintptr_t)t)));
     uint8_t *o = m ? (uint8_t *)ie_tile_store_write(b->out, k) : NULL;
-    if (!ie_tile_store_get(b->out, k)) { b->ok = false; return; }
+    if (!ie_tile_store_get(b->out, k)) {
+        b->ok = false;
+        return;
+    }
     if (!m) return;
     const uint8_t *s = (const uint8_t *)ie_tile_data(t), *h = (const uint8_t *)ie_tile_data(m);
     const size_t bpp = ie_format_bpp(ie_tile_format(t));
@@ -471,7 +558,10 @@ bool ie_doc_remove_mask(ie_doc *d, int i, bool apply) {
     px->wide = it->px->wide;
     bake b = { it->mask, px->store, true };
     if (!d->space) ie_tile_store_foreach(it->px->store, bake_visit, &b);
-    if (!b.ok || !doc_edit_begin(d, "Apply layer mask")) { doc_px_unref(px); return false; }
+    if (!b.ok || !doc_edit_begin(d, "Apply layer mask")) {
+        doc_px_unref(px);
+        return false;
+    }
     it = item(d, i);
     doc_invalidate_entry(d, i);
     doc_px_unref(it->px);
@@ -490,11 +580,19 @@ layer_px *doc_target_px(const ie_doc *d, ie_target *which) {
     const layer_item *it = item(d, d->list.active);
     const bool pixels = it && it->kind == IE_LAYER_RASTER;
     ie_target t = IE_TARGET_NONE;
-    if (it && it->mask && (d->edit_mask || it->kind == IE_LAYER_GROUP || it->kind == IE_LAYER_ADJUST)) t = IE_TARGET_MASK;
-    else if (pixels) t = IE_TARGET_PIXELS;
+    if (it && it->mask && (d->edit_mask || it->kind == IE_LAYER_GROUP || it->kind == IE_LAYER_ADJUST))
+        t = IE_TARGET_MASK;
+    else if (pixels)
+        t = IE_TARGET_PIXELS;
     if (which) *which = t;
     return t == IE_TARGET_MASK ? it->mask : t == IE_TARGET_PIXELS ? it->px : NULL;
 }
 
-ie_target ie_doc_target(const ie_doc *d) { ie_target t; (void)doc_target_px(d, &t); return t; }
-void ie_doc_edit_mask(ie_doc *d, bool on) { if (!d->stroke) d->edit_mask = on; }
+ie_target ie_doc_target(const ie_doc *d) {
+    ie_target t;
+    (void)doc_target_px(d, &t);
+    return t;
+}
+void ie_doc_edit_mask(ie_doc *d, bool on) {
+    if (!d->stroke) d->edit_mask = on;
+}

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #if !defined(_WIN32)
-#  define _XOPEN_SOURCE 700      /* realpath */
+#  define _XOPEN_SOURCE 700 /* realpath */
 #  include <stdlib.h>
 #  include <sys/stat.h>
 #endif
@@ -105,8 +105,10 @@ bool app_write_file(const char *path, const void *data, size_t len, char *err, s
                 SDL_snprintf(err, errlen, "Could not save \"%s\": %s", app_basename(path), SDL_GetError());
                 SDL_RemovePath(tmp);
             }
-        } else SDL_snprintf(err, errlen, "Could not save \"%s\": %s", app_basename(path), SDL_GetError());
-    } else SDL_snprintf(err, errlen, "Out of memory.");
+        } else
+            SDL_snprintf(err, errlen, "Could not save \"%s\": %s", app_basename(path), SDL_GetError());
+    } else
+        SDL_snprintf(err, errlen, "Out of memory.");
     SDL_free(tmp);
 #if !defined(_WIN32)
     free(real);
@@ -117,7 +119,8 @@ bool app_write_file(const char *path, const void *data, size_t len, char *err, s
 bool app_save(ie_doc *d, const char *path, ie_file_kind kind, bool *complete, char *err, size_t errlen) {
     ie_buf out;
     SDL_zero(out);
-    const bool ok = ie_io_encode(d, kind, &out, complete, err, errlen) && app_write_file(path, out.data, out.len, err, errlen);
+    const bool ok = ie_io_encode(d, kind, &out, complete, err, errlen) &&
+                    app_write_file(path, out.data, out.len, err, errlen);
     ie_buf_free(&out);
     return ok;
 }

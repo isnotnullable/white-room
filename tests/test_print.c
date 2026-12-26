@@ -10,15 +10,24 @@
 #include <string.h>
 
 static int g_failed = 0, g_checks = 0;
-#define CHECK(cond) do { g_checks++; if (!(cond)) { g_failed++; \
-    fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        g_checks++;                                                                                                    \
+        if (!(cond)) {                                                                                                 \
+            g_failed++;                                                                                                \
+            fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond);                                   \
+        }                                                                                                              \
+    } while (0)
 #define NEAR(a, b) (fabs((a) - (b)) < 0.01)
 
 static void test_papers(void) {
-    static const struct { const char *name; int dpi, w, h; } WANT[] = {
-        { "A4", 72, 595, 842 }, { "A4", 96, 794, 1123 }, { "A4", 150, 1240, 1754 }, { "A4", 300, 2480, 3508 }, { "A4", 600, 4961, 7016 },
-        { "A5", 300, 1748, 2480 }, { "A3", 300, 3508, 4961 }, { "A6", 300, 1240, 1748 },
-        { "Letter", 300, 2550, 3300 }, { "Legal", 300, 2550, 4200 }, { "Tabloid", 300, 3300, 5100 }, { "Photo 4 x 6 in", 300, 1200, 1800 } };
+    static const struct {
+        const char *name;
+        int dpi, w, h;
+    } WANT[] = { { "A4", 72, 595, 842 },       { "A4", 96, 794, 1123 },        { "A4", 150, 1240, 1754 },
+                 { "A4", 300, 2480, 3508 },    { "A4", 600, 4961, 7016 },      { "A5", 300, 1748, 2480 },
+                 { "A3", 300, 3508, 4961 },    { "A6", 300, 1240, 1748 },      { "Letter", 300, 2550, 3300 },
+                 { "Legal", 300, 2550, 4200 }, { "Tabloid", 300, 3300, 5100 }, { "Photo 4 x 6 in", 300, 1200, 1800 } };
     for (size_t i = 0; i < sizeof WANT / sizeof *WANT; i++) {
         const int at = ie_paper_find(WANT[i].name);
         const ie_paper *p = ie_paper_at(at);
@@ -39,31 +48,34 @@ static ie_doc *small(void) {
 }
 
 static void test_files(void) {
-    static const ie_file_kind KEEP[] = { IE_FILE_PNG, IE_FILE_JPEG, IE_FILE_BMP, IE_FILE_TIFF, IE_FILE_PSD, IE_FILE_ORA };
+    static const ie_file_kind KEEP[] = {
+        IE_FILE_PNG, IE_FILE_JPEG, IE_FILE_BMP, IE_FILE_TIFF, IE_FILE_PSD, IE_FILE_ORA
+    };
     static const int DPI[] = { 0, 72, 96, 150, 300, 600, 1200 };
-    for (size_t k = 0; k < sizeof KEEP / sizeof *KEEP; k++) for (size_t i = 0; i < sizeof DPI / sizeof *DPI; i++) {
-        ie_doc *d = small();
-        ie_doc_set_dpi(d, DPI[i]);
-        ie_buf b;
-        memset(&b, 0, sizeof b);
-        CHECK(ie_io_encode(d, KEEP[k], &b, NULL, NULL, 0));
-        bool simplified = true;
-        ie_doc *e = ie_io_decode(b.data, b.len, NULL, &simplified, NULL, 0);
-        const double want = DPI[i] == 0 && KEEP[k] == IE_FILE_PSD ? 72 : DPI[i];       /* a PSD always says something */
-        CHECK(e && !simplified && ie_doc_dpi(e) == want && !ie_doc_modified(e) && ie_doc_width(e) == 40);
-        uint8_t p[4] = { 0, 0, 0, 0 };
-        CHECK(e && ie_doc_pick(e, 5, 5, p) && abs(p[0] - 200) < 3 && abs(p[2] - 50) < 3);
-        /* Files that end anywhere must not be read past their end. */
-        for (size_t n = 0; n < b.len && n < 200; n++) {
-            uint8_t *cut = malloc(n ? n : 1);
-            memcpy(cut, b.data, n);
-            ie_doc_free(ie_io_decode(cut, n, NULL, NULL, NULL, 0));
-            free(cut);
+    for (size_t k = 0; k < sizeof KEEP / sizeof *KEEP; k++)
+        for (size_t i = 0; i < sizeof DPI / sizeof *DPI; i++) {
+            ie_doc *d = small();
+            ie_doc_set_dpi(d, DPI[i]);
+            ie_buf b;
+            memset(&b, 0, sizeof b);
+            CHECK(ie_io_encode(d, KEEP[k], &b, NULL, NULL, 0));
+            bool simplified = true;
+            ie_doc *e = ie_io_decode(b.data, b.len, NULL, &simplified, NULL, 0);
+            const double want = DPI[i] == 0 && KEEP[k] == IE_FILE_PSD ? 72 : DPI[i]; /* a PSD always says something */
+            CHECK(e && !simplified && ie_doc_dpi(e) == want && !ie_doc_modified(e) && ie_doc_width(e) == 40);
+            uint8_t p[4] = { 0, 0, 0, 0 };
+            CHECK(e && ie_doc_pick(e, 5, 5, p) && abs(p[0] - 200) < 3 && abs(p[2] - 50) < 3);
+            /* Files that end anywhere must not be read past their end. */
+            for (size_t n = 0; n < b.len && n < 200; n++) {
+                uint8_t *cut = malloc(n ? n : 1);
+                memcpy(cut, b.data, n);
+                ie_doc_free(ie_io_decode(cut, n, NULL, NULL, NULL, 0));
+                free(cut);
+            }
+            ie_doc_free(e);
+            ie_buf_free(&b);
+            ie_doc_free(d);
         }
-        ie_doc_free(e);
-        ie_buf_free(&b);
-        ie_doc_free(d);
-    }
 }
 
 static void test_doc(void) {
@@ -76,9 +88,12 @@ static void test_doc(void) {
     CHECK(ie_doc_scale_image(d, 20, 15, IE_FILTER_SMOOTH) && ie_doc_dpi(d) == 300);
     ie_doc_set_dpi(d, 118 * 2.54);
     CHECK(NEAR(ie_doc_dpi(d), 299.72));
-    ie_doc_set_dpi(d, -5); CHECK(ie_doc_dpi(d) == 0);
-    ie_doc_set_dpi(d, 1e9); CHECK(ie_doc_dpi(d) == 0);
-    ie_doc_set_dpi(d, NAN); CHECK(ie_doc_dpi(d) == 0);
+    ie_doc_set_dpi(d, -5);
+    CHECK(ie_doc_dpi(d) == 0);
+    ie_doc_set_dpi(d, 1e9);
+    CHECK(ie_doc_dpi(d) == 0);
+    ie_doc_set_dpi(d, NAN);
+    CHECK(ie_doc_dpi(d) == 0);
     ie_doc_free(d);
 }
 
@@ -93,7 +108,8 @@ static void test_layout(void) {
     /* Two inches of 300 DPI are two inches, in the middle. */
     p = ie_print_layout(&a4, 600, 600, 300, &s);
     CHECK(NEAR(p.w, 50.8) && NEAR(p.x, 105 - 25.4) && NEAR(p.y, 148.5 - 25.4) && !p.cut && p.sx == 0 && p.sw == 600);
-    s.fit = IE_PRINT_SCALE; s.percent = 50;
+    s.fit = IE_PRINT_SCALE;
+    s.percent = 50;
     p = ie_print_layout(&a4, 600, 600, 300, &s);
     CHECK(NEAR(p.w, 25.4) && NEAR(p.dpi, 600));
     /* Too large: only what lands on the paper is used. */
@@ -104,12 +120,13 @@ static void test_layout(void) {
     /* Without a resolution. */
     CHECK(NEAR(ie_print_layout(&a4, 960, 960, 0, &s).w, 254));
     /* Between the margins, whichever side is the tight one. */
-    s.fit = IE_PRINT_PAGE; s.margin = 10;
+    s.fit = IE_PRINT_PAGE;
+    s.margin = 10;
     p = ie_print_layout(&a4, 1000, 100, 300, &s);
     CHECK(NEAR(p.w, 190) && NEAR(p.h, 19) && NEAR(p.x, 10) && !p.cut);
     p = ie_print_layout(&a4, 100, 1000, 0, &s);
     CHECK(NEAR(p.h, 277) && NEAR(p.y, 10) && !p.cut);
-    s.margin = 0;                          /* the printer's own edges remain */
+    s.margin = 0; /* the printer's own edges remain */
     p = ie_print_layout(&a4, 1000, 100, 300, &s);
     CHECK(NEAR(p.w, 200) && NEAR(p.x, 5) && !p.cut);
     s.margin = 500;
@@ -138,7 +155,8 @@ static void test_pdf(void) {
 /* Like strstr, for data with zeros in it. */
 static const char *find(const ie_buf *b, size_t from, const char *what) {
     const size_t n = strlen(what);
-    for (size_t i = from; i + n <= b->len; i++) if (!memcmp(b->data + i, what, n)) return (const char *)b->data + i;
+    for (size_t i = from; i + n <= b->len; i++)
+        if (!memcmp(b->data + i, what, n)) return (const char *)b->data + i;
     return NULL;
 }
 
@@ -148,21 +166,42 @@ static long pdf_value(const ie_buf *b, size_t at, const char *key) {
     return k && k < end ? strtol(k + strlen(key), NULL, 10) : -1;
 }
 
-static void le(uint8_t *p, size_t v, int n) { for (int i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+static void le(uint8_t *p, size_t v, int n) {
+    for (int i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
 
 /* The same data and prediction are allowed in a TIFF, which the editor reads. */
 static ie_doc *pdf_picture(const ie_buf *b, size_t at) {
-    const long w = pdf_value(b, at, "/Width "), h = pdf_value(b, at, "/Height "), len = pdf_value(b, at, "/Length "), comps = pdf_value(b, at, "/Colors ");
+    const long w = pdf_value(b, at, "/Width "), h = pdf_value(b, at, "/Height "), len = pdf_value(b, at, "/Length "),
+               comps = pdf_value(b, at, "/Colors ");
     const uint8_t *data = (const uint8_t *)find(b, at, "stream\n") + 7;
     if (w < 1 || h < 1 || len < 1 || comps < 1 || (size_t)(data - b->data) + (size_t)len > b->len) return NULL;
-    const size_t tags[][3] = { { 256, 1, (size_t)w }, { 257, 1, (size_t)h }, { 258, 1, 8 }, { 259, 1, 8 }, { 262, 1, comps == 3 ? 2 : 1 }, { 273, 1, 256 },
-                               { 277, 1, (size_t)comps }, { 278, 1, (size_t)h }, { 279, 1, (size_t)len }, { 317, 1, 2 } };
+    const size_t tags[][3] = { { 256, 1, (size_t)w },
+                               { 257, 1, (size_t)h },
+                               { 258, 1, 8 },
+                               { 259, 1, 8 },
+                               { 262, 1, comps == 3 ? 2 : 1 },
+                               { 273, 1, 256 },
+                               { 277, 1, (size_t)comps },
+                               { 278, 1, (size_t)h },
+                               { 279, 1, (size_t)len },
+                               { 317, 1, 2 } };
     enum { N = sizeof tags / sizeof *tags };
     uint8_t *t = calloc(1, 256 + (size_t)len);
     memcpy(t, "II*\0\x08\0\0\0", 8);
     le(t + 8, N, 2);
-    for (size_t i = 0; i < N; i++) { le(t + 10 + i * 12, tags[i][0], 2); le(t + 12 + i * 12, 4, 2); le(t + 14 + i * 12, tags[i][1], 4); le(t + 18 + i * 12, tags[i][2], 4); }
-    if (comps == 3) { le(t + 34 + 4, 3, 4); le(t + 34 + 2, 3, 2); le(t + 34 + 8, 200, 4); for (int i = 0; i < 3; i++) le(t + 200 + i * 2, 8, 2); }
+    for (size_t i = 0; i < N; i++) {
+        le(t + 10 + i * 12, tags[i][0], 2);
+        le(t + 12 + i * 12, 4, 2);
+        le(t + 14 + i * 12, tags[i][1], 4);
+        le(t + 18 + i * 12, tags[i][2], 4);
+    }
+    if (comps == 3) {
+        le(t + 34 + 4, 3, 4);
+        le(t + 34 + 2, 3, 2);
+        le(t + 34 + 8, 200, 4);
+        for (int i = 0; i < 3; i++) le(t + 200 + i * 2, 8, 2);
+    }
     memcpy(t + 256, data, (size_t)len);
     ie_doc *d = ie_io_decode(t, 256 + (size_t)len, NULL, NULL, NULL, 0);
     free(t);
@@ -191,17 +230,18 @@ static ie_buf export_pdf(const uint8_t *px, int w, int h, double dpi) {
     ie_doc *d = ie_doc_new(w, h);
     ie_layer_props p;
     memset(&p, 0, sizeof p);
-    p.opacity = 1; p.visible = true;
+    p.opacity = 1;
+    p.visible = true;
     CHECK(d && ie_doc_load_layer(d, &p, 0, 0, w, h, px));
     ie_doc_set_dpi(d, dpi);
     ie_buf b;
     memset(&b, 0, sizeof b);
     bool whole = true;
     char err[200] = "";
-    CHECK(ie_io_encode(d, IE_FILE_PDF, &b, &whole, err, sizeof err) && !whole);      /* no way back, so not saved */
+    CHECK(ie_io_encode(d, IE_FILE_PDF, &b, &whole, err, sizeof err) && !whole); /* no way back, so not saved */
     CHECK(!ie_io_decode(b.data, b.len, NULL, NULL, err, sizeof err) && strstr(err, "PDF"));
     CHECK(!ie_io_import_layer(d, b.data, b.len, "In", err, sizeof err) && strstr(err, "PDF"));
-    ie_buf_append(&b, "", 1);              /* so that numbers end */
+    ie_buf_append(&b, "", 1); /* so that numbers end */
     b.len--;
     ie_doc_free(d);
     return b;
@@ -216,14 +256,17 @@ static void test_pdf_export(void) {
     for (int k = 0; k < 3; k++) {
         for (int i = 0; i < W * H; i++) {
             const int x = i % W, y = i / W;
-            px[i * 4] = (uint8_t)(x * 4); px[i * 4 + 1] = (uint8_t)(k == 2 ? x * 4 : y * 8); px[i * 4 + 2] = (uint8_t)(k == 2 ? x * 4 : (x * y) & 255);
+            px[i * 4] = (uint8_t)(x * 4);
+            px[i * 4 + 1] = (uint8_t)(k == 2 ? x * 4 : y * 8);
+            px[i * 4 + 2] = (uint8_t)(k == 2 ? x * 4 : (x * y) & 255);
             px[i * 4 + 3] = (uint8_t)(k != 1 ? 255 : y < 3 || x < 5 ? 0 : 55 + y * 5);
         }
         ie_buf b = export_pdf(px, W, H, 150);
         CHECK(!memcmp(b.data, "%PDF-1.4\n", 9) && find(&b, 0, "/MediaBox [0 0 28.8000 14.4000 ]"));
         CHECK(find(&b, 0, "q 28.8000 0 0 14.4000 0.0000 0.0000 cm /Im Do Q"));
         CHECK(pdf_objects(&b, at) == (k == 1 ? 8 : 7));
-        CHECK(pdf_value(&b, at[5], "/Colors ") == (k == 2 ? 1 : 3) && pdf_value(&b, at[5], "/SMask ") == (k == 1 ? 7 : -1));
+        CHECK(pdf_value(&b, at[5], "/Colors ") == (k == 2 ? 1 : 3) &&
+              pdf_value(&b, at[5], "/SMask ") == (k == 1 ? 7 : -1));
         ie_doc *colour = pdf_picture(&b, at[5]), *mask = k == 1 ? pdf_picture(&b, at[7]) : NULL;
         CHECK(colour && ie_doc_width(colour) == W && ie_doc_height(colour) == H && (k != 1 || mask));
         for (int i = 0; colour && i < W * H; i++) {
@@ -249,7 +292,7 @@ static void test_pdf_export(void) {
     b = export_pdf(px, 1, 1, 300);
     CHECK(find(&b, 0, "/MediaBox [0 0 3.0000 3.0000 ]"));
     ie_buf_free(&b);
-    b = export_pdf(px, IE_DOC_MAX_SIDE / 4, 4, 18);      /* 16384 points */
+    b = export_pdf(px, IE_DOC_MAX_SIDE / 4, 4, 18); /* 16384 points */
     CHECK(!memcmp(b.data, "%PDF-1.6\n", 9) && find(&b, 0, "/MediaBox [0 0 14400.0000 14.0625 ] /UserUnit 1.1378 "));
     ie_buf_free(&b);
     free(px);

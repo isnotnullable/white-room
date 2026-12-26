@@ -7,12 +7,17 @@
 
 #include "truetype.h"
 
-struct ie_font { tt_font *tt; };
+struct ie_font {
+    tt_font *tt;
+};
 
 ie_font *ie_font_open(const uint8_t *data, size_t len, int index) {
     ie_font *f = (ie_font *)calloc(1, sizeof *f);
     if (f) f->tt = tt_open(data, len, index);
-    if (f && !f->tt) { free(f); f = NULL; }
+    if (f && !f->tt) {
+        free(f);
+        f = NULL;
+    }
     return f;
 }
 
@@ -28,21 +33,25 @@ static bool leaves_no_mark(uint32_t c) {
         { 0x0000, 0x0020 }, { 0x007F, 0x00A0 }, { 0x00AD, 0x00AD }, { 0x034F, 0x034F }, { 0x061C, 0x061C },
         { 0x115F, 0x1160 }, { 0x1680, 0x1680 }, { 0x17B4, 0x17B5 }, { 0x180B, 0x180F }, { 0x2000, 0x200F },
         { 0x2028, 0x202F }, { 0x205F, 0x206F }, { 0x3000, 0x3000 }, { 0x3164, 0x3164 }, { 0xD800, 0xDFFF },
-        { 0xFE00, 0xFE0F }, { 0xFEFF, 0xFEFF }, { 0xFFA0, 0xFFA0 }, { 0xFFF0, 0xFFFB }, { 0xFFFE, 0xFFFF } };
-    for (size_t i = 0; i < sizeof NONE / sizeof *NONE; i++) if (c >= NONE[i][0] && c <= NONE[i][1]) return true;
+        { 0xFE00, 0xFE0F }, { 0xFEFF, 0xFEFF }, { 0xFFA0, 0xFFA0 }, { 0xFFF0, 0xFFFB }, { 0xFFFE, 0xFFFF }
+    };
+    for (size_t i = 0; i < sizeof NONE / sizeof *NONE; i++)
+        if (c >= NONE[i][0] && c <= NONE[i][1]) return true;
     return false;
 }
 
 size_t ie_font_chars(const ie_font *f, uint32_t *out, size_t cap) {
     /* The planes in use: letters and symbols, ideographs, and private icons. */
-    static const uint32_t PARTS[][2] = { { 'A', 'Z' }, { 'a', 'z' }, { '0', '9' }, { '!', '/' }, { ':', '@' }, { '[', '`' }, { '{', '~' },
-                                         { 0xA1, 0x3FFFF }, { 0xF0000, 0xFFFFD } };
+    static const uint32_t PARTS[][2] = { { 'A', 'Z' }, { 'a', 'z' },      { '0', '9' },
+                                         { '!', '/' }, { ':', '@' },      { '[', '`' },
+                                         { '{', '~' }, { 0xA1, 0x3FFFF }, { 0xF0000, 0xFFFFD } };
     size_t n = 0;
     for (size_t p = 0; p < sizeof PARTS / sizeof *PARTS; p++)
         for (uint32_t c = PARTS[p][0]; c <= PARTS[p][1]; c++) {
             if (tt_glyph(f->tt, c) <= 0 || leaves_no_mark(c)) continue;
             /* The space, and those that have been listed under their key already. */
-            if (c >= 0xF020 && c <= 0xF0FF && tt_symbolic(f->tt) && (c == 0xF020 || !leaves_no_mark(c - 0xF000))) continue;
+            if (c >= 0xF020 && c <= 0xF0FF && tt_symbolic(f->tt) && (c == 0xF020 || !leaves_no_mark(c - 0xF000)))
+                continue;
             if (n < cap) out[n] = c;
             n++;
         }
@@ -66,7 +75,7 @@ static void put(const tt_font *f, float size, int glyph, float x, float y, uint8
     tt_box(f, size, glyph, x - (float)bx, y - (float)by, &x0, &y0, &x1, &y1);
     if (x0 >= x1 || y0 >= y1 || bx + x0 >= w || bx + x1 <= 0 || by + y0 >= h || by + y1 <= 0) return;
     const int64_t gw = (int64_t)x1 - x0, gh = (int64_t)y1 - y0;
-    if (gw > 8192 || gh > 8192 || gw * gh > 1 << 24) return;          /* no letter, but a damaged one */
+    if (gw > 8192 || gh > 8192 || gw * gh > 1 << 24) return; /* no letter, but a damaged one */
     uint8_t *one = (uint8_t *)calloc((size_t)gw, (size_t)gh);
     if (!one) return;
     tt_draw(f, size, glyph, x - (float)bx, y - (float)by, one, (int)gw, (int)gh, (int)gw);

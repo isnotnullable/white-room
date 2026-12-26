@@ -10,24 +10,29 @@
 /* ---- network: a blocking call on top of NSURLSession ---- */
 
 @interface HttpCall : NSObject <NSURLSessionDataDelegate>
-@property (nonatomic) NSCondition *lock;
-@property (nonatomic) NSMutableArray<NSData *> *parts;     /* arrived, not yet taken */
-@property (nonatomic) NSUInteger waiting;                  /* bytes in there */
-@property (nonatomic) NSInteger status;
-@property (nonatomic) BOOL done, follow, stopped;
-@property (nonatomic) NSError *error;
-@property (nonatomic) NSURLSessionDataTask *task;
+@property(nonatomic) NSCondition *lock;
+@property(nonatomic) NSMutableArray<NSData *> *parts; /* arrived, not yet taken */
+@property(nonatomic) NSUInteger waiting;              /* bytes in there */
+@property(nonatomic) NSInteger status;
+@property(nonatomic) BOOL done, follow, stopped;
+@property(nonatomic) NSError *error;
+@property(nonatomic) NSURLSessionDataTask *task;
 @end
 
 @implementation HttpCall
 
 - (instancetype)init {
-    if ((self = [super init])) { _lock = [NSCondition new]; _parts = [NSMutableArray new]; }
+    if ((self = [super init])) {
+        _lock = [NSCondition new];
+        _parts = [NSMutableArray new];
+    }
     return self;
 }
 
-- (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task didReceiveResponse:(NSURLResponse *)response
- completionHandler:(void (^)(NSURLSessionResponseDisposition))go {
+- (void)URLSession:(NSURLSession *)session
+              dataTask:(NSURLSessionDataTask *)task
+    didReceiveResponse:(NSURLResponse *)response
+     completionHandler:(void (^)(NSURLSessionResponseDisposition))go {
     [self.lock lock];
     self.status = ((NSHTTPURLResponse *)response).statusCode;
     [self.lock unlock];
@@ -52,8 +57,11 @@
     [self.lock unlock];
 }
 
-- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response
-        newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))go {
+- (void)URLSession:(NSURLSession *)session
+                          task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+                    newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *))go {
     const BOOL safe = [request.URL.scheme.lowercaseString isEqualToString:@"https"];
     go(self.follow && safe ? request : nil);
 }
@@ -68,13 +76,18 @@
 
 @end
 
-static HttpCall *g_current;             /* the model request that http_stop cuts off */
+static HttpCall *g_current; /* the model request that http_stop cuts off */
 
-static bool http_send(const ie_http_request *r, int *status, bool (*take)(const void *, size_t, void *), void *user, char *err, size_t errlen) {
+static bool http_send(const ie_http_request *r, int *status, bool (*take)(const void *, size_t, void *), void *user,
+                      char *err, size_t errlen) {
     @autoreleasepool {
         NSURL *url = [NSURL URLWithString:@(r->url)];
-        if (!url) { SDL_snprintf(err, errlen, "The address is not valid."); return false; }
-        NSMutableURLRequest *q = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+        if (!url) {
+            SDL_snprintf(err, errlen, "The address is not valid.");
+            return false;
+        }
+        NSMutableURLRequest *q = [NSMutableURLRequest requestWithURL:url
+                                                         cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                      timeoutInterval:r->timeout_s > 0 ? r->timeout_s : 600];
         q.HTTPMethod = @(r->method);
         [q setValue:@"WhiteRoom" forHTTPHeaderField:@"User-Agent"];
@@ -82,15 +95,20 @@ static bool http_send(const ie_http_request *r, int *status, bool (*take)(const 
             NSString *line = @(r->headers[i]);
             const NSRange colon = [line rangeOfString:@":"];
             if (colon.location == NSNotFound) continue;
-            [q setValue:[[line substringFromIndex:colon.location + 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]
+            [q setValue:[[line substringFromIndex:colon.location + 1]
+                            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]
                 forHTTPHeaderField:[line substringToIndex:colon.location]];
         }
         if (r->body) q.HTTPBody = [NSData dataWithBytes:r->body length:r->body_len];
         HttpCall *c = [HttpCall new];
         c.follow = r->follow;
-        NSURLSession *s = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration delegate:c delegateQueue:nil];
+        NSURLSession *s = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration
+                                                        delegate:c
+                                                   delegateQueue:nil];
         c.task = [s dataTaskWithRequest:q];
-        if (!r->sink) @synchronized (HttpCall.class) { g_current = c; }
+        if (!r->sink) @synchronized(HttpCall.class) {
+                g_current = c;
+            }
         [c.task resume];
         bool taken = true;
         for (;;) {
@@ -105,37 +123,49 @@ static bool http_send(const ie_http_request *r, int *status, bool (*take)(const 
             }
             [c.lock unlock];
             if (!part) break;
-            if (!take(part.bytes, part.length, user)) { taken = false; [c stop]; break; }
+            if (!take(part.bytes, part.length, user)) {
+                taken = false;
+                [c stop];
+                break;
+            }
         }
-        @synchronized (HttpCall.class) { if (g_current == c) g_current = nil; }
+        @synchronized(HttpCall.class) {
+            if (g_current == c) g_current = nil;
+        }
         [s invalidateAndCancel];
         *status = (int)c.status;
         if (taken && !c.error && c.status > 0) return true;
-        if (!taken) SDL_snprintf(err, errlen, "Stopped, or the answer is too large.");
-        else if (c.stopped) SDL_snprintf(err, errlen, "Stopped.");
-        else SDL_snprintf(err, errlen, "The connection to %s failed: %s", url.host ? url.host.UTF8String : "the server",
-                          c.error ? c.error.localizedDescription.UTF8String : "no answer.");
+        if (!taken)
+            SDL_snprintf(err, errlen, "Stopped, or the answer is too large.");
+        else if (c.stopped)
+            SDL_snprintf(err, errlen, "Stopped.");
+        else
+            SDL_snprintf(err, errlen, "The connection to %s failed: %s", url.host ? url.host.UTF8String : "the server",
+                         c.error ? c.error.localizedDescription.UTF8String : "no answer.");
         return false;
     }
 }
 
 static void http_stop(void) {
     HttpCall *c;
-    @synchronized (HttpCall.class) { c = g_current; }
+    @synchronized(HttpCall.class) {
+        c = g_current;
+    }
     [c stop];
 }
 
 /* ---- files ---- */
 
 static UIViewController *top(SDL_Window *win) {
-    UIWindow *w = (__bridge UIWindow *)SDL_GetPointerProperty(SDL_GetWindowProperties(win), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL);
+    UIWindow *w = (__bridge UIWindow *)SDL_GetPointerProperty(SDL_GetWindowProperties(win),
+                                                              SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL);
     UIViewController *v = w.rootViewController;
     while (v.presentedViewController) v = v.presentedViewController;
     return v;
 }
 
 @interface Picker : NSObject <UIDocumentPickerDelegate>
-@property (nonatomic) Uint32 event;
+@property(nonatomic) Uint32 event;
 @end
 
 @implementation Picker
@@ -148,16 +178,22 @@ static UIViewController *top(SDL_Window *win) {
     SDL_PushEvent(&e);
 }
 
-- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls { [self answer:urls.firstObject.path]; }
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)picker { [self answer:nil]; }
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    [self answer:urls.firstObject.path];
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)picker {
+    [self answer:nil];
+}
 
 @end
 
-static Picker *g_picker;                /* the system's view only holds a weak reference */
+static Picker *g_picker; /* the system's view only holds a weak reference */
 
 void mobile_pick(SDL_Window *win, Uint32 event) {
     @autoreleasepool {
-        UIDocumentPickerViewController *v = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeItem ] asCopy:YES];
+        UIDocumentPickerViewController *v = [[UIDocumentPickerViewController alloc]
+            initForOpeningContentTypes:@[UTTypeItem]
+                                asCopy:YES];
         g_picker = [Picker new];
         g_picker.event = event;
         v.delegate = g_picker;
@@ -171,10 +207,13 @@ bool mobile_export(SDL_Window *win, const char *path, const char *mime) {
     @autoreleasepool {
         UIViewController *from = top(win);
         if (!from) return false;
-        UIActivityViewController *v = [[UIActivityViewController alloc] initWithActivityItems:@[ [NSURL fileURLWithPath:@(path)] ] applicationActivities:nil];
+        UIActivityViewController *v = [[UIActivityViewController alloc]
+            initWithActivityItems:@[[NSURL fileURLWithPath:@(path)]]
+            applicationActivities:nil];
         /* An iPad needs a place for it to point at. */
         v.popoverPresentationController.sourceView = from.view;
-        v.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(from.view.bounds), CGRectGetMidY(from.view.bounds), 1, 1);
+        v.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(from.view.bounds),
+                                                                CGRectGetMidY(from.view.bounds), 1, 1);
         v.popoverPresentationController.permittedArrowDirections = 0;
         [from presentViewController:v animated:YES completion:nil];
         return true;
@@ -202,12 +241,22 @@ void mobile_kept(void) {
 
 void mobile_keeping(void) {
     if (g_has_task) return;
-    g_task = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Recovery copy" expirationHandler:^{ mobile_kept(); }];
+    g_task = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Recovery copy"
+                                                        expirationHandler:^{ mobile_kept(); }];
     g_has_task = g_task != UIBackgroundTaskInvalid;
 }
 
-void mobile_leave(SDL_Window *win) { (void)win; }       /* there is no back button */
+void mobile_leave(SDL_Window *win) { (void)win; } /* there is no back button */
 
 /* secrets.c uses the keychain here. */
-bool mobile_secret_save(const char *name, const char *value) { (void)name; (void)value; return false; }
-bool mobile_secret_load(const char *name, char *out, size_t cap) { (void)name; (void)out; (void)cap; return false; }
+bool mobile_secret_save(const char *name, const char *value) {
+    (void)name;
+    (void)value;
+    return false;
+}
+bool mobile_secret_load(const char *name, char *out, size_t cap) {
+    (void)name;
+    (void)out;
+    (void)cap;
+    return false;
+}

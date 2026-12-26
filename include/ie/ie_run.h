@@ -14,37 +14,37 @@ extern "C" {
 #endif
 
 typedef struct ie_run_request {
-    ie_task         task;
-    ie_image        input;       /* no pixels for text to image, only the wanted size */
-    const uint8_t  *mask;        /* input size, 255 = regenerate; NULL = none. For
+    ie_task task;
+    ie_image input;      /* no pixels for text to image, only the wanted size */
+    const uint8_t *mask; /* input size, 255 = regenerate; NULL = none. For
                                   * outpaint without a mask, transparent pixels count */
-    const char     *prompt;      /* may be NULL */
-    uint64_t        seed;
-    int             scale;       /* upscale: 2..8 */
-    bool            wrap;        /* the image is a repeating tile */
+    const char *prompt;  /* may be NULL */
+    uint64_t seed;
+    int scale; /* upscale: 2..8 */
+    bool wrap; /* the image is a repeating tile */
     const ie_param *params;
-    uint32_t        param_count;
+    uint32_t param_count;
 } ie_run_request;
 
-typedef struct ie_run_plan {     /* what will happen, before it does */
-    int         calls;           /* requests to the model */
-    int         x, y, w, h;      /* part of the image the model gets to see */
-    int         out_w, out_h;
-    bool        cost_known;
-    double      cost;            /* for all calls together */
-    char        currency[8];
+typedef struct ie_run_plan { /* what will happen, before it does */
+    int calls;               /* requests to the model */
+    int x, y, w, h;          /* part of the image the model gets to see */
+    int out_w, out_h;
+    bool cost_known;
+    double cost; /* for all calls together */
+    char currency[8];
 } ie_run_plan;
 
-typedef struct ie_run_output {   /* place at (x, y) over the input */
-    const char *name;            /* static text */
-    int         x, y;
-    ie_image    image;
+typedef struct ie_run_output { /* place at (x, y) over the input */
+    const char *name;          /* static text */
+    int x, y;
+    ie_image image;
 } ie_run_output;
 
 #define IE_RUN_MAX_OUTPUTS 8
 typedef struct ie_run_result {
     ie_run_output out[IE_RUN_MAX_OUTPUTS];
-    int           count;
+    int count;
 } ie_run_result;
 
 /* Return false to stop the job. */
@@ -63,11 +63,11 @@ void ie_run_result_free(ie_run_result *res);
 
 /* Serves one request read from stdin and writes the answer to stdout, see
  * src/infer/host.c for the messages. Returns the process exit code. */
-int  ie_host_main(void);
+int ie_host_main(void);
 /* The same inside this program, for phones, which do not let an app start
  * another process. Reads and writes the two file descriptors and closes them.
  * Providers keep their state in static memory, so only one may run at a time. */
-int  ie_host_serve(int in, int out);
+int ie_host_serve(int in, int out);
 
 #ifdef __cplusplus
 }

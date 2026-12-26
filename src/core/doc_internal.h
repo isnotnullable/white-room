@@ -8,96 +8,103 @@
 
 #include <string.h>
 
-typedef struct layer_px {       /* pixels, shared between list snapshots */
-    int            refs;
+typedef struct layer_px { /* pixels, shared between list snapshots */
+    int refs;
     ie_tile_store *store;
-    char          *recipe;      /* how a model made these pixels, or NULL */
-    bool           wide;        /* may have pixels outside the canvas */
-    uint8_t        outside;     /* infinite documents, A8 only: the value where there is no tile */
+    char *recipe;    /* how a model made these pixels, or NULL */
+    bool wide;       /* may have pixels outside the canvas */
+    uint8_t outside; /* infinite documents, A8 only: the value where there is no tile */
 } layer_px;
 
-typedef struct layer_text {     /* never changed once made */
-    int     refs;
-    int32_t node;               /* infinite documents: t.x and t.y count from this node */
+typedef struct layer_text { /* never changed once made */
+    int refs;
+    int32_t node; /* infinite documents: t.x and t.y count from this node */
     ie_text t;
 } layer_text;
 
 typedef struct layer_item {
-    layer_px      *px;          /* in the document's format; an empty store for groups and adjustments */
-    layer_px      *mask;        /* A8, how much is hidden; may be NULL */
-    layer_text    *text;        /* text layers only */
-    ie_layer_kind  kind;
-    int            depth;
+    layer_px *px;     /* in the document's format; an empty store for groups and adjustments */
+    layer_px *mask;   /* A8, how much is hidden; may be NULL */
+    layer_text *text; /* text layers only */
+    ie_layer_kind kind;
+    int depth;
     ie_layer_props props;
 } layer_item;
 
 typedef struct layer_list {
     layer_item *items;
-    int         count, cap, active;
+    int count, cap, active;
 } layer_list;
 
 struct extra_blob;
-typedef struct extra_list {     /* small files that travel with the document */
-    struct { char name[40]; struct extra_blob *blob; } items[IE_DOC_MAX_ATTACHMENTS];
+typedef struct extra_list { /* small files that travel with the document */
+    struct {
+        char name[40];
+        struct extra_blob *blob;
+    } items[IE_DOC_MAX_ATTACHMENTS];
     int count;
 } extra_list;
 
 typedef struct view_level {
-    int       nx, ny;           /* size in tiles */
-    uint8_t  *valid;
+    int nx, ny; /* size in tiles */
+    uint8_t *valid;
     uint32_t *version;
 } view_level;
 
-typedef struct view_size {      /* the parts of ie_doc that follow from the canvas size */
-    int        w, h;            /* pixels */
-    int        nx, ny;          /* level-0 tiles */
-    view_level levels[8];       /* [l] is level -l; 16384 px needs 7 */
-    int        nlevels;
+typedef struct view_size { /* the parts of ie_doc that follow from the canvas size */
+    int w, h;              /* pixels */
+    int nx, ny;            /* level-0 tiles */
+    view_level levels[8];  /* [l] is level -l; 16384 px needs 7 */
+    int nlevels;
 } view_size;
 
 typedef struct stroke stroke;
-typedef struct ie_space ie_space;    /* infinite.h */
+typedef struct ie_space ie_space; /* infinite.h */
 struct ie_fx;
-typedef struct adjust_slot { ie_adjust key; ie_adjust_prog *prog; uint64_t used; } adjust_slot;
+typedef struct adjust_slot {
+    ie_adjust key;
+    ie_adjust_prog *prog;
+    uint64_t used;
+} adjust_slot;
 #define ADJUST_SLOTS 64
 
 struct ie_doc {
-    int            w, h;        /* pixels */
-    int            nx, ny;      /* level-0 tiles */
-    ie_format      fmt;         /* of every layer's pixels: RGBA8 or RGBA16 */
-    layer_list     list;
-    ie_undo       *undo;
-    uint64_t       saved_id;
-    ie_tile_store *view;        /* composite: level 0 and mips */
-    view_level     levels[8];   /* [l] is level -l; 16384 px needs 7 */
-    int            nlevels;
-    layer_list     preview_before;
-    bool           preview_open;
-    const char    *preview_label;   /* a string literal, or NULL */
-    struct ie_fx  *fx;          /* the filter being tried out: the preview is its */
-    stroke        *stroke;
-    ie_channel     channel;     /* what the view shows */
-    extra_list     extra;
-    uint32_t       extra_version;
-    ie_stroke_target also[IE_CH_COUNT];     /* for the next stroke */
-    int            nalso;
-    bool           local_only, saved_local_only;
-    double         dpi, saved_dpi;      /* 0 = not known */
-    bool           srgb_mix, saved_srgb_mix;    /* blend plain sRGB values, not linear light */
-    bool           wrap;        /* the edges join up */
-    ie_space      *space;       /* infinite documents only; w, h and levels are 0 then */
-    ie_view        cam;
-    int32_t        held;        /* 1 + the frame set with ie_doc_hold, 0 = follow the view */
-    layer_px      *lift_px;     /* infinite: the selected pixels, while lifted */
-    uint8_t        paper[4];
-    uint32_t       tick;        /* last tile version handed out */
-    layer_px      *sel;         /* A8, or NULL when nothing is selected */
-    uint32_t       sel_version;
-    bool           edit_mask;
-    bool           lift_on, lift_sel;   /* entries lift_lo..lift_hi are taken out; only what is selected */
-    int            lift_lo, lift_hi;
-    adjust_slot    adjust[ADJUST_SLOTS];
-    uint64_t       adjust_clock;
+    int w, h;      /* pixels */
+    int nx, ny;    /* level-0 tiles */
+    ie_format fmt; /* of every layer's pixels: RGBA8 or RGBA16 */
+    layer_list list;
+    ie_undo *undo;
+    uint64_t saved_id;
+    ie_tile_store *view;  /* composite: level 0 and mips */
+    view_level levels[8]; /* [l] is level -l; 16384 px needs 7 */
+    int nlevels;
+    layer_list preview_before;
+    bool preview_open;
+    const char *preview_label; /* a string literal, or NULL */
+    struct ie_fx *fx;          /* the filter being tried out: the preview is its */
+    stroke *stroke;
+    ie_channel channel; /* what the view shows */
+    extra_list extra;
+    uint32_t extra_version;
+    ie_stroke_target also[IE_CH_COUNT]; /* for the next stroke */
+    int nalso;
+    bool local_only, saved_local_only;
+    double dpi, saved_dpi;         /* 0 = not known */
+    bool srgb_mix, saved_srgb_mix; /* blend plain sRGB values, not linear light */
+    bool wrap;                     /* the edges join up */
+    ie_space *space;               /* infinite documents only; w, h and levels are 0 then */
+    ie_view cam;
+    int32_t held;      /* 1 + the frame set with ie_doc_hold, 0 = follow the view */
+    layer_px *lift_px; /* infinite: the selected pixels, while lifted */
+    uint8_t paper[4];
+    uint32_t tick; /* last tile version handed out */
+    layer_px *sel; /* A8, or NULL when nothing is selected */
+    uint32_t sel_version;
+    bool edit_mask;
+    bool lift_on, lift_sel; /* entries lift_lo..lift_hi are taken out; only what is selected */
+    int lift_lo, lift_hi;
+    adjust_slot adjust[ADJUST_SLOTS];
+    uint64_t adjust_clock;
 };
 
 /* ---- one stored pixel: A8, RGBA8 or RGBA16, told apart by its size ---- */
@@ -108,8 +115,10 @@ static inline bool px_opaque(const uint8_t *p, size_t bpp) { return p[bpp - 1] =
 
 /* Pixels (x, y) and on as RGBA8 or RGBA16. Fewer bits get noise, not bands. */
 static inline void px_to(ie_format to, void *dst, ie_format from, const void *src, size_t n, int x, int y) {
-    if (to == IE_FMT_RGBA8 && from == IE_FMT_RGBA16) ie_rgba16_dither((uint8_t *)dst, (const uint16_t *)src, n, x, y);
-    else ie_rgba_convert(to, dst, from, src, n);
+    if (to == IE_FMT_RGBA8 && from == IE_FMT_RGBA16)
+        ie_rgba16_dither((uint8_t *)dst, (const uint16_t *)src, n, x, y);
+    else
+        ie_rgba_convert(to, dst, from, src, n);
 }
 
 /* p with its alpha times w / 255. False, and all zero, when nothing is left.
@@ -124,7 +133,10 @@ static inline bool px_scaled(size_t bpp, uint8_t *o, const uint8_t *p, unsigned 
         return q[3] != 0;
     }
     const uint8_t a = (uint8_t)((p[3] * w + 127) / 255);
-    if (!a) { memset(o, 0, 4); return false; }
+    if (!a) {
+        memset(o, 0, 4);
+        return false;
+    }
     memmove(o, p, 3);
     o[3] = a;
     return true;
@@ -133,7 +145,10 @@ static inline bool px_scaled(size_t bpp, uint8_t *o, const uint8_t *p, unsigned 
 /* The average of 2 x 2 pixels that start at r, in rows of `line` bytes. Colour
  * counts by alpha. */
 static inline void px_mean(size_t bpp, uint8_t *o, const uint8_t *r, size_t line) {
-    if (bpp == 1) { *o = (uint8_t)((r[0] + r[1] + r[line] + r[line + 1] + 2) / 4); return; }
+    if (bpp == 1) {
+        *o = (uint8_t)((r[0] + r[1] + r[line] + r[line + 1] + 2) / 4);
+        return;
+    }
     const uint8_t *p[4] = { r, r + bpp, r + line, r + line + bpp };
     if (bpp == 8) {
         uint64_t a = 0, s[3] = { 0, 0, 0 };
@@ -163,32 +178,32 @@ void px_over(ie_format fmt, uint8_t *o, const uint8_t *s, size_t n);
 /* doc.c */
 void doc_invalidate_tile(ie_doc *d, int64_t tx, int64_t ty);
 void doc_invalidate_all(ie_doc *d);
-void doc_invalidate_entry(ie_doc *d, int i);      /* everything entry i can influence */
+void doc_invalidate_entry(ie_doc *d, int i); /* everything entry i can influence */
 void doc_copy_tile_out(const ie_doc *d, const ie_tile *t, int tx, int ty, ie_format to, void *px);
 
 layer_px *doc_px_new(ie_format fmt);
-void      doc_px_unref(layer_px *p);
-void      doc_text_unref(layer_text *t);
+void doc_px_unref(layer_px *p);
+void doc_text_unref(layer_text *t);
 /* Copy w*h pixels to (x0, y0); empty pixels add no tiles. `from` is A8 for an
  * A8 store, and otherwise RGBA8 or RGBA16. */
-bool      doc_px_fill(const ie_doc *d, layer_px *px, int x0, int y0, int w, int h, ie_format from, const void *src);
-bool      doc_list_insert(layer_list *l, int at, const layer_item *it);   /* takes over its references */
-void      doc_list_remove(layer_list *l, int at);
-void      doc_item_ref(const layer_item *it);
-void      doc_item_unref(layer_item *it);
+bool doc_px_fill(const ie_doc *d, layer_px *px, int x0, int y0, int w, int h, ie_format from, const void *src);
+bool doc_list_insert(layer_list *l, int at, const layer_item *it); /* takes over its references */
+void doc_list_remove(layer_list *l, int at);
+void doc_item_ref(const layer_item *it);
+void doc_item_unref(layer_item *it);
 layer_item doc_item_new(layer_px *px, ie_layer_kind kind, const char *name);
 ie_layer_props doc_clean_props(const ie_layer_props *in);
 /* Where a new entry goes: above the active one, or inside it if it is a group. */
-int       doc_insert_place(const ie_doc *d, int *depth);
-bool      doc_insert(ie_doc *d, const layer_item *it, int at, const char *label);
+int doc_insert_place(const ie_doc *d, int *depth);
+bool doc_insert(ie_doc *d, const layer_item *it, int at, const char *label);
 
 /* A structural edit: after begin, change d->list freely, then commit or abort. */
 bool doc_edit_begin(ie_doc *d, const char *label);
-bool doc_edit_abort(ie_doc *d);                   /* returns false */
-bool doc_edit_commit(ie_doc *d);                  /* returns true */
+bool doc_edit_abort(ie_doc *d);  /* returns false */
+bool doc_edit_commit(ie_doc *d); /* returns true */
 bool doc_preview_begin(ie_doc *d, const char *label);
-void doc_preview_cancel(ie_doc *d);               /* back to the state before the preview */
-bool doc_busy(const ie_doc *d);                   /* mid-stroke or lifted */
+void doc_preview_cancel(ie_doc *d); /* back to the state before the preview */
+bool doc_busy(const ie_doc *d);     /* mid-stroke or lifted */
 /* Busy, or an infinite document, which has no size. */
 bool doc_unfit(const ie_doc *d);
 
@@ -207,10 +222,12 @@ static inline ie_channel doc_mix_channel(const ie_doc *d, ie_channel ch) {
 void doc_to_f32(const ie_doc *d, ie_channel ch, ie_format fmt, float *dst, const void *src, size_t n);
 void doc_from_f32(const ie_doc *d, ie_channel ch, ie_format fmt, void *dst, const float *src, size_t n);
 /* Are the values made by doc_to_f32 sRGB or other plain numbers? */
-static inline bool doc_mix_encoded(const ie_doc *d, ie_channel ch) { return !ie_channel_is_colour(doc_mix_channel(d, ch)); }
+static inline bool doc_mix_encoded(const ie_doc *d, ie_channel ch) {
+    return !ie_channel_is_colour(doc_mix_channel(d, ch));
+}
 
 /* layers.c: the highest entry that is clipped to i, or i itself. */
-int  doc_clip_top(const ie_doc *d, int i);
+int doc_clip_top(const ie_doc *d, int i);
 bool doc_has_clips(const ie_doc *d);
 
 /* compose.c: the layer tree with groups, masks and adjustments. */
@@ -219,7 +236,8 @@ bool doc_needs_tree(const ie_doc *d);
  * clears what lies outside the canvas if `clip`. Only entries of one texture
  * channel count, on top of its default value if `based`. False when all of it
  * is empty; that is never so when based. */
-bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel ch, bool based, ie_format fmt, void *out);
+bool doc_compose(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_channel ch, bool based, ie_format fmt,
+                 void *out);
 /* The same for every tile there is, into a new store. */
 layer_px *doc_compose_px(ie_doc *d, int lo, int hi, bool clip, ie_channel ch);
 
@@ -249,9 +267,11 @@ bool doc_sel_record(ie_doc *d, layer_px *sel);
 void doc_sel_flat(const ie_doc *d, uint8_t *cov);
 
 /* geometry.c */
-typedef struct doc_rect { int64_t x0, y0, x1, y1; } doc_rect;
-bool doc_px_bounds(const layer_px *p, doc_rect *r);        /* exact; false when empty */
-bool doc_px_outside(const ie_doc *d, const layer_px *p);   /* any pixel off the canvas? */
+typedef struct doc_rect {
+    int64_t x0, y0, x1, y1;
+} doc_rect;
+bool doc_px_bounds(const layer_px *p, doc_rect *r);      /* exact; false when empty */
+bool doc_px_outside(const ie_doc *d, const layer_px *p); /* any pixel off the canvas? */
 
 /* effects_doc.c: the document drops the running preview of a filter. */
 void doc_fx_drop(ie_doc *d);

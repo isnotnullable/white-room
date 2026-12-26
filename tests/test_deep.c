@@ -14,16 +14,23 @@
 #include <string.h>
 
 static int g_failed = 0, g_checks = 0;
-#define CHECK(cond) do { g_checks++; if (!(cond)) { g_failed++; \
-    fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        g_checks++;                                                                                                    \
+        if (!(cond)) {                                                                                                 \
+            g_failed++;                                                                                                \
+            fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond);                                   \
+        }                                                                                                              \
+    } while (0)
 
-enum { W = 301, H = 270, N = W * H };      /* more than one tile, odd sizes */
+enum { W = 301, H = 270, N = W * H }; /* more than one tile, odd sizes */
 
 static ie_layer_props named(const char *name) {
     ie_layer_props p;
     memset(&p, 0, sizeof p);
     snprintf(p.name, sizeof p.name, "%s", name);
-    p.opacity = 1; p.visible = true;
+    p.opacity = 1;
+    p.visible = true;
     return p;
 }
 
@@ -33,8 +40,13 @@ static uint16_t *picture(bool alpha) {
     uint32_t s = 1;
     for (int i = 0; i < N; i++) {
         s = s * 1664525u + 1013904223u;
-        const uint16_t a = !alpha || i % 5 == 0 ? 65535 : i % 5 == 1 ? 0 : i % 5 == 2 ? (uint16_t)(s >> 24) : (uint16_t)(s >> 16);
-        px[i * 4] = (uint16_t)(i * 217); px[i * 4 + 1] = (uint16_t)(20000 + i % W * 3); px[i * 4 + 2] = (uint16_t)(s >> 9);
+        const uint16_t a = !alpha || i % 5 == 0 ? 65535
+                           : i % 5 == 1         ? 0
+                           : i % 5 == 2         ? (uint16_t)(s >> 24)
+                                                : (uint16_t)(s >> 16);
+        px[i * 4] = (uint16_t)(i * 217);
+        px[i * 4 + 1] = (uint16_t)(20000 + i % W * 3);
+        px[i * 4 + 2] = (uint16_t)(s >> 9);
         px[i * 4 + 3] = a;
         if (!a) memset(px + i * 4, 0, 8);
     }
@@ -80,7 +92,10 @@ static void test_gradient(void) {
     static bool seen[65536];
     int n = 0, falls = 0;
     for (int x = 0; x < 1024; x++) {
-        if (!seen[p[x * 4]]) { seen[p[x * 4]] = true; n++; }
+        if (!seen[p[x * 4]]) {
+            seen[p[x * 4]] = true;
+            n++;
+        }
         if (x && p[x * 4] < p[x * 4 - 4]) falls++;
     }
     CHECK(n > 1000 && falls == 0);
@@ -89,7 +104,12 @@ static void test_gradient(void) {
     int off = 0;
     for (int x = 0; x < 1024; x += 8) {
         double sum = 0;
-        for (int y = 0; y < 256; y++) for (int k = 0; k < 8; k++) { uint8_t c[4]; CHECK(ie_doc_pick(d, x + k, y, c)); sum += c[0]; }
+        for (int y = 0; y < 256; y++)
+            for (int k = 0; k < 8; k++) {
+                uint8_t c[4];
+                CHECK(ie_doc_pick(d, x + k, y, c));
+                sum += c[0];
+            }
         const double want = 100 + 10 * (x + 4) / 1024.0;
         off += sum / 2048 < want - 0.06 || sum / 2048 > want + 0.06;
     }
@@ -101,17 +121,23 @@ static void test_switch(void) {
     ie_doc *d = ie_doc_new(W, H);
     uint8_t *px = malloc(N * 4), *q = malloc(N * 4);
     for (int i = 0; i < N * 4; i++) px[i] = (uint8_t)((unsigned)i * 7919u >> 5);
-    for (int i = 0; i < N; i++) if (!px[i * 4 + 3]) memset(px + i * 4, 0, 4);
+    for (int i = 0; i < N; i++)
+        if (!px[i * 4 + 3]) memset(px + i * 4, 0, 4);
     CHECK(ie_doc_format(d) == IE_FMT_RGBA8 && ie_doc_add_image_layer(d, "A", 0, 0, W, H, px));
-    CHECK(!ie_doc_set_format(d, IE_FMT_A8) && ie_doc_set_format(d, IE_FMT_RGBA16) && !strcmp(ie_doc_undo_label(d), "16 bits per channel"));
+    CHECK(!ie_doc_set_format(d, IE_FMT_A8) && ie_doc_set_format(d, IE_FMT_RGBA16) &&
+          !strcmp(ie_doc_undo_label(d), "16 bits per channel"));
     CHECK(ie_tile_store_format(ie_doc_layer_store(d, 0)) == IE_FMT_RGBA16);
     CHECK(ie_doc_flatten(d, q) && !memcmp(px, q, N * 4));
-    CHECK(ie_doc_undo(d) && ie_doc_format(d) == IE_FMT_RGBA8 && ie_tile_store_format(ie_doc_layer_store(d, 0)) == IE_FMT_RGBA8);
+    CHECK(ie_doc_undo(d) && ie_doc_format(d) == IE_FMT_RGBA8 &&
+          ie_tile_store_format(ie_doc_layer_store(d, 0)) == IE_FMT_RGBA8);
     CHECK(ie_doc_flatten(d, q) && !memcmp(px, q, N * 4));
     CHECK(ie_doc_redo(d) && ie_doc_format(d) == IE_FMT_RGBA16);
-    CHECK(ie_doc_set_format(d, IE_FMT_RGBA8) && ie_doc_format(d) == IE_FMT_RGBA8 && ie_doc_flatten(d, q) && !memcmp(px, q, N * 4));
-    CHECK(ie_doc_undo(d) && ie_doc_undo(d) && ie_doc_undo(d) && !ie_doc_can_undo(d) && ie_doc_format(d) == IE_FMT_RGBA8);
-    free(px); free(q);
+    CHECK(ie_doc_set_format(d, IE_FMT_RGBA8) && ie_doc_format(d) == IE_FMT_RGBA8 && ie_doc_flatten(d, q) &&
+          !memcmp(px, q, N * 4));
+    CHECK(ie_doc_undo(d) && ie_doc_undo(d) && ie_doc_undo(d) && !ie_doc_can_undo(d) &&
+          ie_doc_format(d) == IE_FMT_RGBA8);
+    free(px);
+    free(q);
     ie_doc_free(d);
 }
 
@@ -127,27 +153,38 @@ static void work(ie_doc *d) {
     const ie_gradient g = { IE_GRADIENT_RADIAL, 150, 130, 260, 150, { 255, 200, 0, 255 }, { 0, 60, 255, 0 }, 0.7f };
     ie_brush b;
     memset(&b, 0, sizeof b);
-    b.size = 40; b.hardness = 0.3f; b.opacity = 0.6f; b.rgb[0] = 20; b.rgb[1] = 160; b.rgb[2] = 90;
+    b.size = 40;
+    b.hardness = 0.3f;
+    b.opacity = 0.6f;
+    b.rgb[0] = 20;
+    b.rgb[1] = 160;
+    b.rgb[2] = 90;
     CHECK(ie_doc_add_layer(d, "Base") && ie_doc_fill(d, 10, 10, RED, 10) && ie_doc_add_layer(d, "Top"));
     stroke(d, &b, 30, 30, 250, 200);
-    CHECK(ie_doc_select_ellipse(d, 40, 30, 260, 240, IE_SEL_REPLACE) && ie_doc_select_feather(d, 12) && ie_doc_gradient(d, &g));
-    b.clone = true; b.clone_dx = -60; b.clone_dy = 20;
+    CHECK(ie_doc_select_ellipse(d, 40, 30, 260, 240, IE_SEL_REPLACE) && ie_doc_select_feather(d, 12) &&
+          ie_doc_gradient(d, &g));
+    b.clone = true;
+    b.clone_dx = -60;
+    b.clone_dy = 20;
     stroke(d, &b, 200, 60, 240, 140);
-    b.clone = false; b.erase = true;
+    b.clone = false;
+    b.erase = true;
     stroke(d, &b, 100, 200, 220, 210);
     CHECK(ie_doc_select_none(d));
     const double turn[6] = { 0.9, -0.4, 60, 0.4, 0.9, -40 };
     CHECK(ie_doc_transform(d, turn, IE_FILTER_SMOOTH));
     CHECK(ie_doc_select_rect(d, 50.5, 50, 200, 160.5, IE_SEL_REPLACE) && ie_doc_layer_from_selected(d, true));
     ie_layer_props p = *ie_doc_layer(d, 2);
-    p.opacity = 0.8f; p.blend = IE_BLEND_MULTIPLY;
+    p.opacity = 0.8f;
+    p.blend = IE_BLEND_MULTIPLY;
     CHECK(ie_doc_set_props(d, 2, &p, "x") && ie_doc_add_mask(d, 2, IE_MASK_FROM_SELECTION));
 }
 
 static void test_work(void) {
     ie_doc *a = ie_doc_new(W, H), *b = ie_doc_new(W, H);
     CHECK(ie_doc_set_format(b, IE_FMT_RGBA16));
-    work(a); work(b);
+    work(a);
+    work(b);
     uint16_t *p = flat(a), *q = flat(b);
     CHECK(apart(p, q, N) <= 257 * 4);
     int fine = 0;
@@ -159,11 +196,14 @@ static void test_work(void) {
     p = flat(b);
     const double quarter[6] = { 0, -1, 200, 1, 0, 40 }, back[6] = { 0, 1, -40, -1, 0, 200 };
     ie_doc_set_active(b, 0);
-    CHECK(ie_doc_transform(b, quarter, IE_FILTER_SMOOTH) && !same(b, p) && ie_doc_transform(b, back, IE_FILTER_SMOOTH) && same(b, p));
-    while (ie_doc_undo(b)) { }
+    CHECK(ie_doc_transform(b, quarter, IE_FILTER_SMOOTH) && !same(b, p) &&
+          ie_doc_transform(b, back, IE_FILTER_SMOOTH) && same(b, p));
+    while (ie_doc_undo(b)) {}
     CHECK(ie_doc_layer_count(b) == 0 && ie_doc_format(b) == IE_FMT_RGBA16);
-    free(p); free(q);
-    ie_doc_free(a); ie_doc_free(b);
+    free(p);
+    free(q);
+    ie_doc_free(a);
+    ie_doc_free(b);
 }
 
 /* Alpha below one step of 8 bits is still there. */
@@ -199,8 +239,12 @@ static void damage(const ie_buf *b) {
     for (int i = 0; i < 40; i++) {
         memcpy(copy, b->data, b->len);
         size_t n = b->len;
-        if (i < 10) n = n * (size_t)i / 10;
-        else for (int k = 0; k < 4; k++) copy[(size_t)(i * 7919 + k * 104729) % (i & 1 && b->len > 400 ? 400 : b->len)] = (uint8_t)(i * 37 + k * 85);
+        if (i < 10)
+            n = n * (size_t)i / 10;
+        else
+            for (int k = 0; k < 4; k++)
+                copy[(size_t)(i * 7919 + k * 104729) % (i & 1 && b->len > 400 ? 400 : b->len)] = (uint8_t)(i * 37 +
+                                                                                                           k * 85);
         ie_doc_free(ie_io_decode(copy, n, NULL, NULL, NULL, 0));
     }
     free(copy);
@@ -221,7 +265,9 @@ static void test_files(void) {
             if (alpha) damage(&b);
             /* In a document with 8 bits it gets 8. */
             char err[200];
-            if (DEEP[k] != IE_FILE_ORA) CHECK(ie_io_import_layer(plain, b.data, b.len, "In", err, sizeof err) && ie_doc_format(plain) == IE_FMT_RGBA8);
+            if (DEEP[k] != IE_FILE_ORA)
+                CHECK(ie_io_import_layer(plain, b.data, b.len, "In", err, sizeof err) &&
+                      ie_doc_format(plain) == IE_FMT_RGBA8);
         }
         CHECK(ie_doc_layer_count(plain) == 3);
         for (int k = 0; !alpha && k < 5; k++) {
@@ -238,11 +284,15 @@ static void test_files(void) {
 
 static uint32_t crc32(const uint8_t *p, size_t n) {
     uint32_t c = 0xFFFFFFFFu;
-    for (size_t i = 0; i < n; i++) { c ^= p[i]; for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1; }
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+    }
     return ~c;
 }
 static size_t find(const ie_buf *b, const void *what, size_t n, size_t from) {
-    for (size_t i = from; i + n <= b->len; i++) if (!memcmp(b->data + i, what, n)) return i;
+    for (size_t i = from; i + n <= b->len; i++)
+        if (!memcmp(b->data + i, what, n)) return i;
     return b->len;
 }
 
@@ -258,7 +308,8 @@ static void test_layers(void) {
     CHECK(e && ie_doc_layer_count(e) == 3 && ie_doc_has_mask(e, 2) && same(e, want));
     ie_doc_free(e);
 
-    const size_t xml = find(&b, "<?xml", 5, 0), end = find(&b, "</image>\n", 9, xml) + 9, note = find(&b, "iem:depth", 9, xml);
+    const size_t xml = find(&b, "<?xml", 5, 0), end = find(&b, "</image>\n", 9, xml) + 9,
+                 note = find(&b, "iem:depth", 9, xml);
     CHECK(note < end && end <= b.len);
     if (note < end && end <= b.len) {
         uint32_t crc = crc32(b.data + xml, end - xml);
@@ -271,7 +322,9 @@ static void test_layers(void) {
         ie_doc_free(e);
     }
 
-    ie_doc_load_entry_px(d, IE_LAYER_RASTER, 0, &(ie_layer_props){ .name = "Off the edge", .opacity = 0.5f, .visible = true }, -90, 200, W, H, IE_FMT_RGBA16, soft);
+    ie_doc_load_entry_px(d, IE_LAYER_RASTER, 0,
+                         &(ie_layer_props){ .name = "Off the edge", .opacity = 0.5f, .visible = true }, -90, 200, W, H,
+                         IE_FMT_RGBA16, soft);
     free(want);
     want = flat(d);
     e = reopen(d, IE_FILE_PSD, true, &b);
@@ -280,7 +333,9 @@ static void test_layers(void) {
     /* Its opacities have 8 bits. */
     CHECK(got && apart(got, want, N) <= 257);
     damage(&b);
-    free(got); free(want); free(soft);
+    free(got);
+    free(want);
+    free(soft);
     ie_doc_free(e);
     ie_doc_free(d);
     ie_buf_free(&b);
@@ -304,21 +359,28 @@ static void test_infinite(void) {
     const int X = (int)ie_doc_view(s)->x, Y = (int)ie_doc_view(s)->y;
     ie_brush b;
     memset(&b, 0, sizeof b);
-    b.size = 60; b.hardness = 1; b.opacity = 0.001f; b.rgb[1] = 255;
+    b.size = 60;
+    b.hardness = 1;
+    b.opacity = 0.001f;
+    b.rgb[1] = 255;
     stroke(s, &b, X + 100, Y + 90, X + 250, Y + 160);
     p = ie_doc_copy_selected_px(s, false, IE_FMT_RGBA16, &x, &y, &w, &h);
     int most = 0;
-    for (int i = 0; p && i < w * h; i++) if (p[i * 4 + 3] > most) most = p[i * 4 + 3];
+    for (int i = 0; p && i < w * h; i++)
+        if (p[i * 4 + 3] > most) most = p[i * 4 + 3];
     CHECK(most == 66);
     free(p);
     b.opacity = 0.5f;
     stroke(s, &b, X + 100, Y + 90, X + 250, Y + 160);
-    b.clone = true; b.clone_dx = 5;
+    b.clone = true;
+    b.clone_dx = 5;
     stroke(s, &b, X + 160, Y + 90, X + 180, Y + 160);
     const ie_gradient g = { IE_GRADIENT_LINEAR, X, Y, X + 300, Y + 100, { 255, 200, 0, 255 }, { 0, 60, 255, 0 }, 0.7f };
-    CHECK(ie_doc_select_rect(s, X + 20, Y + 20, X + 320, Y + 200, IE_SEL_REPLACE) && ie_doc_gradient(s, &g) && ie_doc_fill(s, X + 30, Y + 30, INK, 5));
+    CHECK(ie_doc_select_rect(s, X + 20, Y + 20, X + 320, Y + 200, IE_SEL_REPLACE) && ie_doc_gradient(s, &g) &&
+          ie_doc_fill(s, X + 30, Y + 30, INK, 5));
     const double turn[6] = { 0.9, -0.4, 10, 0.4, 0.9, -4 };
-    CHECK(ie_doc_transform(s, turn, IE_FILTER_SMOOTH) && ie_doc_select_none(s) && ie_doc_transform(s, turn, IE_FILTER_SMOOTH));
+    CHECK(ie_doc_transform(s, turn, IE_FILTER_SMOOTH) && ie_doc_select_none(s) &&
+          ie_doc_transform(s, turn, IE_FILTER_SMOOTH));
 
     ie_buf f;
     memset(&f, 0, sizeof f);
@@ -327,12 +389,15 @@ static void test_infinite(void) {
     if (t) ie_view_resize(t, 400, 300);
     for (int i = 0; t && i < 2; i++) {
         int r[4];
-        ie_doc_set_active(s, i); ie_doc_set_active(t, i);
-        ie_doc_hold(s, ie_doc_view(s)->node); ie_doc_hold(t, ie_doc_view(t)->node);
+        ie_doc_set_active(s, i);
+        ie_doc_set_active(t, i);
+        ie_doc_hold(s, ie_doc_view(s)->node);
+        ie_doc_hold(t, ie_doc_view(t)->node);
         p = ie_doc_copy_selected_px(s, i == 1, IE_FMT_RGBA16, &x, &y, &w, &h);
         uint16_t *q = ie_doc_copy_selected_px(t, i == 1, IE_FMT_RGBA16, &r[0], &r[1], &r[2], &r[3]);
         CHECK(p && q && w == r[2] && h == r[3] && !memcmp(p, q, (size_t)w * (size_t)h * 8));
-        free(p); free(q);
+        free(p);
+        free(q);
     }
     ie_doc_free(t);
     damage(&f);
@@ -352,7 +417,8 @@ static void test_infinite(void) {
     t = reopen(s, IE_FILE_IEM, true, &f);
     CHECK(t && f.data[8] == 1 && ie_doc_format(t) == IE_FMT_RGBA8);
     ie_buf_free(&f);
-    ie_doc_free(t); ie_doc_free(s);
+    ie_doc_free(t);
+    ie_doc_free(s);
     free(px);
 }
 
@@ -361,7 +427,8 @@ static void test_export(void) {
     uint16_t *px = picture(false), *q = malloc(N * 8);
     char name[64];
     ie_channel_layer_name(name, sizeof name, IE_CH_HEIGHT, "Hills");
-    CHECK(ie_doc_set_format(d, IE_FMT_RGBA16) && ie_doc_add_image_layer_px(d, name, 0, 0, W, H, IE_FMT_RGBA16, px) && ie_doc_layer_channel(d, 0) == IE_CH_HEIGHT);
+    CHECK(ie_doc_set_format(d, IE_FMT_RGBA16) && ie_doc_add_image_layer_px(d, name, 0, 0, W, H, IE_FMT_RGBA16, px) &&
+          ie_doc_layer_channel(d, 0) == IE_CH_HEIGHT);
     CHECK(ie_export_pixels_px(d, IE_EXPORT_GODOT, "_height", IE_FMT_RGBA16, q) && !memcmp(px, q, N * 8));
     ie_buf b;
     memset(&b, 0, sizeof b);
@@ -370,7 +437,8 @@ static void test_export(void) {
     CHECK(e && same(e, px));
     ie_doc_free(e);
     ie_buf_free(&b);
-    free(px); free(q);
+    free(px);
+    free(q);
     ie_doc_free(d);
 }
 
@@ -378,12 +446,17 @@ static void test_export(void) {
 static void test_normals(void) {
     enum { S = 64 };
     uint16_t *in = malloc(S * S * 8), *out = malloc(S * S * 8);
-    for (int i = 0; i < S * S; i++) { for (int c = 0; c < 3; c++) in[i * 4 + c] = (uint16_t)(20000 + i % S * 64); in[i * 4 + 3] = 65535; }
+    for (int i = 0; i < S * S; i++) {
+        for (int c = 0; c < 3; c++) in[i * 4 + c] = (uint16_t)(20000 + i % S * 64);
+        in[i * 4 + 3] = 65535;
+    }
     ie_bake_normal_from_height_px(IE_FMT_RGBA16, in, S, S, 100, false, out);
     const uint16_t *a = out + (S + 1) * 4;
     CHECK(a[0] < 32000 && a[0] > 28000 && a[1] == 32768 && a[3] == 65535);
-    for (int y = 1; y < S - 1; y++) for (int x = 1; x < S - 1; x++) CHECK(abs(out[(y * S + x) * 4] - a[0]) <= 2);
-    free(in); free(out);
+    for (int y = 1; y < S - 1; y++)
+        for (int x = 1; x < S - 1; x++) CHECK(abs(out[(y * S + x) * 4] - a[0]) <= 2);
+    free(in);
+    free(out);
 }
 
 static void test_snapshot(void) {
@@ -396,7 +469,8 @@ static void test_snapshot(void) {
     CHECK(s && same(s, px) && ie_io_encode_copy(s, &b, NULL, 0));
     ie_doc *r = ie_io_decode(b.data, b.len, NULL, NULL, NULL, 0);
     CHECK(r && ie_doc_format(r) == IE_FMT_RGBA16 && same(r, px));
-    ie_doc_free(r); ie_doc_free(s);
+    ie_doc_free(r);
+    ie_doc_free(s);
     ie_buf_free(&b);
     free(px);
 }
@@ -408,7 +482,11 @@ static void together(ie_doc *d, int step) {
     const int X = endless ? (int)ie_doc_view(d)->x + 20 : 0, Y = endless ? (int)ie_doc_view(d)->y + 20 : 0;
     ie_brush b;
     memset(&b, 0, sizeof b);
-    b.size = 50; b.hardness = 0.5f; b.opacity = 0.6f; b.rgb[0] = 200; b.rgb[1] = 120;
+    b.size = 50;
+    b.hardness = 0.5f;
+    b.opacity = 0.6f;
+    b.rgb[0] = 200;
+    b.rgb[1] = 120;
     ie_doc_set_active(d, 0);
     if (step == 0) {
         for (int i = 0; i < 4; i++) stroke(d, &b, X + 30, Y + 20 + i * 50, X + 220, Y + 40 + i * 45);
@@ -416,8 +494,10 @@ static void together(ie_doc *d, int step) {
         CHECK(ie_doc_add_layer(d, "On top"));
         const int top = ie_doc_active(d);
         ie_layer_props p = *ie_doc_layer(d, top);
-        p.blend = IE_BLEND_SOFT_LIGHT; p.opacity = 0.7f;
-        CHECK(ie_doc_select_rect(d, X + 40, Y + 30, X + 200, Y + 170, IE_SEL_REPLACE) && ie_doc_fill(d, X + 60, Y + 60, BLUE, 255) && ie_doc_select_none(d));
+        p.blend = IE_BLEND_SOFT_LIGHT;
+        p.opacity = 0.7f;
+        CHECK(ie_doc_select_rect(d, X + 40, Y + 30, X + 200, Y + 170, IE_SEL_REPLACE) &&
+              ie_doc_fill(d, X + 60, Y + 60, BLUE, 255) && ie_doc_select_none(d));
         CHECK(ie_doc_preview_props(d, top, &p));
         ie_doc_commit_preview(d, "Soft light");
         CHECK(ie_doc_set_clip(d, top, true) && ie_doc_clip_base(d, top) == top - 1);
@@ -450,14 +530,16 @@ static void test_together(void) {
                 ie_doc_free(seen);
             }
             const int off = apart(p[0], p[1], endless ? 300 * 240 : N);
-            CHECK(off < 257 * 5);              /* each step rounds once more at 8 bits */
+            CHECK(off < 257 * 5); /* each step rounds once more at 8 bits */
             if (off >= 257 * 5) fprintf(stderr, "  endless %d, step %d: %d\n", endless, step, off);
-            free(p[0]); free(p[1]);
+            free(p[0]);
+            free(p[1]);
         }
         ie_buf f;
         memset(&f, 0, sizeof f);
         ie_doc *t = reopen(d[1], endless ? IE_FILE_IEM : IE_FILE_ORA, true, &f);
-        CHECK(t && ie_doc_format(t) == IE_FMT_RGBA16 && ie_doc_srgb_blending(t) && ie_doc_layer(t, 1)->clip && ie_doc_layer(t, 1)->blend == IE_BLEND_SOFT_LIGHT);
+        CHECK(t && ie_doc_format(t) == IE_FMT_RGBA16 && ie_doc_srgb_blending(t) && ie_doc_layer(t, 1)->clip &&
+              ie_doc_layer(t, 1)->blend == IE_BLEND_SOFT_LIGHT);
         if (!endless) {
             uint16_t *want = flat(d[1]);
             CHECK(t && same(t, want));
@@ -469,7 +551,7 @@ static void test_together(void) {
         ie_buf_free(&f);
         ie_doc_free(t);
         for (int k = 0; k < 2; k++) {
-            while (ie_doc_undo(d[k])) { }
+            while (ie_doc_undo(d[k])) {}
             ie_doc_free(d[k]);
         }
     }
@@ -487,7 +569,7 @@ int main(void) {
     test_export();
     test_normals();
     test_snapshot();
-    CHECK(ie_tile_live_count() == 0);                 /* no leaked tiles */
+    CHECK(ie_tile_live_count() == 0); /* no leaked tiles */
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

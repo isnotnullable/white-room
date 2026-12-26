@@ -33,9 +33,9 @@ typedef enum ie_adjust_type {
 
 typedef struct ie_adjust {
     int32_t type;
-    float   v[5];
+    float v[5];
     int32_t npts;
-    float   px[IE_CURVE_MAX], py[IE_CURVE_MAX];
+    float px[IE_CURVE_MAX], py[IE_CURVE_MAX];
 } ie_adjust;
 
 /* Settings that leave the picture as it is (where the type has any). */
@@ -47,11 +47,10 @@ ie_adjust ie_adjust_clean(const ie_adjust *a);
 /* A prepared adjustment. NULL when memory runs out. */
 typedef struct ie_adjust_prog ie_adjust_prog;
 ie_adjust_prog *ie_adjust_prepare(const ie_adjust *a);
-void            ie_adjust_free(ie_adjust_prog *p);
+void ie_adjust_free(ie_adjust_prog *p);
 /* Adjust premultiplied linear RGBA32F in place. The result is mixed in with
  * `blend` at `opacity`, times weight[i] when weight is not NULL. */
-void            ie_adjust_span(const ie_adjust_prog *p, float *px, size_t n,
-                               const float *weight, float opacity, ie_blend blend);
+void ie_adjust_span(const ie_adjust_prog *p, float *px, size_t n, const float *weight, float opacity, ie_blend blend);
 
 #ifdef __cplusplus
 }

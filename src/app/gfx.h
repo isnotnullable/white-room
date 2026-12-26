@@ -21,11 +21,11 @@ SDL_Renderer *gfx_open(SDL_Window *win, const char *wanted);
 void gfx_shown(void);
 
 /* For the menu. "" stands for automatic. */
-int         gfx_count(void);
-const char *gfx_driver(int i);             /* SDL's name; the first is "" */
-const char *gfx_name(const char *driver);  /* for people */
+int gfx_count(void);
+const char *gfx_driver(int i);            /* SDL's name; the first is "" */
+const char *gfx_name(const char *driver); /* for people */
 const char *gfx_choice(void);
-bool        gfx_choose(const char *driver);/* from the next start on */
+bool gfx_choose(const char *driver); /* from the next start on */
 /* Why another driver than the chosen one is in use, or NULL. */
 const char *gfx_note(void);
 

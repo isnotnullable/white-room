@@ -11,7 +11,7 @@
 #include "ie/ie_platform.h"
 
 #define PORTABLE "http://127.0.0.1:8188"
-#define DESKTOP "http://127.0.0.1:8000"
+#define DESKTOP  "http://127.0.0.1:8000"
 
 enum { MAX_MODELS = 32 };
 static struct {
@@ -69,7 +69,10 @@ static bool configure(char *err, size_t errlen) {
     g_count = 0;
     g_vae[0] = 0;
     snprintf(g_base, sizeof g_base, "%s", ip_setting("endpoint", PORTABLE));
-    if (!ie_url_host(g_base, g_host, sizeof g_host)) { snprintf(err, errlen, "The server address is not valid."); return false; }
+    if (!ie_url_host(g_base, g_host, sizeof g_host)) {
+        snprintf(err, errlen, "The server address is not valid.");
+        return false;
+    }
     g_local = ie_url_is_local(g_base);
     if (!folder("/api/models/diffusion_models", key, &d, err, errlen)) {
         /* The desktop app listens on another port than the portable version. */
@@ -92,12 +95,15 @@ static bool configure(char *err, size_t errlen) {
     if (!folder("/api/models/vae", key, &d, err, errlen)) return false;
     yyjson_arr_foreach(yyjson_doc_get_root(d), i, max, v) {
         const char *file = yyjson_get_str(v);
-        if (!g_vae[0] && file && is_seedvr2(file) && strlen(file) < sizeof g_vae) snprintf(g_vae, sizeof g_vae, "%s", file);
+        if (!g_vae[0] && file && is_seedvr2(file) && strlen(file) < sizeof g_vae)
+            snprintf(g_vae, sizeof g_vae, "%s", file);
     }
     yyjson_doc_free(d);
     if (g_count && g_vae[0]) return true;
-    snprintf(err, errlen, "ComfyUI is running, but does not have SeedVR2 yet. In ComfyUI, open the Template Library, search for SeedVR2, "
-                          "choose \"Image Upscale\" and download the models it asks for. Then press Look again here.");
+    snprintf(
+        err, errlen,
+        "ComfyUI is running, but does not have SeedVR2 yet. In ComfyUI, open the Template Library, search for SeedVR2, "
+        "choose \"Image Upscale\" and download the models it asks for. Then press Look again here.");
     return false;
 }
 
@@ -117,7 +123,8 @@ static bool model_info(uint32_t i, ie_model_info *m) {
 }
 
 static bool estimate(const char *model, const ie_infer_request *q, ie_cost_estimate *out) {
-    (void)model; (void)q;
+    (void)model;
+    (void)q;
     return g_local || ip_price(-1.0, out);
 }
 
@@ -180,8 +187,8 @@ static yyjson_mut_doc *workflow(const char *model, const char *picture, int scal
     in = step(d, "10", "SeedVR2PostProcessing");
     wire(d, in, "images", "9", 0);
     wire(d, in, "original_resized_images", "2", 0);
-    yyjson_mut_obj_add_str(d, in, "color_correction_method", "lab");    /* keeps the picture's own colours */
-    in = step(d, "11", "PreviewImage");         /* a temporary file there, not one in the person's folder */
+    yyjson_mut_obj_add_str(d, in, "color_correction_method", "lab"); /* keeps the picture's own colours */
+    in = step(d, "11", "PreviewImage"); /* a temporary file there, not one in the person's folder */
     wire(d, in, "images", "10", 0);
     return d;
 }
@@ -190,7 +197,8 @@ static void add_escaped(char *out, size_t cap, const char *key, const char *valu
     size_t n = strlen(out);
     n += (size_t)snprintf(out + n, cap - n, "%s%s=", n && out[n - 1] != '?' ? "&" : "", key);
     for (const char *p = value ? value : ""; *p && n + 4 < cap; p++) {
-        const bool plain = (*p >= '0' && *p <= '9') || ((*p | 0x20) >= 'a' && (*p | 0x20) <= 'z') || *p == '_' || *p == '-' || *p == '.';
+        const bool plain = (*p >= '0' && *p <= '9') || ((*p | 0x20) >= 'a' && (*p | 0x20) <= 'z') || *p == '_' ||
+                           *p == '-' || *p == '.';
         n += (size_t)snprintf(out + n, cap - n, plain ? "%c" : "%%%02X", plain ? *p : (unsigned char)*p);
     }
 }
@@ -245,8 +253,13 @@ static bool run(const char *model, void *state, const ie_infer_request *q, ip_ou
     const char *key = ip_bearer(auth, sizeof auth);
     ip_form f;
     ie_buf png, a;
-    memset(&f, 0, sizeof f); memset(&png, 0, sizeof png);
-    if (!ip_png_encode(&in, &png)) { ie_buf_free(&png); snprintf(err, errlen, "Out of memory."); return false; }
+    memset(&f, 0, sizeof f);
+    memset(&png, 0, sizeof png);
+    if (!ip_png_encode(&in, &png)) {
+        ie_buf_free(&png);
+        snprintf(err, errlen, "Out of memory.");
+        return false;
+    }
     /* Named after its content, so that jobs do not mix up their pictures. */
     uint64_t sum = 14695981039346656037u;
     for (size_t i = 0; i < png.len; i++) sum = (sum ^ png.data[i]) * 1099511628211u;
@@ -259,13 +272,19 @@ static bool run(const char *model, void *state, const ie_infer_request *q, ip_ou
     if (!ip_post_form(g_base, "/api/upload/image", key, "application/json", &f, &a, err, errlen)) return false;
     ie_buf_free(&a);
 
-    if (!ip_post_json(g_base, "/api/prompt", key, workflow(model, picture, q->scale > 1 ? q->scale : 2, q->seed), &a, err, errlen)) return false;
+    if (!ip_post_json(g_base, "/api/prompt", key, workflow(model, picture, q->scale > 1 ? q->scale : 2, q->seed), &a,
+                      err, errlen))
+        return false;
     yyjson_doc *d = yyjson_read((const char *)a.data, a.len, 0);
     const char *s = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(d), "prompt_id"));
-    if (s && strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") == strlen(s)) snprintf(id, sizeof id, "%s", s);
+    if (s && strspn(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") == strlen(s))
+        snprintf(id, sizeof id, "%s", s);
     yyjson_doc_free(d);
     ie_buf_free(&a);
-    if (!id[0]) { snprintf(err, errlen, "The server's answer was not understood."); return false; }
+    if (!id[0]) {
+        snprintf(err, errlen, "The server's answer was not understood.");
+        return false;
+    }
 
     /* The first run loads several gigabytes, so there is no time limit, but a
      * job the server no longer knows will not finish. */
@@ -276,16 +295,22 @@ static bool run(const char *model, void *state, const ie_infer_request *q, ip_ou
         if (!ip_get(g_base, path, key, 60, &a, err, errlen)) return false;
         d = yyjson_read((const char *)a.data, a.len, 0);
         yyjson_val *job = yyjson_obj_get(yyjson_doc_get_root(d), id);
-        yyjson_val *image = yyjson_arr_get_first(yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(job, "outputs"), "11"), "images"));
+        yyjson_val *image = yyjson_arr_get_first(
+            yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(job, "outputs"), "11"), "images"));
         bool ok = false;
         const bool over = job != NULL;
-        if (image) ok = fetch(image, key, out, err, errlen);
-        else if (job) failure(yyjson_obj_get(job, "status"), err, errlen);
+        if (image)
+            ok = fetch(image, key, out, err, errlen);
+        else if (job)
+            failure(yyjson_obj_get(job, "status"), err, errlen);
         yyjson_doc_free(d);
         ie_buf_free(&a);
         if (over) return ok;
         lost = in_queue(id, key) == 0 ? lost + 1 : 0;
-        if (lost == 3) { snprintf(err, errlen, "ComfyUI dropped the job. It may have been cancelled there."); return false; }
+        if (lost == 3) {
+            snprintf(err, errlen, "ComfyUI dropped the job. It may have been cancelled there.");
+            return false;
+        }
     }
 }
 
