@@ -65,8 +65,10 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    paste as layers too. Edit > Settings can keep the clipboard to White Room.
    Edit > Paste as new image (Ctrl+Shift+V) makes an image of its own instead,
    as large as what was copied. Copied files open as if you had chosen them.
-8. Resize and turn a layer or a selection with Transform (T). Enter applies,
-   Esc goes back. Then try AI select (A): get its model from the tool's options,
+8. Resize and turn a layer or a selection with Transform (T). Then try Skew,
+   Distort, Perspective and Warp in the tool's options; in Free, Ctrl+drag a
+   corner to distort it or a side to skew it. Enter applies, Esc goes back.
+   Then try AI select (A): get its model from the tool's options,
    click an object, or drag a box around it. Shift+click adds a part to it and
    Ctrl+click leaves a part out.
 9. Crop (C), and try Image size, Canvas size and the turns in the Image menu.
@@ -228,6 +230,8 @@ File > New offers three, and the Image menu changes an open image.
   it uses another one.
 - Going to another tab stops a bake in the material workspace, and turns the
   model back to where it started.
+- On an infinite canvas there is Skew but no Distort, Perspective or Warp yet.
+- A warp has one grid of 4 x 4 points and no ready-made shapes.
 - Turning, stretching or painting on a text needs pixels: the editor turns it
   into pixels or asks you to.
 - Clone and heal read the active layer only.

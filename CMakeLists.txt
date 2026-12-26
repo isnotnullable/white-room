@@ -57,6 +57,7 @@ add_library(ie_core STATIC
   src/core/histogram.c
   src/core/compose.c
   src/core/geometry.c
+  src/core/warp.c
   src/core/layers.c
   src/core/select.c
   src/core/text.c

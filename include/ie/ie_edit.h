@@ -141,6 +141,27 @@ bool ie_doc_gradient(ie_doc *d, const ie_gradient *g);
 typedef enum ie_filter { IE_FILTER_SMOOTH = 0, IE_FILTER_NEAREST } ie_filter;
 bool ie_doc_transform(ie_doc *d, const double m[6], ie_filter f);
 
+/* Skew, distort, perspective and warp: the rectangle `box` (x0, y0, x1, y1)
+ * of the document goes to a new shape, and only the pixels in it are used.
+ *
+ * Not curved: p[0..3] are where the top left, top right, bottom right and
+ * bottom left corners go. The corners must make a convex shape, in either
+ * winding. A parallelogram is the same as ie_doc_transform and also works on
+ * an infinite canvas; other shapes do not yet.
+ *
+ * Curved: p holds the 4 x 4 control points of a cubic Bezier patch, row by row
+ * from the top left. It may fold over itself; later rows and columns lie on
+ * top. */
+typedef struct ie_warp {
+    double box[4];
+    bool curved;
+    double p[16][2];
+} ie_warp;
+bool ie_warp_valid(const ie_warp *w);
+/* Where the point at (u, v) of the box, both 0..1, goes. */
+void ie_warp_point(const ie_warp *w, double u, double v, double *x, double *y);
+bool ie_doc_warp(ie_doc *d, const ie_warp *w, ie_filter f);
+
 /* For a live preview: take the pixels that ie_doc_transform would move out of
  * the picture and show them some other way. No other edit works until lift_end. */
 bool ie_doc_lift_begin(ie_doc *d);
