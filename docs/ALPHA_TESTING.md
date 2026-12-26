@@ -199,6 +199,7 @@ File > New offers three, and the Image menu changes an open image.
   Room is open. On Windows it stays after you quit. On Linux with X11, a
   picture that takes more than about 16 MB as a PNG does not reach other programs.
 - Programs that cannot paste PNG get the picture on white, without transparency.
+  Other programs always get 8 bits per channel.
 - While you transform a layer, it is shown on top of the layers above it. The
   applied result is in the right order. Layers clipped to it are hidden meanwhile.
 - Selections are not saved in the project file.

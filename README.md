@@ -2,7 +2,7 @@
 
 A clean-room, MIT-licensed raster image editor for Windows, Linux and macOS.
 
-**Status: 0.16.1-alpha.** You can open an image, paint, select, move and
+**Status: 0.17.0-alpha.** You can open an image, paint, select, move and
 transform, crop and resize, heal, smudge, dodge and burn, write text, work with
 layers, groups, masks, clipping, 34 blend modes and adjustment layers, undo,
 and save. Canvases can have a fixed size, repeat without seams, or be infinite.

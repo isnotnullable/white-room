@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.24)
 # The oldest macOS the program starts on. Has no effect elsewhere.
 set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0 CACHE STRING "Oldest supported macOS")
-project(whiteroom VERSION 0.16.1 LANGUAGES C CXX)
+project(whiteroom VERSION 0.17.0 LANGUAGES C CXX)
 
 option(IE_BUILD_APP   "Build the SDL3 application"                 ON)
 option(IE_BUILD_TESTS "Build unit tests"                           ON)
