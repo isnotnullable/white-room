@@ -32,6 +32,7 @@
 - (void)testUse {
     self.continueAfterFailure = NO;
     app = [[XCUIApplication alloc] initWithBundleIdentifier:@"io.github.isnotnullable.whiteroom"];
+    app.launchEnvironment = @{ @"SDL_EVENT_LOGGING": @"1" };      /* see app.txt */
     [app launch];
     [self shot:@"start" after:5];
     [self draw:80 :380 to:300 :520];
@@ -72,7 +73,7 @@
     [self tap:110 :401];                       /* Save as / Export */
     [self shot:@"save" after:1];
     [self tap:201 :526];                       /* Export a copy */
-    [self shot:@"export" after:5];
+    [self shot:@"export" after:15];
     [self alive:@"exporting"];
 }
 @end

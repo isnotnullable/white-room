@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # ios-use.sh WhiteRoom.app pictures: use the app on an iPhone simulator.
-set -eu
+set -eu -o pipefail
 here=$(cd "$(dirname "$0")" && pwd); app=$(cd "$1" && pwd); mkdir -p "$2"; out=$(cd "$2" && pwd)
 cmake -S "$here/ios" -B use -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
   -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" > /dev/null
@@ -27,5 +27,12 @@ dev=$(xcrun simctl list devices available | grep -E "^ +iPhone" | head -1 | grep
 xcrun simctl bootstatus "$dev" -b > /dev/null
 xcrun simctl uninstall "$dev" io.github.isnotnullable.whiteroom || true
 xcrun simctl install "$dev" "$app"
-xcodebuild test-without-building -xctestrun use/use.xctestrun -destination "id=$dev" 2>&1 | tail -60
-exit "${PIPESTATUS[0]}"
+data=$(xcrun simctl get_app_container "$dev" io.github.isnotnullable.whiteroom data)
+# What the app wrote and when, and the events it saw.
+( while sleep 1; do date +%T; find "$data/Library/Application Support" -type f -exec ls -l {} +; done > "$out/files.txt" 2>&1 ) & watch=$!
+start=$(date "+%Y-%m-%d %H:%M:%S") code=0
+xcodebuild test-without-building -xctestrun use/use.xctestrun -destination "id=$dev" 2>&1 | tail -60 || code=$?
+kill $watch
+xcrun simctl spawn "$dev" log show --style compact --start "$start" --predicate 'process == "WhiteRoom"' > "$out/app.txt" 2>&1 || true
+cp ~/Library/Logs/DiagnosticReports/WhiteRoom* "$out" 2> /dev/null || true
+exit $code
