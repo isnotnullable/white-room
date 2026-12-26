@@ -17,13 +17,20 @@ static style_state g;
 static const struct {
     ie_blend mode;
     const char *name;
-} MODES[] = { { IE_BLEND_NORMAL, "Normal" },          { IE_BLEND_MULTIPLY, "Multiply" },
-              { IE_BLEND_SCREEN, "Screen" },          { IE_BLEND_OVERLAY, "Overlay" },
-              { IE_BLEND_SOFT_LIGHT, "Soft light" },  { IE_BLEND_HARD_LIGHT, "Hard light" },
-              { IE_BLEND_DARKEN, "Darken" },          { IE_BLEND_LIGHTEN, "Lighten" },
-              { IE_BLEND_COLOUR_DODGE, "Colour dodge" }, { IE_BLEND_COLOUR_BURN, "Colour burn" },
-              { IE_BLEND_LINEAR_BURN, "Linear burn" },   { IE_BLEND_ADD, "Add" },
-              { IE_BLEND_DIFFERENCE, "Difference" },  { IE_BLEND_COLOUR, "Colour" } };
+} MODES[] = { { IE_BLEND_NORMAL, "Normal" },
+              { IE_BLEND_MULTIPLY, "Multiply" },
+              { IE_BLEND_SCREEN, "Screen" },
+              { IE_BLEND_OVERLAY, "Overlay" },
+              { IE_BLEND_SOFT_LIGHT, "Soft light" },
+              { IE_BLEND_HARD_LIGHT, "Hard light" },
+              { IE_BLEND_DARKEN, "Darken" },
+              { IE_BLEND_LIGHTEN, "Lighten" },
+              { IE_BLEND_COLOUR_DODGE, "Colour dodge" },
+              { IE_BLEND_COLOUR_BURN, "Colour burn" },
+              { IE_BLEND_LINEAR_BURN, "Linear burn" },
+              { IE_BLEND_ADD, "Add" },
+              { IE_BLEND_DIFFERENCE, "Difference" },
+              { IE_BLEND_COLOUR, "Colour" } };
 
 bool style_ui_possible(const ie_doc *d) {
     const int i = ie_doc_active(d);

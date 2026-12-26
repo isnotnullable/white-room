@@ -720,12 +720,12 @@ static const char *const STYLES[IE_STYLE_COUNT] = { "drop-shadow", "outer-glow",
 #define STYLE_NUMBERS 17
 
 static void style_numbers(const ie_style_item *t, float v[STYLE_NUMBERS]) {
-    const float all[STYLE_NUMBERS] = { (float)t->on,      (float)t->blend,    (float)t->where,
-                                       t->opacity,        t->size,            t->distance,
-                                       t->angle,          t->spread,          t->soften,
-                                       t->shade_opacity,  (float)t->shade_blend,
-                                       (float)t->rgb[0],  (float)t->rgb[1],   (float)t->rgb[2],
-                                       (float)t->shade[0], (float)t->shade[1], (float)t->shade[2] };
+    const float all[STYLE_NUMBERS] = {
+        (float)t->on,          (float)t->blend,   (float)t->where,  t->opacity,       t->size,
+        t->distance,           t->angle,          t->spread,        t->soften,        t->shade_opacity,
+        (float)t->shade_blend, (float)t->rgb[0],  (float)t->rgb[1], (float)t->rgb[2], (float)t->shade[0],
+        (float)t->shade[1],    (float)t->shade[2]
+    };
     memcpy(v, all, sizeof all);
 }
 

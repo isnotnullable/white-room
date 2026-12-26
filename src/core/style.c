@@ -16,7 +16,7 @@
 #define FAR_AWAY 1e20f
 #define TINY     0.004f /* alpha below this is empty */
 
-static const char *const NAMES[IE_STYLE_COUNT] = { "Drop shadow",   "Outer glow",     "Inner shadow", "Inner glow",
+static const char *const NAMES[IE_STYLE_COUNT] = { "Drop shadow",    "Outer glow",       "Inner shadow", "Inner glow",
                                                    "Colour overlay", "Bevel and emboss", "Stroke" };
 
 const char *ie_style_name(ie_style_kind k) { return (unsigned)k < IE_STYLE_COUNT ? NAMES[k] : ""; }
@@ -355,13 +355,15 @@ static bool bevel(const shape *s, const ie_style_item *t, style_planes *out) {
             else if (where == IE_BEVEL_OUTER)
                 v = 1.0f - within(away[i] / run, 0, 1);
             else
-                v = s->a[i] >= 0.5f ? 0.5f + 0.5f * within(in[i] / run, 0, 1) : 0.5f - 0.5f * within(away[i] / run, 0, 1);
+                v = s->a[i] >= 0.5f ? 0.5f + 0.5f * within(in[i] / run, 0, 1)
+                                    : 0.5f - 0.5f * within(away[i] / run, 0, 1);
             height[i] = v;
         }
         ok = blur(height, s->W, s->H, t->soften + 1);
     }
     if (ok) {
-        const double az = t->angle * (3.14159265358979323846 / 180.0), up = t->distance * (3.14159265358979323846 / 180.0);
+        const double az = t->angle * (3.14159265358979323846 / 180.0),
+                     up = t->distance * (3.14159265358979323846 / 180.0);
         const float lx = (float)(cos(az) * cos(up)), ly = (float)(-sin(az) * cos(up)), lz = (float)sin(up);
         const float rise = t->size * t->spread / 2; /* per two pixels */
         for (int y = 0; y < s->h; y++)
@@ -416,8 +418,8 @@ bool style_render(const ie_style *s, const float *alpha, int w, int h, int margi
                  { IE_STYLE_INNER_GLOW, STYLE_GLOW_IN, false, true } };
     for (int i = 0; ok && i < 4; i++) {
         if (!shows(s, SOFT[i].kind)) continue;
-        float *p = out->p[SOFT[i].plane] =
-            soft(&sh, SOFT[i].inner ? alpha : cast, &s->item[SOFT[i].kind], SOFT[i].offset, SOFT[i].inner);
+        float *p = out->p[SOFT[i].plane] = soft(&sh, SOFT[i].inner ? alpha : cast, &s->item[SOFT[i].kind],
+                                                SOFT[i].offset, SOFT[i].inner);
         ok = p != NULL;
         if (ok && !SOFT[i].inner) knock_out(&sh, p);
     }

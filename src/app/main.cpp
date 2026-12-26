@@ -1595,8 +1595,8 @@ static void handle_event(App *a, const SDL_Event *e) {
         a->mx = e->button.x;
         a->my = e->button.y;
         if (in_canvas(a, e->button.x, e->button.y) && !ai_ui_covers(e->button.x, e->button.y) &&
-            !ed_covers(e->button.x, e->button.y) && !style_ui_covers(e->button.x, e->button.y) && !a->popup_open && a->want_popup == POPUP_NONE &&
-            a->dialog == DIALOG_NONE)
+            !ed_covers(e->button.x, e->button.y) && !style_ui_covers(e->button.x, e->button.y) && !a->popup_open &&
+            a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE)
             canvas_press(a, &e->button, e->button.which == SDL_PEN_MOUSEID ? a->pen_pressure : 1.0f);
         break;
     case SDL_EVENT_MOUSE_MOTION: {
@@ -1635,9 +1635,8 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     case SDL_EVENT_MOUSE_WHEEL:
         if (in_canvas(a, e->wheel.mouse_x, e->wheel.mouse_y) && !ai_ui_covers(e->wheel.mouse_x, e->wheel.mouse_y) &&
-            !ed_covers(e->wheel.mouse_x, e->wheel.mouse_y) &&
-            !style_ui_covers(e->wheel.mouse_x, e->wheel.mouse_y) && !a->popup_open && !ie_doc_in_stroke(a->doc) &&
-            !ed_dragging(a->ed)) {
+            !ed_covers(e->wheel.mouse_x, e->wheel.mouse_y) && !style_ui_covers(e->wheel.mouse_x, e->wheel.mouse_y) &&
+            !a->popup_open && !ie_doc_in_stroke(a->doc) && !ed_dragging(a->ed)) {
             const float k = density(a);
             canvas_zoom_by(a->view, a->doc, SDL_pow(1.2, (double)e->wheel.y), e->wheel.mouse_x * k,
                            e->wheel.mouse_y * k);

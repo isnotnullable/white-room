@@ -45,8 +45,8 @@ typedef struct ie_style_item {
     float soften;        /* bevel: pixels */
     float shade_opacity; /* bevel: of its shadow side */
     int32_t shade_blend;
-    uint8_t rgb[4];      /* sRGB; the last byte is 0 */
-    uint8_t shade[4];    /* bevel: colour of the shadow side */
+    uint8_t rgb[4];   /* sRGB; the last byte is 0 */
+    uint8_t shade[4]; /* bevel: colour of the shadow side */
 } ie_style_item;
 
 typedef struct ie_style {
