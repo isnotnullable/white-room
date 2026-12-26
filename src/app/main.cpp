@@ -69,7 +69,7 @@ static const struct {
     { "Wand", "W", "Select an area of similar colour" },
     { "AI select", "A", "Click an object to select it. Runs on this computer" },
     { "Move", "V", "Move the layer or the selected pixels" },
-    { "Transform", "T", "Scale, turn and move the layer or the selected pixels" },
+    { "Transform", "T", "Scale, turn, skew, warp and move the layer or the selected pixels" },
     { "Crop", "C", "Cut the image down to a rectangle" },
     { "Gradient", "D", "Drag out a blend between two colours" },
     { "Text", "X", "Write text, or click a text to change it" },
