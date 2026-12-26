@@ -130,6 +130,15 @@ workspace. Each one opens as a new document with a layer for each texture:
 | Stream | Ripples that follow a flow map | Paint blue on `[texture1]` for foam |
 | Raised tiles | Parallax depth on a flat square | Turn the view, move Depth |
 
+Under the materials are two submenus of example shaders, which work out their
+whole picture themselves. **Space shaders** has Black hole, Starfield, Nebula,
+Spiral galaxy, Comet, Hyperspace, Star, Gas giant, Living planet and Cratered
+moon. **Nature and effects shaders** has Aurora, Ocean sunset, Fireworks,
+Lightning storm, Campfire, Snowfall, Rainy window, Underwater, Plasma orb and
+Hologram. The flat scenes are image shaders, so "Apply to active layer" keeps a
+frame as a picture. Turn off "Own night sky" in Snowfall, or "Own city lights" in
+Rainy window, to use them on your own picture.
+
 1. Open a texture. It shows on a ball. In the Model tab load a `.glb`, `.gltf`,
    `.fbx` or `.obj` file, or drop one on the window. Drag to turn it, scroll to
    zoom, middle button to move, Shift and drag to move the light.

@@ -99,7 +99,8 @@ static void test_examples(r3d *r) {
         ie_material *m = d ? ie_material_new(d, 4096) : NULL;
         ie_mesh *mesh = ie_mesh_shape(e->shape);
         CHECK(p && sh && m && mesh);
-        if (p && sh && m && mesh) {
+        /* Image shaders work on the layer; the library test below runs them. */
+        if (p && sh && m && mesh && sh->kind == IE_SHADER_SURFACE) {
             while (ie_material_update(m, d, 1000)) {}
             CHECK(r3d_set_mesh(r, mesh));
             for (int c = 0; c < IE_CH_COUNT; c++)
@@ -144,11 +145,13 @@ static void test_examples(r3d *r) {
                 s.width = W;
                 s.height = H;
             }
-            memcpy(flat, g_px, sizeof flat);
-            CHECK(r3d_set_channel(r, IE_CH_NORMAL, NULL, 0, 0, NULL) && r3d_draw(r, p, &s, g_px));
-            int differ = 0;
-            for (int k = 0; k < W * H; k++) differ += abs(flat[k * 4 + 1] - g_px[k * 4 + 1]) > 6;
-            CHECK(differ > 1000);
+            if (!e->group) {
+                memcpy(flat, g_px, sizeof flat);
+                CHECK(r3d_set_channel(r, IE_CH_NORMAL, NULL, 0, 0, NULL) && r3d_draw(r, p, &s, g_px));
+                int differ = 0;
+                for (int k = 0; k < W * H; k++) differ += abs(flat[k * 4 + 1] - g_px[k * 4 + 1]) > 6;
+                CHECK(differ > 1000);
+            }
         }
         for (int c = 0; c < IE_CH_COUNT; c++) r3d_set_channel(r, (ie_channel)c, NULL, 0, 0, NULL);
         ie_material_free(m);

@@ -9,9 +9,11 @@
 extern "C" {
 #endif
 
-/* Ready-made materials to learn from: seamless documents with a layer for each
+/* Ready-made things to learn from. First the materials: seamless documents with a layer for each
  * texture channel. The textures are worked out when they are asked for, so
- * they take no room in the program and carry no one else's rights. */
+ * they take no room in the program and carry no one else's rights. After them
+ * come the example shaders, which work out their whole picture themselves and
+ * only need a black layer to start on. */
 typedef struct ie_example {
     const char *name;
     const char *about;  /* one or two sentences for people */
@@ -20,6 +22,7 @@ typedef struct ie_example {
     const char *values; /* settings that differ from the shader's own, or NULL; see ie_shader_read_values */
     ie_channel show;    /* the layer to start on */
     int width, height;
+    const char *group; /* the submenu of an example shader, NULL for a material */
 } ie_example;
 
 int ie_example_count(void);

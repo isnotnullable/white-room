@@ -670,15 +670,20 @@ static void test_channel_tree(void) {
 
 /* Example materials: complete, seamless, and with nothing to undo. */
 static void test_examples(void) {
-    CHECK(ie_example_count() == 10 && !ie_example_at(-1) && !ie_example_at(ie_example_count()) && !ie_example_new(-1));
+    CHECK(ie_example_count() == 30 && !ie_example_at(-1) && !ie_example_at(ie_example_count()) && !ie_example_new(-1));
     for (int i = 0; i < ie_example_count(); i++) {
         const ie_example *e = ie_example_at(i);
         ie_doc *d = ie_example_new(i);
         CHECK(d != NULL);
         if (!d) continue;
         const int w = ie_doc_width(d), h = ie_doc_height(d);
-        CHECK(w == e->width && h == e->height && ie_doc_mode(d) == IE_CANVAS_WRAP);
+        CHECK(w == e->width && h == e->height && (ie_doc_mode(d) == IE_CANVAS_WRAP) == !e->group);
         CHECK(!ie_doc_can_undo(d) && !ie_doc_modified(d) && ie_doc_layer_channel(d, ie_doc_active(d)) == e->show);
+        if (e->group) { /* an example shader: a black layer and nothing else */
+            CHECK(ie_material_has_channel(d, IE_CH_COLOUR) && !ie_material_has_channel(d, IE_CH_NORMAL));
+            ie_doc_free(d);
+            continue;
+        }
         CHECK(ie_material_has_channel(d, IE_CH_COLOUR) && ie_material_has_channel(d, IE_CH_NORMAL) &&
               ie_material_has_channel(d, IE_CH_HEIGHT));
         uint8_t *px = (uint8_t *)malloc((size_t)w * (size_t)h * 4);

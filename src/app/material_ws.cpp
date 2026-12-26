@@ -327,22 +327,37 @@ ie_doc *matws_example(matws *m, int i) {
     m->scene.repeat = 1;
     m->scene.height_strength = 0;
     m->scene.wireframe = m->scene.cutout = false;
+    /* Planets and stars look right against the dark. */
+    m->scene.background[0] = m->scene.background[1] = e->group ? 0.015f : 0.13f;
+    m->scene.background[2] = e->group ? 0.02f : 0.14f;
     if (m->layout == 0) m->layout = 1;
     m->tab = 2; /* the shader and its settings */
     return d;
 }
 
+static void example_item(int i, int *chosen) {
+    const ie_example *e = ie_example_at(i);
+    if (ImGui::MenuItem(e->name)) *chosen = i;
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && ImGui::BeginTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22);
+        ImGui::TextUnformatted(e->about);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+
+/* The materials, then a submenu for each group of example shaders. */
 int matws_example_menu(void) {
-    int chosen = -1;
-    for (int i = 0; i < ie_example_count(); i++) {
-        const ie_example *e = ie_example_at(i);
-        if (ImGui::MenuItem(e->name)) chosen = i;
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) && ImGui::BeginTooltip()) {
-            ImGui::PushTextWrapPos(ImGui::GetFontSize() * 22);
-            ImGui::TextUnformatted(e->about);
-            ImGui::PopTextWrapPos();
-            ImGui::EndTooltip();
-        }
+    int chosen = -1, i = 0;
+    const int n = ie_example_count();
+    for (; i < n && !ie_example_at(i)->group; i++) example_item(i, &chosen);
+    ImGui::Separator();
+    while (i < n) {
+        const char *group = ie_example_at(i)->group;
+        const bool open = ImGui::BeginMenu(group);
+        for (; i < n && !SDL_strcmp(ie_example_at(i)->group, group); i++)
+            if (open) example_item(i, &chosen);
+        if (open) ImGui::EndMenu();
     }
     return chosen;
 }
