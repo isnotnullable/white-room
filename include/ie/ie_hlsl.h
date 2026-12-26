@@ -22,7 +22,8 @@ typedef enum ie_hlsl_kind {
     IE_HLSL_STRING,
     IE_HLSL_FUNCTION, /* a name with "(" after it */
     IE_HLSL_BUILTIN,  /* what HLSL or the editor already provides */
-    IE_HLSL_PUNCT
+    IE_HLSL_PUNCT,
+    IE_HLSL_KINDS /* how many there are */
 } ie_hlsl_kind;
 
 typedef struct ie_hlsl_token {
@@ -30,9 +31,26 @@ typedef struct ie_hlsl_token {
     ie_hlsl_kind kind;
 } ie_hlsl_token;
 
+/* Which words are of which kind, and the colour of each kind. It starts as
+ * data/shader_highlighting.ini, which is built in, and a user's own file of the
+ * same format goes on top: its colours replace, and its words are added or move
+ * to the section they are written in. */
+typedef struct ie_hlsl_style ie_hlsl_style;
+
+extern const char ie_hlsl_style_default[]; /* the text of that file */
+
+ie_hlsl_style *ie_hlsl_style_new(void); /* the built-in one; NULL when memory runs out */
+void ie_hlsl_style_free(ie_hlsl_style *s);
+/* Apply a file. A line that makes no sense is left out and the rest still
+ * applies; then the result is false and `err` says what and where. */
+bool ie_hlsl_style_read(ie_hlsl_style *s, const char *text, size_t len, char *err, size_t errlen);
+/* False when the kind has no colour of its own. `rgba` is 0xRRGGBBAA. */
+bool ie_hlsl_style_colour(const ie_hlsl_style *s, ie_hlsl_kind k, uint32_t *rgba);
+
 /* The next token at or after *pos, which moves past it. Start with *pos = 0.
- * Blanks are skipped. False at the end of the text. */
-bool ie_hlsl_next(const char *text, size_t len, size_t *pos, ie_hlsl_token *t);
+ * Blanks are skipped. False at the end of the text. Without a style, no word is
+ * a keyword, type or built-in. */
+bool ie_hlsl_next(const ie_hlsl_style *s, const char *text, size_t len, size_t *pos, ie_hlsl_token *t);
 
 typedef struct ie_hlsl_colour {
     size_t start, len; /* from the type name or "{" to the closing bracket */

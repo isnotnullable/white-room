@@ -10,19 +10,10 @@
 #include "ie/ie_hlsl.h"
 #include "imgui_internal.h"
 
-static ImU32 kind_colour(ie_hlsl_kind k) {
-    switch (k) {
-    case IE_HLSL_COMMENT: return IM_COL32(122, 142, 128, 255);
-    case IE_HLSL_DIRECTIVE: return IM_COL32(190, 160, 232, 255);
-    case IE_HLSL_KEYWORD: return IM_COL32(236, 135, 170, 255);
-    case IE_HLSL_TYPE: return IM_COL32(94, 205, 196, 255);
-    case IE_HLSL_NUMBER: return IM_COL32(240, 170, 105, 255);
-    case IE_HLSL_STRING: return IM_COL32(166, 208, 120, 255);
-    case IE_HLSL_FUNCTION: return IM_COL32(234, 212, 130, 255);
-    case IE_HLSL_BUILTIN: return IM_COL32(125, 180, 245, 255);
-    case IE_HLSL_PUNCT: return IM_COL32(160, 168, 180, 255);
-    default: return ImGui::GetColorU32(ImGuiCol_Text);
-    }
+static ImU32 kind_colour(const ie_hlsl_style *style, ie_hlsl_kind k) {
+    uint32_t c;
+    if (!ie_hlsl_style_colour(style, k, &c)) return ImGui::GetColorU32(ImGuiCol_Text);
+    return IM_COL32(c >> 24, c >> 16 & 255, c >> 8 & 255, c & 255);
 }
 
 static float to_srgb(float v) {
@@ -87,8 +78,8 @@ struct pen {
     }
 };
 
-bool code_edit(const char *label, char *text, size_t cap, ImVec2 size, const ie_shader *shader, int error_line,
-               code_mark *mark) {
+bool code_edit(const char *label, char *text, size_t cap, ImVec2 size, const ie_hlsl_style *style,
+               const ie_shader *shader, int error_line, code_mark *mark) {
     ImGuiContext &g = *ImGui::GetCurrentContext();
     ImGuiWindow *parent = ImGui::GetCurrentWindow();
     ImFont *font = ImGui::GetFont();
@@ -104,7 +95,6 @@ bool code_edit(const char *label, char *text, size_t cap, ImVec2 size, const ie_
     ImGui::SetCursorScreenPos(ImVec2(left + gutter, ImGui::GetCursorScreenPos().y));
 
     const ImGuiID id = ImGui::GetID(label);
-    const ImU32 plain = ImGui::GetColorU32(ImGuiCol_Text);
     ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32_BLACK_TRANS);
     const bool changed = ImGui::InputTextMultiline(label, text, cap, ImVec2(ImMax(wide - gutter, em * 4), size.y),
                                                    ImGuiInputTextFlags_AllowTabInput);
@@ -153,9 +143,9 @@ bool code_edit(const char *label, char *text, size_t cap, ImVec2 size, const ie_
     pen p = { text, 0, 0, 0, font, em };
     size_t pos = 0;
     ie_hlsl_token t;
-    while (p.line <= last && ie_hlsl_next(text, len, &pos, &t)) {
+    while (p.line <= last && ie_hlsl_next(style, text, len, &pos, &t)) {
         p.move(t.start);
-        const ImU32 col = t.kind == IE_HLSL_NAME ? plain : kind_colour(t.kind);
+        const ImU32 col = kind_colour(style, t.kind);
         const ie_shader_param *setting = NULL;
         if (shader && t.kind == IE_HLSL_NAME)
             for (int i = 0; i < shader->param_count; i++) {
@@ -246,7 +236,7 @@ static int line_of(const char *text, size_t at) {
 static int line_of_name(const char *text, size_t len, const char *name) {
     size_t pos = 0;
     ie_hlsl_token t;
-    while (ie_hlsl_next(text, len, &pos, &t))
+    while (ie_hlsl_next(NULL, text, len, &pos, &t))
         if (t.kind == IE_HLSL_NAME && strlen(name) == t.len && !memcmp(name, text + t.start, t.len))
             return line_of(text, t.start);
     return 0;
