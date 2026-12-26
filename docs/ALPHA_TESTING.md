@@ -86,6 +86,8 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    or service. Select an area, or paint it with the AI mask tool (K), then AI > Fill selected area.
    AI > Upscale lists its models with a Get button each; the first one also
    installs the library they need. See [AI_MODELS.md](AI_MODELS.md).
+    AI > Repair photo takes a grainy, blocky or motion-blurred photo and adds a
+    repaired layer. Get a model first under AI > Models and keys.
     On a material, such as File > Example materials, press Upscale textures on
     the Channels tab (or use AI > Upscale). Every texture is made larger and the
     result opens as a new image with the same model and shader. The model does

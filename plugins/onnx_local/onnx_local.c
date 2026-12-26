@@ -138,11 +138,10 @@ static void add_catalog(const char *path) {
     static const struct {
         const char *name;
         uint32_t bit;
-    } TASKS[] = { { "inpaint", IE_TASK_INPAINT },
-                  { "upscale", IE_TASK_UPSCALE },
-                  { "background_removal", IE_TASK_BG_REMOVE },
-                  { "depth", IE_TASK_DEPTH },
-                  { "edit", IE_TASK_FILTER } };
+    } TASKS[] = {
+        { "inpaint", IE_TASK_INPAINT }, { "upscale", IE_TASK_UPSCALE }, { "background_removal", IE_TASK_BG_REMOVE },
+        { "depth", IE_TASK_DEPTH },     { "edit", IE_TASK_FILTER },     { "restore", IE_TASK_RESTORE }
+    };
     yyjson_doc *d = read_json(path);
     yyjson_val *o;
     size_t i, max;

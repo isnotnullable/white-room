@@ -68,10 +68,29 @@ The editor looks for ComfyUI at port 8188, then at 8000, where the desktop
 app listens. Another address can be set in AI > Models and keys. Cancelling in
 the editor does not stop a picture that ComfyUI has already begun.
 
+### Repairing photos
+
+AI > Repair photo makes a new layer of the same size. Lower the layer's opacity
+to keep some of the original. Each model does one thing, so run two in turn for
+a picture with two faults: JPEG blocks first, then noise.
+
+| Model | Download | Licence | For |
+| --- | --- | --- | --- |
+| SCUNet | 72 MB | Apache-2.0 | grain and sensor noise |
+| FBCNN | 288 MB | Apache-2.0 | blocks and halos of small JPEG files |
+| NAFNet (GoPro, width 64) | 272 MB | MIT | blur from a moving camera or subject, much less so focus |
+
+Large pictures are cut into overlapping parts. All three can smooth away fine
+detail that was really there, or draw detail that was not.
+
+There is no model for restoring faces. The ones we looked at have terms that do
+not fit this project: CodeFormer allows only non-commercial use, and GFPGAN
+lists non-commercial components beside its Apache-2.0 licence.
+
 ### Where the files come from
 
 Models are downloaded from their authors and checked against a known SHA-256.
-The upscalers are published as PyTorch files, which ONNX Runtime cannot read by
+The upscalers and repair models are published as PyTorch files, which ONNX Runtime cannot read by
 itself. The folder `graphs` holds a small description of each network that
 points to the weights inside the author's file, so nothing has to be converted.
 `tools/pth_graphs.py` makes those descriptions:
@@ -91,7 +110,7 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 
 | Field | Meaning |
 | --- | --- |
-| `task` | `inpaint`, `upscale`, `background_removal`, `depth` or `edit` |
+| `task` | `inpaint`, `upscale`, `background_removal`, `depth`, `edit` or `restore` |
 | `size` | the model takes only squares of this many pixels |
 | `max_size` | larger pictures are cut into overlapping parts of this size |
 | `multiple` | sides must be a multiple of this |

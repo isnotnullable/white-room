@@ -1438,13 +1438,15 @@ static void model_picker(ie_doc *d, int *model_at) {
                         : g.set.c[m->conn].kind == AI_BUILTIN ? "Part of the editor"
                                                               : "Runs ",
                         g.set.c[m->conn].kind == AI_BUILTIN ? "" : place);
+    if (note_of(m)[0]) ImGui::TextWrapped("%s", note_of(m));
     if (m->license[0]) ImGui::TextDisabled("Licence: %s", m->license);
 }
 
 static void options(ie_doc *d, const Model *m) {
     const ie_task task = AI_TASK[g.task].task;
     const float em = ImGui::GetFontSize();
-    if (m && (m->caps & IE_CAP_PROMPT) && task != IE_TASK_UPSCALE && task != IE_TASK_BG_REMOVE) {
+    if (m && (m->caps & IE_CAP_PROMPT) && task != IE_TASK_UPSCALE && task != IE_TASK_BG_REMOVE &&
+        task != IE_TASK_RESTORE) {
         const bool needed = task == IE_TASK_TEXT_TO_IMAGE || task == IE_TASK_FILTER;
         ImGui::TextUnformatted(needed ? "Describe it" : "Describe it (optional)");
         ImGui::InputTextMultiline("##prompt", g.prompt, sizeof g.prompt, ImVec2(-1, em * 4.5f),

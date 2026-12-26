@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Describe the upscalers' networks as ONNX files that hold no weights.
+"""Describe the upscalers' and repair models' networks as ONNX files that hold no weights.
 
     pip install numpy onnx
     python tools/pth_graphs.py <folder with the .pth files> data/graphs
@@ -14,7 +14,11 @@ their computer, and no code stored in a checkpoint is ever run.
 
 Sources: "Real-ESRGAN" (Wang et al., 2021; code BSD-3-Clause), "ESRGAN" (Wang
 et al., 2018), and "Activating More Pixels in Image Super-Resolution
-Transformer" (Chen et al., 2023; code Apache-2.0).
+Transformer" (Chen et al., 2023; code Apache-2.0); "Towards Flexible Blind JPEG
+Artifacts Removal" (FBCNN, Jiang et al., 2021; code Apache-2.0); "Simple
+Baselines for Image Restoration" (NAFNet, Chen et al., 2022; code MIT);
+"Practical Blind Denoising via Swin-Conv-UNet and Data Synthesis" (SCUNet,
+Zhang et al., 2022; code Apache-2.0).
 """
 import math
 import os
@@ -36,7 +40,8 @@ class Dict(dict):
 
 
 def read_places(path):
-    """name -> (type, shape, offset in the file, length)"""
+    """name -> (type, shape, offset in the file, length, order)
+    `order` turns the tensor as stored into the weight, or is None."""
     z = zipfile.ZipFile(path)
     root = next(n for n in z.namelist() if n.endswith("data.pkl"))[: -len("data.pkl")]
 
@@ -50,13 +55,24 @@ def read_places(path):
         return info.header_offset + 30 + sum(struct.unpack("<HH", head[26:30]))
 
     def rebuild(storage, offset, size, stride, *_):
-        dense = 1
-        for n, s in zip(reversed(size), reversed(stride)):
-            if n != 1 and s != dense:
-                raise ValueError(f"{path}: a weight is not stored in one piece")
-            dense *= n
+        def dense(axes):
+            step = 1
+            for i in reversed(axes):
+                if size[i] != 1 and stride[i] != step:
+                    return None
+                step *= size[i]
+            return step
+
+        # Most weights are stored as they are used, some with their axes turned.
+        order = list(range(len(size)))
+        if dense(order) is None:
+            order.sort(key=lambda i: -stride[i])
+        count = dense(order)
+        if count is None:
+            raise ValueError(f"{path}: a weight is not stored in one piece")
+        back = None if order == sorted(order) else tuple(int(i) for i in np.argsort(order))
         (kind, item), name = storage
-        return kind, tuple(size), start(name) + offset * item, dense * item
+        return kind, tuple(size), start(name) + offset * item, count * item, back
 
     class Reader(pickle.Unpickler):
         def find_class(self, module, name):
@@ -89,13 +105,15 @@ class Graph:
     def weight(self, name):
         """A tensor inside the checkpoint."""
         if name not in self.known:
-            kind, shape, offset, length = self.w[name]
+            kind, shape, offset, length, order = self.w[name]
+            if order:  # the file holds it turned
+                shape = tuple(shape[order.index(i)] for i in range(len(order)))
             t = TensorProto(name=name, data_type=kind, dims=shape, data_location=TensorProto.EXTERNAL)
             for k, v in (("location", self.file), ("offset", offset), ("length", length)):
                 t.external_data.add(key=k, value=str(v))
             self.init.append(t)
-            self.known[name] = name
-        return name
+            self.known[name] = self.op("Transpose", name, perm=order) if order else name
+        return self.known[name]
 
     def const(self, value, kind=np.int64):
         a = np.array(value, kind)
@@ -291,11 +309,214 @@ def hat(g):
     return g.op("Add", g.conv(x, "conv_last"), mean)
 
 
+def fbcnn(g):
+    """FBCNN: a U-shaped network that first guesses how hard the JPEG file was
+    compressed, and lets that guess steer the way back up."""
+    def block(x, name):
+        return g.op("Add", x, g.conv(g.op("Relu", g.conv(x, name + ".0")), name + ".2"))
+
+    def up(x, name):
+        return g.op("ConvTranspose", x, g.weight(name + ".weight"), g.weight(name + ".bias"),
+                    kernel_shape=[2, 2], strides=[2, 2])
+
+    def down(x, name):
+        return g.op("Conv", x, g.weight(name + ".weight"), g.weight(name + ".bias"), kernel_shape=[2, 2], strides=[2, 2])
+
+    def dense(x, name):
+        return g.op("Gemm", x, g.weight(name + ".weight"), g.weight(name + ".bias"), transB=1)
+
+    saved = [g.conv("image", "m_head")]
+    x = saved[0]
+    for level in (1, 2, 3):
+        for i in range(4):
+            x = block(x, f"m_down{level}.{i}.res")
+        x = down(x, f"m_down{level}.4")
+        saved.append(x)
+    for i in range(4):
+        x = block(x, f"m_body_encoder.{i}.res")
+    q = x
+    for i in range(4):
+        q = block(q, f"qf_pred.{i}.res")
+    q = g.op("Flatten", g.op("GlobalAveragePool", q))
+    q = g.op("Relu", dense(q, "qf_pred.6"))
+    q = g.op("Relu", dense(q, "qf_pred.8"))
+    q = g.op("Sigmoid", dense(q, "qf_pred.10"))
+    for i in (0, 2, 4):
+        q = g.op("Relu", dense(q, f"qf_embed.{i}"))
+    for i in range(4):
+        x = block(x, f"m_body_decoder.{i}.res")
+    for level in (3, 2, 1):
+        gamma = g.reshape(g.op("Sigmoid", dense(q, f"to_gamma_{level}.0")), 1, -1, 1, 1)
+        beta = g.reshape(g.op("Tanh", dense(q, f"to_beta_{level}.0")), 1, -1, 1, 1)
+        x = up(g.op("Add", x, saved[level]), f"m_up{level}.0")
+        for i in range(1, 5):
+            name = f"m_up{level}.{i}.res"
+            y = g.conv(g.op("Relu", g.conv(x, name + ".0")), name + ".2")
+            x = g.op("Add", x, g.op("Add", g.op("Mul", gamma, y), beta))
+    return g.conv(g.op("Add", x, saved[0]), "m_tail")
+
+
+def nafnet(g):
+    """NAFNet: a U-shaped network without activation functions. Halves of the
+    channels are multiplied with each other instead."""
+    def count(prefix, at):
+        return 1 + max((int(k.split(".")[at]) for k in g.w if k.startswith(prefix)), default=-1)
+
+    def conv(x, name, groups=1, stride=1):
+        k = g.w[name + ".weight"][1][2]
+        inputs = [x, g.weight(name + ".weight")]
+        if name + ".bias" in g.w:
+            inputs.append(g.weight(name + ".bias"))
+        return g.op("Conv", *inputs, kernel_shape=[k, k], pads=[(k - stride) // 2] * 4, group=groups,
+                    strides=[stride, stride])
+
+    def norm(x, name):                  # over the channels of each pixel
+        y = g.op("LayerNormalization", g.turn(x, 0, 2, 3, 1), g.weight(name + ".weight"), g.weight(name + ".bias"),
+                 axis=-1, epsilon=1e-6)
+        return g.turn(y, 0, 3, 1, 2)
+
+    def gate(x):
+        a, b = g.op("Split", x, n=2, axis=1)
+        return g.op("Mul", a, b)
+
+    def block(x, name):
+        y = conv(norm(x, name + ".norm1"), name + ".conv1")
+        y = gate(conv(y, name + ".conv2", groups=g.w[name + ".conv2.weight"][1][0]))
+        y = g.op("Mul", y, conv(g.op("GlobalAveragePool", y), name + ".sca.1"))
+        x = g.op("Add", x, g.op("Mul", conv(y, name + ".conv3"), g.weight(name + ".beta")))
+        y = gate(conv(norm(x, name + ".norm2"), name + ".conv4"))
+        return g.op("Add", x, g.op("Mul", conv(y, name + ".conv5"), g.weight(name + ".gamma")))
+
+    x = conv("image", "intro")
+    saved = []
+    levels = count("downs.", 1)
+    for level in range(levels):
+        for i in range(count(f"encoders.{level}.", 2)):
+            x = block(x, f"encoders.{level}.{i}")
+        saved.append(x)
+        x = conv(x, f"downs.{level}", stride=2)
+    for i in range(count("middle_blks.", 1)):
+        x = block(x, f"middle_blks.{i}")
+    for level in range(levels):
+        x = g.op("DepthToSpace", conv(x, f"ups.{level}.0"), blocksize=2, mode="CRD")
+        x = g.op("Add", x, saved[-1 - level])
+        for i in range(count(f"decoders.{level}.", 2)):
+            x = block(x, f"decoders.{level}.{i}")
+    return g.op("Add", conv(x, "ending"), "image")
+
+
+def scunet(g):
+    """SCUNet: in every block, half of the channels go through convolutions and
+    half through attention in windows of 8, every other time shifted by 4.
+    The sides of the picture must be multiples of 64."""
+    WIN, SHIFT, HEAD = 8, 4, 32
+    at = np.arange(WIN)
+    cord = np.stack(np.meshgrid(at, at, indexing="ij"), -1).reshape(-1, 2)
+    apart_by = cord[:, None] - cord[None] + WIN - 1
+    distance = apart_by[..., 0] * (2 * WIN - 1) + apart_by[..., 1]
+    size = g.op("Shape", "image")
+    height, width = (g.op("Slice", size, g.const([a]), g.const([a + 1])) for a in (2, 3))
+
+    def conv(x, name, stride=1, kind="Conv"):
+        k = g.w[name + ".weight"][1][2]
+        inputs = [x, g.weight(name + ".weight")]
+        if name + ".bias" in g.w:
+            inputs.append(g.weight(name + ".bias"))
+        return g.op(kind, *inputs, kernel_shape=[k, k], strides=[stride, stride],
+                    pads=[0 if stride > 1 else k // 2] * 4)
+
+    def roll(x, by):
+        for axis in (1, 2):
+            a = g.op("Slice", x, g.const([by]), g.const([END]), g.const([axis]))
+            b = g.op("Slice", x, g.const([0]), g.const([by]), g.const([axis]))
+            x = g.op("Concat", a, b, axis=axis)
+        return x
+
+    def attention(x, name, rows, cols, h, w, dim, mask):
+        heads = dim // HEAD
+        x = g.turn(g.reshape(x, rows, WIN, cols, WIN, dim), 0, 2, 1, 3, 4)
+        x = g.reshape(x, -1, WIN * WIN, dim)
+        q, k, v = g.op("Split", g.linear(x, name + ".embedding_layer"), n=3, axis=-1)
+
+        def split(t):
+            return g.turn(g.reshape(t, 0, -1, heads, HEAD), 0, 2, 1, 3)
+        a = g.op("MatMul", g.op("Mul", split(q), g.real(HEAD ** -0.5)), g.turn(split(k), 0, 1, 3, 2))
+        table = g.reshape(g.weight(name + ".relative_position_params"), heads, -1)
+        a = g.op("Add", a, g.op("Gather", table, g.const(distance), axis=1))
+        if mask:
+            a = g.op("Add", a, mask)
+        x = g.op("MatMul", g.op("Softmax", a, axis=-1), split(v))
+        x = g.linear(g.reshape(g.turn(x, 0, 2, 1, 3), 0, -1, dim), name + ".linear")
+        x = g.turn(g.reshape(x, rows, cols, WIN, WIN, dim), 0, 2, 1, 3, 4)
+        return g.reshape(x, 1, h, w, dim)
+
+    # For each depth: the size, the number of windows and the shifted windows' mask.
+    depth = {}
+    for level in range(4):
+        h, w = (g.op("Div", s, g.const([1 << level])) for s in (height, width))
+        rows, cols = (g.op("Div", s, g.const([WIN])) for s in (h, w))
+
+        def piece(length):
+            at = g.op("Range", g.const(0), g.op("Squeeze", length), g.const(1))
+            far = [g.op("Cast", g.op("GreaterOrEqual", at, g.op("Sub", length, g.const([d]))), to=TensorProto.INT64)
+                   for d in (WIN, SHIFT)]
+            return g.op("Add", *far)
+        number = g.op("Add", g.op("Mul", g.reshape(piece(h), -1, 1), g.const([3])), g.reshape(piece(w), 1, -1))
+        number = g.turn(g.reshape(number, rows, WIN, cols, WIN), 0, 2, 1, 3)
+        number = g.reshape(number, -1, WIN * WIN, 1)
+        same = g.op("Equal", number, g.turn(number, 0, 2, 1))
+        mask = g.op("Unsqueeze", g.op("Where", same, g.real(0), g.real(-1e9)), g.const([1]))
+        depth[level] = h, w, rows, cols, mask
+
+    def block(x, name, level, shift):
+        h, w, rows, cols, mask = depth[level]
+        channels = g.w[name + ".conv1_1.weight"][1][0]
+        half = channels // 2
+        a, b = g.op("Split", conv(x, name + ".conv1_1"), n=2, axis=1)
+        a = g.op("Add", conv(g.op("Relu", conv(a, name + ".conv_block.0")), name + ".conv_block.2"), a)
+        b = g.turn(b, 0, 2, 3, 1)
+        t = name + ".trans_block"
+        y = g.norm(b, t + ".ln1")
+        if shift:
+            y = roll(y, SHIFT)
+        y = attention(y, t + ".msa", rows, cols, h, w, half, mask if shift else None)
+        if shift:
+            y = roll(y, -SHIFT)
+        b = g.op("Add", b, y)
+        y = g.linear(g.gelu(g.linear(g.norm(b, t + ".ln2"), t + ".mlp.0")), t + ".mlp.2")
+        b = g.turn(g.op("Add", b, y), 0, 3, 1, 2)
+        return g.op("Add", x, conv(g.op("Concat", a, b, axis=1), name + ".conv1_2"))
+
+    def blocks(x, name, level, first):
+        numbers = sorted({int(k.split(".")[1]) for k in g.w if k.startswith(name + ".") and ".trans_block." in k})
+        assert numbers[0] == first
+        for i in numbers:
+            x = block(x, f"{name}.{i}", level, (i - first) % 2 == 1)
+        return x, numbers[-1] + 1
+
+    x1 = conv("image", "m_head.0")
+    saved = [x1]
+    x = x1
+    for level in (0, 1, 2):
+        x, after = blocks(x, f"m_down{level + 1}", level, 0)
+        x = conv(x, f"m_down{level + 1}.{after}", stride=2)
+        saved.append(x)
+    x, _ = blocks(x, "m_body", 3, 0)
+    for level in (2, 1, 0):
+        name = f"m_up{level + 1}"
+        x = conv(g.op("Add", x, saved[level + 1]), name + ".0", stride=2, kind="ConvTranspose")
+        x, _ = blocks(x, name, level, 1)
+    return conv(g.op("Add", x, saved[0]), "m_tail.0")
+
+
 FILES = {
     "realesr-general-x4v3.pth": compact,
     "RealESRGAN_x4plus.pth": rrdb,
     "Real_HAT_GAN_SRx4.pth": hat,
     "Real_HAT_GAN_sharper.pth": hat,
+    "fbcnn_color.pth": fbcnn,
+    "NAFNet-GoPro-width64.pth": nafnet,
+    "scunet_color_real_psnr.pth": scunet,
 }
 
 if __name__ == "__main__":
@@ -303,5 +524,9 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     os.makedirs(sys.argv[2], exist_ok=True)
     for file, build in FILES.items():
-        graph = Graph(os.path.join(sys.argv[1], file))
+        source = os.path.join(sys.argv[1], file)
+        if not os.path.exists(source):
+            print(f"{source}: not there, so it was left out")
+            continue
+        graph = Graph(source)
         graph.save(build(graph), os.path.join(sys.argv[2], file[:-4] + ".graph.onnx"))

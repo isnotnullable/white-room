@@ -296,6 +296,26 @@ static void test_runner(void) {
     r.scale = 9;
     CHECK(!ie_run_make_plan(&FAKE_P, NULL, &g_info, &r, &plan, err, sizeof err));
 
+    /* Repairing keeps the size and the transparency; the parts join up. */
+    r.task = IE_TASK_RESTORE;
+    r.wrap = false;
+    r.scale = 0;
+    at(&im, 5, 5)[3] = 40;
+    fake_model(IE_TASK_RESTORE, 128, 0);
+    CHECK(ie_run_make_plan(&FAKE_P, NULL, &g_info, &r, &plan, err, sizeof err) && plan.calls == 8 &&
+          plan.out_w == 300 && plan.out_h == 170);
+    CHECK(ie_run_job(&FAKE_P, NULL, &g_info, &r, NULL, NULL, &res, err, sizeof err) && g_seen.calls == 8 &&
+          g_seen.max_side <= 128);
+    same = res.out[0].image.w == 300 && res.out[0].image.h == 170 && at(&res.out[0].image, 5, 5)[3] == 40;
+    for (int y = 6; same && y < 170; y++)
+        for (int x = 0; same && x < 300; x++) { /* the fake model turns colours round */
+            const uint8_t *s = at(&im, x, y);
+            same = near_px(at(&res.out[0].image, x, y), 255 - s[0], 255 - s[1], 255 - s[2], 1);
+        }
+    CHECK(same);
+    ie_run_result_free(&res);
+    at(&im, 5, 5)[3] = 255;
+
     /* Seamless through inpainting: the borders get repainted, the rest stays. */
     r.scale = 0;
     r.wrap = false;
@@ -587,6 +607,36 @@ static void test_local(char **argv) {
     JOB_OK("onnx_local", set, 3, "midas-v2.1-small", &r);
     CHECK(res.count == 1 && at(&res.out[0].image, 200, 150)[0] > at(&res.out[0].image, 20, 20)[0]);
     ie_run_result_free(&res);
+    /* The repair models are large too. Each has to bring a grainy picture
+     * closer to what it was, or at least leave a clean one as it is. */
+    static const char *const REPAIR[] = { "scunet-real-psnr", "fbcnn-color", "nafnet-gopro-width64" };
+    ie_image grain;
+    CHECK(ie_image_copy(&grain, &im));
+    for (size_t i = 0, seed = 1; i < 400 * 300; i++)
+        for (int c = 0; c < 3; c++) {
+            seed = seed * 1103515245 + 12345;
+            const int v = grain.px[i * 4 + c] + (int)((seed >> 16) % 41) - 20;
+            grain.px[i * 4 + c] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+        }
+    for (int i = 0; i < 3; i++) {
+        plug have;
+        if (!plug_open(&have, "onnx_local", set, 3, REPAIR[i], err, sizeof err)) {
+            fprintf(stderr, "%s skipped: %s\n", REPAIR[i], err);
+            continue;
+        }
+        r.input = i == 0 ? grain : im;
+        r.task = IE_TASK_RESTORE;
+        r.scale = 0;
+        JOB_OK("onnx_local", set, 3, REPAIR[i], &r);
+        CHECK(res.count == 1 && res.out[0].image.w == 400 && res.out[0].image.h == 300);
+        if (res.count == 1) {
+            CHECK(near_px(at(&res.out[0].image, 200, 150), 230, 120, 40, 10));
+            CHECK(near_px(at(&res.out[0].image, 20, 20), 40, 60, 70, 10));
+        }
+        ie_run_result_free(&res);
+    }
+    ie_image_free(&grain);
+    r.input = im;
     /* The inpainting model is large, so it is tested only when it is there. */
     plug l;
     if (plug_open(&l, "onnx_local", set, 3, "lama-2025jan", err, sizeof err)) {

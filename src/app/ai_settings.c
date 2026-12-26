@@ -27,6 +27,8 @@ const ai_task_info AI_TASK[AI_TASKS] = {
       "Makes a picture or texture from a description, as a new layer." },
     { IE_TASK_FILTER, "restyle", "Change with text",
       "Changes the picture as described. With a mask, only the part under it." },
+    { IE_TASK_RESTORE, "restore", "Repair photo",
+      "Removes noise, JPEG blocks or motion blur, as a new layer. The model you choose says which of these." },
 };
 
 const ai_template AI_TEMPLATE[AI_TEMPLATES] = {
@@ -295,11 +297,10 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
     static const struct {
         const char *name;
         ie_task task;
-    } NAMES[] = { { "inpaint", IE_TASK_INPAINT },
-                  { "upscale", IE_TASK_UPSCALE },
-                  { "background_removal", IE_TASK_BG_REMOVE },
-                  { "depth", IE_TASK_DEPTH },
-                  { "edit", IE_TASK_FILTER } };
+    } NAMES[] = {
+        { "inpaint", IE_TASK_INPAINT }, { "upscale", IE_TASK_UPSCALE }, { "background_removal", IE_TASK_BG_REMOVE },
+        { "depth", IE_TASK_DEPTH },     { "edit", IE_TASK_FILTER },     { "restore", IE_TASK_RESTORE }
+    };
     char path[1300];
     int n = 0;
     SDL_snprintf(path, sizeof path, "%s/ai_models.json", s->app_dir);

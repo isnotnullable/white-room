@@ -45,11 +45,13 @@ typedef enum ie_task {
     IE_TASK_BG_REMOVE = 1u << 5,
     IE_TASK_DEPTH = 1u << 6,
     IE_TASK_TEXT_TO_IMAGE = 1u << 7,
-    IE_TASK_FILTER = 1u << 8 /* generic image-to-image              */
+    IE_TASK_FILTER = 1u << 8, /* generic image-to-image             */
+    IE_TASK_RESTORE = 1u << 9 /* remove noise, blur, JPEG blocks     */
 } ie_task;
 
 /* What a provider returns, so that the host can put the result back in place:
  *   upscale              the input size times native_scale (or times `scale`)
+ *   restore              the input size; large pictures are sent in overlapping parts
  *   text to image        any size; `input` has no data and gives the wanted size
  *   background removal   the input size, with the cutout in the alpha channel
  *   everything else      the input size, whatever size the model works at
