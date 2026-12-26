@@ -67,10 +67,13 @@ jobs:
         with:
           path: sim/Debug-iphonesimulator/WhiteRoom.app
           key: ${{ steps.built.outputs.cache-primary-key }}
-      - name: Try it on a simulated phone
-        run: tests/phone/ios.sh sim/Debug-iphonesimulator/WhiteRoom.app pictures
-      - name: Use it there
+      - name: Use it on a simulated phone
+        timeout-minutes: 20
         run: tests/phone/ios-use.sh sim/Debug-iphonesimulator/WhiteRoom.app pictures
+      - name: Start it on a phone and a tablet
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25                # simulators hang now and then
+        run: tests/phone/ios.sh sim/Debug-iphonesimulator/WhiteRoom.app pictures
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with: { name: pictures-ios, path: pictures }
