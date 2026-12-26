@@ -6,7 +6,7 @@
 #define STROKE_BUDGET_NS 5000000ull /* less while painting, when the stroke takes a share of the frame */
 /* And no later than this long after the frame began, so that a frame in which
  * the stroke took much still ends in time. Some tiles are made in any case. */
-#define STROKE_FRAME_NS 8000000ull
+#define STROKE_FRAME_NS 6000000ull
 #define STROKE_LEAST_NS 1000000ull
 #define MIN_ZOOM        0.01
 #define MAX_ZOOM        64.0

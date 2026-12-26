@@ -68,6 +68,46 @@ The editor looks for ComfyUI at port 8188, then at 8000, where the desktop
 app listens. Another address can be set in AI > Models and keys. Cancelling in
 the editor does not stop a picture that ComfyUI has already begun.
 
+### Repairing photos
+
+AI > Repair photo makes a new layer of the same size. Lower the layer's opacity
+to keep some of the original. Each model does one thing, so run two in turn for
+a picture with two faults: JPEG blocks first, then noise.
+
+| Model | Download | Licence | For |
+| --- | --- | --- | --- |
+| SCUNet | 72 MB | Apache-2.0 | grain and sensor noise |
+| FBCNN | 288 MB | Apache-2.0 | blocks and halos of small JPEG files |
+| NAFNet (GoPro, width 64) | 272 MB | MIT | blur from a moving camera or subject, much less so focus |
+
+Large pictures are cut into overlapping parts. All three can smooth away fine
+detail that was really there, or draw detail that was not.
+
+There is no model for restoring faces. The ones we looked at have terms that do
+not fit this project: CodeFormer allows only non-commercial use, and GFPGAN
+lists non-commercial components beside its Apache-2.0 licence.
+
+### Colourising
+
+AI > Colourise adds colour to a black and white photo, as a new layer. The
+model decides the colours from a 512-pixel copy, and they are put on the
+lightness of the full picture, so no detail is lost. The colours are a guess
+and often not the real ones. An old scan with a brown tint is treated as grey.
+
+| Model | Download | Licence |
+| --- | --- | --- |
+| DDColor | 912 MB | Apache-2.0 |
+| DDColor small | 220 MB | Apache-2.0 |
+
+### Texture maps
+
+AI > Texture maps works without a model. The built-in method guesses from light
+and dark and makes five maps. PBRify (27 MB, CC0, by Kim2091, trained on free
+textures from ambientCG and Poly Haven) has learned what surfaces look like and
+makes normal, roughness and height maps at the full size of the picture. It
+makes no metallic or occlusion map. Its height map is gentle, and shadows or
+highlights baked into a photo show up in all three.
+
 ### Image from text
 
 SSD-1B, a smaller form of SDXL, makes pictures from a description on this
@@ -88,7 +128,7 @@ computer. "Get" downloads about 4.5 GB. It is not offered on phones.
 ### Where the files come from
 
 Models are downloaded from their authors and checked against a known SHA-256.
-The upscalers are published as PyTorch files, which ONNX Runtime cannot read by
+The upscalers, repair, colourising and texture map models are published as PyTorch files, which ONNX Runtime cannot read by
 itself. The folder `graphs` holds a small description of each network that
 points to the weights inside the author's file, so nothing has to be converted.
 `tools/pth_graphs.py` makes those descriptions:
@@ -111,7 +151,7 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 
 | Field | Meaning |
 | --- | --- |
-| `task` | `inpaint`, `upscale`, `background_removal`, `depth`, `edit`, `select` or `text_to_image` |
+| `task` | `inpaint`, `upscale`, `background_removal`, `depth`, `edit`, `restore`, `colourise`, `pbr`, `select` or `text_to_image` |
 | `size` | the model takes only squares of this many pixels |
 | `max_size` | larger pictures are cut into overlapping parts of this size |
 | `multiple` | sides must be a multiple of this |
@@ -120,6 +160,7 @@ Put the ONNX file in the models folder, with a `models.json` beside it:
 | `graph` | an ONNX file beside `file`, when `file` holds only its weights |
 | `input_range`, `output_range` | 255 when values run from 0 to 255; otherwise 0 to 1 |
 | `mean`, `std` | three numbers each: input = (value - mean) / std |
+| `more` | further files the model needs, such as weights the graph reads, each with `file`, `url`, `bytes` and `sha256` |
 | `stretch_output` | stretch the result to the full range from black to white |
 | `decoder` | `select` only: the ONNX file that answers clicks; `file` reads the picture |
 | `license`, `version` | shown to the user and written into the recipe |

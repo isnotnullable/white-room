@@ -75,8 +75,11 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
 10. Draw a gradient (D) and write text (X). Click a text again to change it. The font list shows each
    name in its own font. Point at one to see all its characters, and turn the
    mouse wheel with Shift held for the next page.
-11. Add an adjustment layer (curves, levels, hue and others) with Adjust. With a
-   selection it starts out limited to that area.
+11. Add an adjustment layer with Adjust: curves, levels, exposure, colour
+   balance, vibrance, white balance, photo filter, black and white, channel
+   mixer, selective colour, gradient map and others. With a selection it starts
+   out limited to that area. Its settings and a histogram appear at the top of
+   the side panel (View > Histogram shows the histogram at any time).
    Try the blend modes; point at one in the list to read what it does. Clip a
    layer to the one below with Clip (Ctrl+Alt+G): it then shows only where that
    layer has pixels. Several layers, adjustments and groups can be clipped to one.
@@ -91,6 +94,9 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    or service. Select an area, or paint it with the AI mask tool (K), then AI > Fill selected area.
    AI > Upscale lists its models with a Get button each; the first one also
    installs the library they need. See [AI_MODELS.md](AI_MODELS.md).
+    AI > Repair photo takes a grainy, blocky or motion-blurred photo and adds a
+    repaired layer. AI > Colourise does the same for the colours of a black and
+    white photo. Get a model first under AI > Models and keys.
     On a material, such as File > Example materials, press Upscale textures on
     the Channels tab (or use AI > Upscale). Every texture is made larger and the
     result opens as a new image with the same model and shader. The model does

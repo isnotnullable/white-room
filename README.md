@@ -4,8 +4,9 @@ A clean-room, MIT-licensed raster image editor for Windows, Linux and macOS,
 with versions for Android, iPhone and iPad.
 
 **Status: 0.17.0-alpha.** You can open an image, paint, select, move and
-transform (also skew, distort, perspective and warp), crop and resize, heal, smudge, dodge and burn, write text, work with
-layers, groups, masks, clipping, 34 blend modes and adjustment layers, undo,
+transform (also skew, distort, perspective and warp), crop and resize, heal,
+smudge, dodge and burn, write text, work with layers, groups, masks, clipping,
+34 blend modes, 16 kinds of adjustment layer, a histogram, undo,
 and save. Canvases can have a fixed size, repeat without seams, or be infinite.
 AI models fill, extend and upscale pictures, remove backgrounds and make
 textures and texture maps. A workspace for game materials shows them on a 3D

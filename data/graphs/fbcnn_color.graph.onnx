@@ -1,0 +1,1420 @@
+
+White Room:²ø
+Y
+image
+m_head.weight
+m_head.biast0_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+j
+t0_0
+m_down1.0.res.0.weight
+m_down1.0.res.0.biast1_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t1_0t2_0"Relu
+j
+t2_0
+m_down1.0.res.2.weight
+m_down1.0.res.2.biast3_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t0_0
+t3_0t4_0"Add
+j
+t4_0
+m_down1.1.res.0.weight
+m_down1.1.res.0.biast5_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t5_0t6_0"Relu
+j
+t6_0
+m_down1.1.res.2.weight
+m_down1.1.res.2.biast7_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t4_0
+t7_0t8_0"Add
+j
+t8_0
+m_down1.2.res.0.weight
+m_down1.2.res.0.biast9_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t9_0t10_0"Relu
+l
+t10_0
+m_down1.2.res.2.weight
+m_down1.2.res.2.biast11_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t8_0
+t11_0t12_0"Add
+l
+t12_0
+m_down1.3.res.0.weight
+m_down1.3.res.0.biast13_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t13_0t14_0"Relu
+l
+t14_0
+m_down1.3.res.2.weight
+m_down1.3.res.2.biast15_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t12_0
+t15_0t16_0"Add
+_
+t16_0
+m_down1.4.weight
+m_down1.4.biast17_0"Conv*
+kernel_shape@@ *
+strides@@ 
+l
+t17_0
+m_down2.0.res.0.weight
+m_down2.0.res.0.biast18_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t18_0t19_0"Relu
+l
+t19_0
+m_down2.0.res.2.weight
+m_down2.0.res.2.biast20_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t17_0
+t20_0t21_0"Add
+l
+t21_0
+m_down2.1.res.0.weight
+m_down2.1.res.0.biast22_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t22_0t23_0"Relu
+l
+t23_0
+m_down2.1.res.2.weight
+m_down2.1.res.2.biast24_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t21_0
+t24_0t25_0"Add
+l
+t25_0
+m_down2.2.res.0.weight
+m_down2.2.res.0.biast26_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t26_0t27_0"Relu
+l
+t27_0
+m_down2.2.res.2.weight
+m_down2.2.res.2.biast28_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t25_0
+t28_0t29_0"Add
+l
+t29_0
+m_down2.3.res.0.weight
+m_down2.3.res.0.biast30_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t30_0t31_0"Relu
+l
+t31_0
+m_down2.3.res.2.weight
+m_down2.3.res.2.biast32_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t29_0
+t32_0t33_0"Add
+_
+t33_0
+m_down2.4.weight
+m_down2.4.biast34_0"Conv*
+kernel_shape@@ *
+strides@@ 
+l
+t34_0
+m_down3.0.res.0.weight
+m_down3.0.res.0.biast35_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t35_0t36_0"Relu
+l
+t36_0
+m_down3.0.res.2.weight
+m_down3.0.res.2.biast37_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t34_0
+t37_0t38_0"Add
+l
+t38_0
+m_down3.1.res.0.weight
+m_down3.1.res.0.biast39_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t39_0t40_0"Relu
+l
+t40_0
+m_down3.1.res.2.weight
+m_down3.1.res.2.biast41_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t38_0
+t41_0t42_0"Add
+l
+t42_0
+m_down3.2.res.0.weight
+m_down3.2.res.0.biast43_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t43_0t44_0"Relu
+l
+t44_0
+m_down3.2.res.2.weight
+m_down3.2.res.2.biast45_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t42_0
+t45_0t46_0"Add
+l
+t46_0
+m_down3.3.res.0.weight
+m_down3.3.res.0.biast47_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t47_0t48_0"Relu
+l
+t48_0
+m_down3.3.res.2.weight
+m_down3.3.res.2.biast49_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t46_0
+t49_0t50_0"Add
+_
+t50_0
+m_down3.4.weight
+m_down3.4.biast51_0"Conv*
+kernel_shape@@ *
+strides@@ 
+z
+t51_0
+m_body_encoder.0.res.0.weight
+m_body_encoder.0.res.0.biast52_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t52_0t53_0"Relu
+z
+t53_0
+m_body_encoder.0.res.2.weight
+m_body_encoder.0.res.2.biast54_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t51_0
+t54_0t55_0"Add
+z
+t55_0
+m_body_encoder.1.res.0.weight
+m_body_encoder.1.res.0.biast56_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t56_0t57_0"Relu
+z
+t57_0
+m_body_encoder.1.res.2.weight
+m_body_encoder.1.res.2.biast58_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t55_0
+t58_0t59_0"Add
+z
+t59_0
+m_body_encoder.2.res.0.weight
+m_body_encoder.2.res.0.biast60_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t60_0t61_0"Relu
+z
+t61_0
+m_body_encoder.2.res.2.weight
+m_body_encoder.2.res.2.biast62_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t59_0
+t62_0t63_0"Add
+z
+t63_0
+m_body_encoder.3.res.0.weight
+m_body_encoder.3.res.0.biast64_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t64_0t65_0"Relu
+z
+t65_0
+m_body_encoder.3.res.2.weight
+m_body_encoder.3.res.2.biast66_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t63_0
+t66_0t67_0"Add
+l
+t67_0
+qf_pred.0.res.0.weight
+qf_pred.0.res.0.biast68_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t68_0t69_0"Relu
+l
+t69_0
+qf_pred.0.res.2.weight
+qf_pred.0.res.2.biast70_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t67_0
+t70_0t71_0"Add
+l
+t71_0
+qf_pred.1.res.0.weight
+qf_pred.1.res.0.biast72_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t72_0t73_0"Relu
+l
+t73_0
+qf_pred.1.res.2.weight
+qf_pred.1.res.2.biast74_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t71_0
+t74_0t75_0"Add
+l
+t75_0
+qf_pred.2.res.0.weight
+qf_pred.2.res.0.biast76_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t76_0t77_0"Relu
+l
+t77_0
+qf_pred.2.res.2.weight
+qf_pred.2.res.2.biast78_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t75_0
+t78_0t79_0"Add
+l
+t79_0
+qf_pred.3.res.0.weight
+qf_pred.3.res.0.biast80_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t80_0t81_0"Relu
+l
+t81_0
+qf_pred.3.res.2.weight
+qf_pred.3.res.2.biast82_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t79_0
+t82_0t83_0"Add
+!
+t83_0t84_0"GlobalAveragePool
+
+t84_0t85_0"Flatten
+E
+t85_0
+qf_pred.6.weight
+qf_pred.6.biast86_0"Gemm*
+transB 
+
+t86_0t87_0"Relu
+E
+t87_0
+qf_pred.8.weight
+qf_pred.8.biast88_0"Gemm*
+transB 
+
+t88_0t89_0"Relu
+G
+t89_0
+qf_pred.10.weight
+qf_pred.10.biast90_0"Gemm*
+transB 
+
+t90_0t91_0"Sigmoid
+G
+t91_0
+qf_embed.0.weight
+qf_embed.0.biast92_0"Gemm*
+transB 
+
+t92_0t93_0"Relu
+G
+t93_0
+qf_embed.2.weight
+qf_embed.2.biast94_0"Gemm*
+transB 
+
+t94_0t95_0"Relu
+G
+t95_0
+qf_embed.4.weight
+qf_embed.4.biast96_0"Gemm*
+transB 
+
+t96_0t97_0"Relu
+z
+t67_0
+m_body_decoder.0.res.0.weight
+m_body_decoder.0.res.0.biast98_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t98_0t99_0"Relu
+{
+t99_0
+m_body_decoder.0.res.2.weight
+m_body_decoder.0.res.2.biast100_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t67_0
+t100_0t101_0"Add
+|
+t101_0
+m_body_decoder.1.res.0.weight
+m_body_decoder.1.res.0.biast102_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t102_0t103_0"Relu
+|
+t103_0
+m_body_decoder.1.res.2.weight
+m_body_decoder.1.res.2.biast104_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t101_0
+t104_0t105_0"Add
+|
+t105_0
+m_body_decoder.2.res.0.weight
+m_body_decoder.2.res.0.biast106_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t106_0t107_0"Relu
+|
+t107_0
+m_body_decoder.2.res.2.weight
+m_body_decoder.2.res.2.biast108_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t105_0
+t108_0t109_0"Add
+|
+t109_0
+m_body_decoder.3.res.0.weight
+m_body_decoder.3.res.0.biast110_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t110_0t111_0"Relu
+|
+t111_0
+m_body_decoder.3.res.2.weight
+m_body_decoder.3.res.2.biast112_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t109_0
+t112_0t113_0"Add
+L
+t97_0
+to_gamma_3.0.weight
+to_gamma_3.0.biast114_0"Gemm*
+transB 
+
+t114_0t115_0"Sigmoid
+
+t115_0
+c118t116_0"Reshape
+J
+t97_0
+to_beta_3.0.weight
+to_beta_3.0.biast117_0"Gemm*
+transB 
+
+t117_0t118_0"Tanh
+
+t118_0
+c118t119_0"Reshape
+
+t113_0
+t51_0t120_0"Add
+f
+t120_0
+m_up3.0.weight
+m_up3.0.biast121_0"ConvTranspose*
+kernel_shape@@ *
+strides@@ 
+j
+t121_0
+m_up3.1.res.0.weight
+m_up3.1.res.0.biast122_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t122_0t123_0"Relu
+j
+t123_0
+m_up3.1.res.2.weight
+m_up3.1.res.2.biast124_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t116_0
+t124_0t125_0"Mul
+
+t125_0
+t119_0t126_0"Add
+
+t121_0
+t126_0t127_0"Add
+j
+t127_0
+m_up3.2.res.0.weight
+m_up3.2.res.0.biast128_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t128_0t129_0"Relu
+j
+t129_0
+m_up3.2.res.2.weight
+m_up3.2.res.2.biast130_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t116_0
+t130_0t131_0"Mul
+
+t131_0
+t119_0t132_0"Add
+
+t127_0
+t132_0t133_0"Add
+j
+t133_0
+m_up3.3.res.0.weight
+m_up3.3.res.0.biast134_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t134_0t135_0"Relu
+j
+t135_0
+m_up3.3.res.2.weight
+m_up3.3.res.2.biast136_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t116_0
+t136_0t137_0"Mul
+
+t137_0
+t119_0t138_0"Add
+
+t133_0
+t138_0t139_0"Add
+j
+t139_0
+m_up3.4.res.0.weight
+m_up3.4.res.0.biast140_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t140_0t141_0"Relu
+j
+t141_0
+m_up3.4.res.2.weight
+m_up3.4.res.2.biast142_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t116_0
+t142_0t143_0"Mul
+
+t143_0
+t119_0t144_0"Add
+
+t139_0
+t144_0t145_0"Add
+L
+t97_0
+to_gamma_2.0.weight
+to_gamma_2.0.biast146_0"Gemm*
+transB 
+
+t146_0t147_0"Sigmoid
+
+t147_0
+c118t148_0"Reshape
+J
+t97_0
+to_beta_2.0.weight
+to_beta_2.0.biast149_0"Gemm*
+transB 
+
+t149_0t150_0"Tanh
+
+t150_0
+c118t151_0"Reshape
+
+t145_0
+t34_0t152_0"Add
+f
+t152_0
+m_up2.0.weight
+m_up2.0.biast153_0"ConvTranspose*
+kernel_shape@@ *
+strides@@ 
+j
+t153_0
+m_up2.1.res.0.weight
+m_up2.1.res.0.biast154_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t154_0t155_0"Relu
+j
+t155_0
+m_up2.1.res.2.weight
+m_up2.1.res.2.biast156_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t148_0
+t156_0t157_0"Mul
+
+t157_0
+t151_0t158_0"Add
+
+t153_0
+t158_0t159_0"Add
+j
+t159_0
+m_up2.2.res.0.weight
+m_up2.2.res.0.biast160_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t160_0t161_0"Relu
+j
+t161_0
+m_up2.2.res.2.weight
+m_up2.2.res.2.biast162_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t148_0
+t162_0t163_0"Mul
+
+t163_0
+t151_0t164_0"Add
+
+t159_0
+t164_0t165_0"Add
+j
+t165_0
+m_up2.3.res.0.weight
+m_up2.3.res.0.biast166_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t166_0t167_0"Relu
+j
+t167_0
+m_up2.3.res.2.weight
+m_up2.3.res.2.biast168_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t148_0
+t168_0t169_0"Mul
+
+t169_0
+t151_0t170_0"Add
+
+t165_0
+t170_0t171_0"Add
+j
+t171_0
+m_up2.4.res.0.weight
+m_up2.4.res.0.biast172_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t172_0t173_0"Relu
+j
+t173_0
+m_up2.4.res.2.weight
+m_up2.4.res.2.biast174_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t148_0
+t174_0t175_0"Mul
+
+t175_0
+t151_0t176_0"Add
+
+t171_0
+t176_0t177_0"Add
+L
+t97_0
+to_gamma_1.0.weight
+to_gamma_1.0.biast178_0"Gemm*
+transB 
+
+t178_0t179_0"Sigmoid
+
+t179_0
+c118t180_0"Reshape
+J
+t97_0
+to_beta_1.0.weight
+to_beta_1.0.biast181_0"Gemm*
+transB 
+
+t181_0t182_0"Tanh
+
+t182_0
+c118t183_0"Reshape
+
+t177_0
+t17_0t184_0"Add
+f
+t184_0
+m_up1.0.weight
+m_up1.0.biast185_0"ConvTranspose*
+kernel_shape@@ *
+strides@@ 
+j
+t185_0
+m_up1.1.res.0.weight
+m_up1.1.res.0.biast186_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t186_0t187_0"Relu
+j
+t187_0
+m_up1.1.res.2.weight
+m_up1.1.res.2.biast188_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t180_0
+t188_0t189_0"Mul
+
+t189_0
+t183_0t190_0"Add
+
+t185_0
+t190_0t191_0"Add
+j
+t191_0
+m_up1.2.res.0.weight
+m_up1.2.res.0.biast192_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t192_0t193_0"Relu
+j
+t193_0
+m_up1.2.res.2.weight
+m_up1.2.res.2.biast194_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t180_0
+t194_0t195_0"Mul
+
+t195_0
+t183_0t196_0"Add
+
+t191_0
+t196_0t197_0"Add
+j
+t197_0
+m_up1.3.res.0.weight
+m_up1.3.res.0.biast198_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t198_0t199_0"Relu
+j
+t199_0
+m_up1.3.res.2.weight
+m_up1.3.res.2.biast200_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t180_0
+t200_0t201_0"Mul
+
+t201_0
+t183_0t202_0"Add
+
+t197_0
+t202_0t203_0"Add
+j
+t203_0
+m_up1.4.res.0.weight
+m_up1.4.res.0.biast204_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t204_0t205_0"Relu
+j
+t205_0
+m_up1.4.res.2.weight
+m_up1.4.res.2.biast206_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t180_0
+t206_0t207_0"Mul
+
+t207_0
+t183_0t208_0"Add
+
+t203_0
+t208_0t209_0"Add
+
+t209_0
+t0_0t210_0"Add
+\
+t210_0
+m_tail.weight
+m_tail.biast211_0"Conv*
+kernel_shape@@ *
+pads@@@@ 
+
+t211_0upscaled"Identityupscaler*Z@Bm_head.weightj
+locationfbcnn_color.pthj
+offset178304j
+length6912p*T@Bm_head.biasj
+locationfbcnn_color.pthj
+offset	287693440j
+length256p*d@@Bm_down1.0.res.0.weightj
+locationfbcnn_color.pthj
+offset30720j
+length147456p*]@Bm_down1.0.res.0.biasj
+locationfbcnn_color.pthj
+offset	287692672j
+length256p*e@@Bm_down1.0.res.2.weightj
+locationfbcnn_color.pthj
+offset332928j
+length147456p*]@Bm_down1.0.res.2.biasj
+locationfbcnn_color.pthj
+offset	287708032j
+length256p*e@@Bm_down1.1.res.0.weightj
+locationfbcnn_color.pthj
+offset185344j
+length147456p*]@Bm_down1.1.res.0.biasj
+locationfbcnn_color.pthj
+offset	287693056j
+length256p*e@@Bm_down1.1.res.2.weightj
+locationfbcnn_color.pthj
+offset480512j
+length147456p*]@Bm_down1.1.res.2.biasj
+locationfbcnn_color.pthj
+offset	287699200j
+length256p*e@@Bm_down1.2.res.0.weightj
+locationfbcnn_color.pthj
+offset628480j
+length147456p*Z@Bm_down1.2.res.0.biasj
+locationfbcnn_color.pthj
+offset628096j
+length256p*e@@Bm_down1.2.res.2.weightj
+locationfbcnn_color.pthj
+offset776448j
+length147456p*]@Bm_down1.2.res.2.biasj
+locationfbcnn_color.pthj
+offset	287693824j
+length256p*e@@Bm_down1.3.res.0.weightj
+locationfbcnn_color.pthj
+offset924032j
+length147456p*Z@Bm_down1.3.res.0.biasj
+locationfbcnn_color.pthj
+offset776064j
+length256p*f@@Bm_down1.3.res.2.weightj
+locationfbcnn_color.pthj
+offset1203456j
+length147456p*]@Bm_down1.3.res.2.biasj
+locationfbcnn_color.pthj
+offset	287694848j
+length256p*a€@Bm_down1.4.weightj
+locationfbcnn_color.pthj
+offset1072256j
+length131072p*X€Bm_down1.4.biasj
+locationfbcnn_color.pthj
+offset	287694208j
+length512p*h€€Bm_down2.0.res.0.weightj
+locationfbcnn_color.pthj
+offset1351040j
+length589824p*\€Bm_down2.0.res.0.biasj
+locationfbcnn_color.pthj
+offset1071616j
+length512p*h€€Bm_down2.0.res.2.weightj
+locationfbcnn_color.pthj
+offset1941632j
+length589824p*^€Bm_down2.0.res.2.biasj
+locationfbcnn_color.pthj
+offset	287719808j
+length512p*h€€Bm_down2.1.res.0.weightj
+locationfbcnn_color.pthj
+offset2531584j
+length589824p*\€Bm_down2.1.res.0.biasj
+locationfbcnn_color.pthj
+offset1940992j
+length512p*h€€Bm_down2.1.res.2.weightj
+locationfbcnn_color.pthj
+offset3122176j
+length589824p*^€Bm_down2.1.res.2.biasj
+locationfbcnn_color.pthj
+offset	287723392j
+length512p*h€€Bm_down2.2.res.0.weightj
+locationfbcnn_color.pthj
+offset3712128j
+length589824p*\€Bm_down2.2.res.0.biasj
+locationfbcnn_color.pthj
+offset3121536j
+length512p*h€€Bm_down2.2.res.2.weightj
+locationfbcnn_color.pthj
+offset4302720j
+length589824p*^€Bm_down2.2.res.2.biasj
+locationfbcnn_color.pthj
+offset	287699584j
+length512p*h€€Bm_down2.3.res.0.weightj
+locationfbcnn_color.pthj
+offset4892672j
+length589824p*\€Bm_down2.3.res.0.biasj
+locationfbcnn_color.pthj
+offset4302080j
+length512p*h€€Bm_down2.3.res.2.weightj
+locationfbcnn_color.pthj
+offset5483776j
+length589824p*^€Bm_down2.3.res.2.biasj
+locationfbcnn_color.pthj
+offset	287698560j
+length512p*b€€Bm_down2.4.weightj
+locationfbcnn_color.pthj
+offset6073728j
+length524288p*Y€Bm_down2.4.biasj
+locationfbcnn_color.pthj
+offset	287700224j
+length1024p*i€€Bm_down3.0.res.0.weightj
+locationfbcnn_color.pthj
+offset6598144j
+length2359296p*]€Bm_down3.0.res.0.biasj
+locationfbcnn_color.pthj
+offset5482624j
+length1024p*i€€Bm_down3.0.res.2.weightj
+locationfbcnn_color.pthj
+offset8958720j
+length2359296p*_€Bm_down3.0.res.2.biasj
+locationfbcnn_color.pthj
+offset	287740288j
+length1024p*j€€Bm_down3.1.res.0.weightj
+locationfbcnn_color.pthj
+offset11318144j
+length2359296p*]€Bm_down3.1.res.0.biasj
+locationfbcnn_color.pthj
+offset8957568j
+length1024p*j€€Bm_down3.1.res.2.weightj
+locationfbcnn_color.pthj
+offset13678720j
+length2359296p*_€Bm_down3.1.res.2.biasj
+locationfbcnn_color.pthj
+offset	287695232j
+length1024p*j€€Bm_down3.2.res.0.weightj
+locationfbcnn_color.pthj
+offset16038144j
+length2359296p*^€Bm_down3.2.res.0.biasj
+locationfbcnn_color.pthj
+offset13677568j
+length1024p*j€€Bm_down3.2.res.2.weightj
+locationfbcnn_color.pthj
+offset18398720j
+length2359296p*_€Bm_down3.2.res.2.biasj
+locationfbcnn_color.pthj
+offset	287736960j
+length1024p*j€€Bm_down3.3.res.0.weightj
+locationfbcnn_color.pthj
+offset20758144j
+length2359296p*^€Bm_down3.3.res.0.biasj
+locationfbcnn_color.pthj
+offset18397568j
+length1024p*j€€Bm_down3.3.res.2.weightj
+locationfbcnn_color.pthj
+offset23119744j
+length2359296p*_€Bm_down3.3.res.2.biasj
+locationfbcnn_color.pthj
+offset	287711744j
+length1024p*d€€Bm_down3.4.weightj
+locationfbcnn_color.pthj
+offset25479168j
+length2097152p*Y€Bm_down3.4.biasj
+locationfbcnn_color.pthj
+offset	287696384j
+length2048p*q€€Bm_body_encoder.0.res.0.weightj
+locationfbcnn_color.pthj
+offset27576448j
+length9437184p*e€Bm_body_encoder.0.res.0.biasj
+locationfbcnn_color.pthj
+offset23117568j
+length2048p*q€€Bm_body_encoder.0.res.2.weightj
+locationfbcnn_color.pthj
+offset37015936j
+length9437184p*f€Bm_body_encoder.0.res.2.biasj
+locationfbcnn_color.pthj
+offset	287734784j
+length2048p*q€€Bm_body_encoder.1.res.0.weightj
+locationfbcnn_color.pthj
+offset46453248j
+length9437184p*e€Bm_body_encoder.1.res.0.biasj
+locationfbcnn_color.pthj
+offset37013760j
+length2048p*q€€Bm_body_encoder.1.res.2.weightj
+locationfbcnn_color.pthj
+offset55892736j
+length9437184p*f€Bm_body_encoder.1.res.2.biasj
+locationfbcnn_color.pthj
+offset	287738112j
+length2048p*q€€Bm_body_encoder.2.res.0.weightj
+locationfbcnn_color.pthj
+offset65330048j
+length9437184p*e€Bm_body_encoder.2.res.0.biasj
+locationfbcnn_color.pthj
+offset55890560j
+length2048p*q€€Bm_body_encoder.2.res.2.weightj
+locationfbcnn_color.pthj
+offset74769536j
+length9437184p*f€Bm_body_encoder.2.res.2.biasj
+locationfbcnn_color.pthj
+offset	281640192j
+length2048p*q€€Bm_body_encoder.3.res.0.weightj
+locationfbcnn_color.pthj
+offset84206848j
+length9437184p*e€Bm_body_encoder.3.res.0.biasj
+locationfbcnn_color.pthj
+offset74767360j
+length2048p*q€€Bm_body_encoder.3.res.2.weightj
+locationfbcnn_color.pthj
+offset93646336j
+length9437184p*f€Bm_body_encoder.3.res.2.biasj
+locationfbcnn_color.pthj
+offset	287712896j
+length2048p*k€€Bqf_pred.0.res.0.weightj
+locationfbcnn_color.pthj
+offset	206135168j
+length9437184p*_€Bqf_pred.0.res.0.biasj
+locationfbcnn_color.pthj
+offset	205985408j
+length2048p*k€€Bqf_pred.0.res.2.weightj
+locationfbcnn_color.pthj
+offset	215574656j
+length9437184p*_€Bqf_pred.0.res.2.biasj
+locationfbcnn_color.pthj
+offset	287730432j
+length2048p*k€€Bqf_pred.1.res.0.weightj
+locationfbcnn_color.pthj
+offset	225011968j
+length9437184p*_€Bqf_pred.1.res.0.biasj
+locationfbcnn_color.pthj
+offset	215572480j
+length2048p*k€€Bqf_pred.1.res.2.weightj
+locationfbcnn_color.pthj
+offset	234451456j
+length9437184p*_€Bqf_pred.1.res.2.biasj
+locationfbcnn_color.pthj
+offset	287717248j
+length2048p*k€€Bqf_pred.2.res.0.weightj
+locationfbcnn_color.pthj
+offset	243888768j
+length9437184p*_€Bqf_pred.2.res.0.biasj
+locationfbcnn_color.pthj
+offset	234449280j
+length2048p*k€€Bqf_pred.2.res.2.weightj
+locationfbcnn_color.pthj
+offset	253328256j
+length9437184p*_€Bqf_pred.2.res.2.biasj
+locationfbcnn_color.pthj
+offset	287726720j
+length2048p*k€€Bqf_pred.3.res.0.weightj
+locationfbcnn_color.pthj
+offset	262765568j
+length9437184p*_€Bqf_pred.3.res.0.biasj
+locationfbcnn_color.pthj
+offset	253326080j
+length2048p*k€€Bqf_pred.3.res.2.weightj
+locationfbcnn_color.pthj
+offset	272202880j
+length9437184p*_€Bqf_pred.3.res.2.biasj
+locationfbcnn_color.pthj
+offset	287732608j
+length2048p*a€€Bqf_pred.6.weightj
+locationfbcnn_color.pthj
+offset	281642368j
+length1048576p*Y€Bqf_pred.6.biasj
+locationfbcnn_color.pthj
+offset	282691072j
+length2048p*a€€Bqf_pred.8.weightj
+locationfbcnn_color.pthj
+offset	282693248j
+length1048576p*Y€Bqf_pred.8.biasj
+locationfbcnn_color.pthj
+offset	283741952j
+length2048p*^€Bqf_pred.10.weightj
+locationfbcnn_color.pthj
+offset	283744128j
+length2048p*VBqf_pred.10.biasj
+locationfbcnn_color.pthj
+offset	283746304j
+length4p*^€Bqf_embed.0.weightj
+locationfbcnn_color.pthj
+offset	283746432j
+length2048p*Z€Bqf_embed.0.biasj
+locationfbcnn_color.pthj
+offset	283748608j
+length2048p*b€€Bqf_embed.2.weightj
+locationfbcnn_color.pthj
+offset	283750784j
+length1048576p*Z€Bqf_embed.2.biasj
+locationfbcnn_color.pthj
+offset	284799488j
+length2048p*b€€Bqf_embed.4.weightj
+locationfbcnn_color.pthj
+offset	284801664j
+length1048576p*Z€Bqf_embed.4.biasj
+locationfbcnn_color.pthj
+offset	285850368j
+length2048p*r€€Bm_body_decoder.0.res.0.weightj
+locationfbcnn_color.pthj
+offset	103083648j
+length9437184p*e€Bm_body_decoder.0.res.0.biasj
+locationfbcnn_color.pthj
+offset93644160j
+length2048p*r€€Bm_body_decoder.0.res.2.weightj
+locationfbcnn_color.pthj
+offset	112523136j
+length9437184p*f€Bm_body_decoder.0.res.2.biasj
+locationfbcnn_color.pthj
+offset	287715072j
+length2048p*r€€Bm_body_decoder.1.res.0.weightj
+locationfbcnn_color.pthj
+offset	121960448j
+length9437184p*f€Bm_body_decoder.1.res.0.biasj
+locationfbcnn_color.pthj
+offset	112520960j
+length2048p*r€€Bm_body_decoder.1.res.2.weightj
+locationfbcnn_color.pthj
+offset	131399936j
+length9437184p*f€Bm_body_decoder.1.res.2.biasj
+locationfbcnn_color.pthj
+offset	287701376j
+length2048p*r€€Bm_body_decoder.2.res.0.weightj
+locationfbcnn_color.pthj
+offset	140837248j
+length9437184p*f€Bm_body_decoder.2.res.0.biasj
+locationfbcnn_color.pthj
+offset	131397760j
+length2048p*r€€Bm_body_decoder.2.res.2.weightj
+locationfbcnn_color.pthj
+offset	150276736j
+length9437184p*f€Bm_body_decoder.2.res.2.biasj
+locationfbcnn_color.pthj
+offset	287703552j
+length2048p*r€€Bm_body_decoder.3.res.0.weightj
+locationfbcnn_color.pthj
+offset	159714048j
+length9437184p*f€Bm_body_decoder.3.res.0.biasj
+locationfbcnn_color.pthj
+offset	150274560j
+length2048p*r€€Bm_body_decoder.3.res.2.weightj
+locationfbcnn_color.pthj
+offset	169152512j
+length9437184p*f€Bm_body_decoder.3.res.2.biasj
+locationfbcnn_color.pthj
+offset	287708416j
+length2048p*c€€Bto_gamma_3.0.weightj
+locationfbcnn_color.pthj
+offset	285852544j
+length524288p*\€Bto_gamma_3.0.biasj
+locationfbcnn_color.pthj
+offset	286376960j
+length1024p*,Bc118J        ÿÿÿÿÿÿÿÿ              *b€€Bto_beta_3.0.weightj
+locationfbcnn_color.pthj
+offset	286378112j
+length524288p*[€Bto_beta_3.0.biasj
+locationfbcnn_color.pthj
+offset	286902528j
+length1024p*c€€Bm_up3.0.weightj
+locationfbcnn_color.pthj
+offset	178589824j
+length2097152p*W€Bm_up3.0.biasj
+locationfbcnn_color.pthj
+offset	287710592j
+length1024p*i€€Bm_up3.1.res.0.weightj
+locationfbcnn_color.pthj
+offset	180687104j
+length2359296p*]€Bm_up3.1.res.0.biasj
+locationfbcnn_color.pthj
+offset	169151360j
+length1024p*i€€Bm_up3.1.res.2.weightj
+locationfbcnn_color.pthj
+offset	183047680j
+length2359296p*]€Bm_up3.1.res.2.biasj
+locationfbcnn_color.pthj
+offset	287721088j
+length1024p*i€€Bm_up3.2.res.0.weightj
+locationfbcnn_color.pthj
+offset	185407104j
+length2359296p*]€Bm_up3.2.res.0.biasj
+locationfbcnn_color.pthj
+offset	183046528j
+length1024p*i€€Bm_up3.2.res.2.weightj
+locationfbcnn_color.pthj
+offset	187767680j
+length2359296p*]€Bm_up3.2.res.2.biasj
+locationfbcnn_color.pthj
+offset	287722240j
+length1024p*i€€Bm_up3.3.res.0.weightj
+locationfbcnn_color.pthj
+offset	190127104j
+length2359296p*]€Bm_up3.3.res.0.biasj
+locationfbcnn_color.pthj
+offset	187766528j
+length1024p*i€€Bm_up3.3.res.2.weightj
+locationfbcnn_color.pthj
+offset	192487680j
+length2359296p*]€Bm_up3.3.res.2.biasj
+locationfbcnn_color.pthj
+offset	287705728j
+length1024p*i€€Bm_up3.4.res.0.weightj
+locationfbcnn_color.pthj
+offset	194847104j
+length2359296p*]€Bm_up3.4.res.0.biasj
+locationfbcnn_color.pthj
+offset	192486528j
+length1024p*i€€Bm_up3.4.res.2.weightj
+locationfbcnn_color.pthj
+offset	197207168j
+length2359296p*]€Bm_up3.4.res.2.biasj
+locationfbcnn_color.pthj
+offset	287706880j
+length1024p*c€€Bto_gamma_2.0.weightj
+locationfbcnn_color.pthj
+offset	286903680j
+length262144p*[€Bto_gamma_2.0.biasj
+locationfbcnn_color.pthj
+offset	287165952j
+length512p*b€€Bto_beta_2.0.weightj
+locationfbcnn_color.pthj
+offset	287166592j
+length262144p*Z€Bto_beta_2.0.biasj
+locationfbcnn_color.pthj
+offset	287428864j
+length512p*b€€Bm_up2.0.weightj
+locationfbcnn_color.pthj
+offset	199566592j
+length524288p*V€Bm_up2.0.biasj
+locationfbcnn_color.pthj
+offset	287720448j
+length512p*h€€Bm_up2.1.res.0.weightj
+locationfbcnn_color.pthj
+offset	200091008j
+length589824p*\€Bm_up2.1.res.0.biasj
+locationfbcnn_color.pthj
+offset	197206528j
+length512p*h€€Bm_up2.1.res.2.weightj
+locationfbcnn_color.pthj
+offset	200681600j
+length589824p*\€Bm_up2.1.res.2.biasj
+locationfbcnn_color.pthj
+offset	287725056j
+length512p*h€€Bm_up2.2.res.0.weightj
+locationfbcnn_color.pthj
+offset	201861504j
+length589824p*\€Bm_up2.2.res.0.biasj
+locationfbcnn_color.pthj
+offset	200680960j
+length512p*h€€Bm_up2.2.res.2.weightj
+locationfbcnn_color.pthj
+offset	202452096j
+length589824p*\€Bm_up2.2.res.2.biasj
+locationfbcnn_color.pthj
+offset	287724416j
+length512p*h€€Bm_up2.3.res.0.weightj
+locationfbcnn_color.pthj
+offset	201271552j
+length589824p*\€Bm_up2.3.res.0.biasj
+locationfbcnn_color.pthj
+offset	202451456j
+length512p*h€€Bm_up2.3.res.2.weightj
+locationfbcnn_color.pthj
+offset	203632640j
+length589824p*\€Bm_up2.3.res.2.biasj
+locationfbcnn_color.pthj
+offset	287725696j
+length512p*h€€Bm_up2.4.res.0.weightj
+locationfbcnn_color.pthj
+offset	203042688j
+length589824p*\€Bm_up2.4.res.0.biasj
+locationfbcnn_color.pthj
+offset	203042048j
+length512p*h€€Bm_up2.4.res.2.weightj
+locationfbcnn_color.pthj
+offset	204222976j
+length589824p*\€Bm_up2.4.res.2.biasj
+locationfbcnn_color.pthj
+offset	287729280j
+length512p*b@€Bto_gamma_1.0.weightj
+locationfbcnn_color.pthj
+offset	287429504j
+length131072p*Z@Bto_gamma_1.0.biasj
+locationfbcnn_color.pthj
+offset	287560704j
+length256p*a@€Bto_beta_1.0.weightj
+locationfbcnn_color.pthj
+offset	287561088j
+length131072p*Y@Bto_beta_1.0.biasj
+locationfbcnn_color.pthj
+offset	287692288j
+length256p*a€@Bm_up1.0.weightj
+locationfbcnn_color.pthj
+offset	204812928j
+length131072p*U@Bm_up1.0.biasj
+locationfbcnn_color.pthj
+offset	287729920j
+length256p*f@@Bm_up1.1.res.0.weightj
+locationfbcnn_color.pthj
+offset	204944128j
+length147456p*[@Bm_up1.1.res.0.biasj
+locationfbcnn_color.pthj
+offset	204222592j
+length256p*f@@Bm_up1.1.res.2.weightj
+locationfbcnn_color.pthj
+offset	205239680j
+length147456p*[@Bm_up1.1.res.2.biasj
+locationfbcnn_color.pthj
+offset	287726336j
+length256p*f@@Bm_up1.2.res.0.weightj
+locationfbcnn_color.pthj
+offset	205092096j
+length147456p*[@Bm_up1.2.res.0.biasj
+locationfbcnn_color.pthj
+offset	205091712j
+length256p*f@@Bm_up1.2.res.2.weightj
+locationfbcnn_color.pthj
+offset	205387648j
+length147456p*[@Bm_up1.2.res.2.biasj
+locationfbcnn_color.pthj
+offset	287728896j
+length256p*f@@Bm_up1.3.res.0.weightj
+locationfbcnn_color.pthj
+offset	205535232j
+length147456p*[@Bm_up1.3.res.0.biasj
+locationfbcnn_color.pthj
+offset	205387264j
+length256p*f@@Bm_up1.3.res.2.weightj
+locationfbcnn_color.pthj
+offset	205683200j
+length147456p*[@Bm_up1.3.res.2.biasj
+locationfbcnn_color.pthj
+offset	287724032j
+length256p*f@@Bm_up1.4.res.0.weightj
+locationfbcnn_color.pthj
+offset	205837824j
+length147456p*[@Bm_up1.4.res.0.biasj
+locationfbcnn_color.pthj
+offset	205682816j
+length256p*f@@Bm_up1.4.res.2.weightj
+locationfbcnn_color.pthj
+offset	205987584j
+length147456p*[@Bm_up1.4.res.2.biasj
+locationfbcnn_color.pthj
+offset	287719424j
+length256p*]@Bm_tail.weightj
+locationfbcnn_color.pthj
+offset	205830784j
+length6912p*SBm_tail.biasj
+locationfbcnn_color.pthj
+offset	287730304j
+length12pZ*
+image!
+
+
+
+height
+widthb5
+upscaled)
+'#
+
+
+
+out_height
+	out_widthB
+ 

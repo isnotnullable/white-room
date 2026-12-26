@@ -1762,6 +1762,7 @@ static void menus(App *a) {
         if (ImGui::MenuItem("Zoom in", KEY_CTRL "++")) zoom_centre(a, 1.25);
         if (ImGui::MenuItem("Zoom out", KEY_CTRL "+-")) zoom_centre(a, 0.8);
         colour_ui_view_items();
+        ed_view_items(a->ed);
         if (a->touch_ui) { /* there is no room for a Help menu */
             ImGui::MenuItem("Draw with fingers", NULL, &a->fingers.draw);
             if (ImGui::MenuItem("Gestures and version")) a->want_popup = POPUP_ABOUT;
@@ -2446,7 +2447,9 @@ static void desk_layout(App *a) {
         ImVec2(rw - side_pad - SDL_max(side_pad, ImGui::GetStyle().ScrollbarSize + side_pad * 0.4f), 0));
     if (ImGui::Begin("side", NULL, PANEL)) {
         ImGui::BeginDisabled(ie_doc_in_stroke(a->doc) || a->dialog != DIALOG_NONE);
-        colour_and_brush(a);
+        /* An adjustment's settings come first, so that they are in sight. */
+        ed_properties(a->ed);
+        if (!ed_adjusting(a->ed) || ImGui::CollapsingHeader("Colour and tool settings")) colour_and_brush(a);
         ImGui::SeparatorText("Layers");
         layer_panel(a);
         ImGui::EndDisabled();
@@ -2574,7 +2577,10 @@ static void phone_sheet(App *a) {
         ImGui::EndGroup();
         a->sheet_hold = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
         break;
-    default: layer_panel(a); break;
+    default:
+        ed_properties(a->ed);
+        layer_panel(a);
+        break;
     }
     ImGui::EndDisabled();
     ImGui::EndChild();
@@ -3077,6 +3083,7 @@ int main(int argc, char **argv) {
     const char *driver = NULL;
     static App app;
     int phone_w = 0, phone_h = 0; /* a window that looks like a phone, for trying that layout */
+    bool aside = false;           /* --other-monitor: for timing runs that should not be in the way */
     for (int i = 1; i < argc; i++) {
         if (!SDL_strcmp(argv[i], "--renderer") && i + 1 < argc)
             driver = argv[++i];
@@ -3086,6 +3093,8 @@ int main(int argc, char **argv) {
             paint_to = argv[++i];
         else if (!SDL_strcmp(argv[i], "--shader-time") && i + 1 < argc)
             shader_to = argv[++i];
+        else if (!SDL_strcmp(argv[i], "--other-monitor"))
+            aside = true;
         else if (!SDL_strcmp(argv[i], "--phone") && i + 2 < argc) {
             phone_w = SDL_atoi(argv[i + 1]);
             phone_h = SDL_atoi(argv[i + 2]);
@@ -3219,6 +3228,19 @@ int main(int argc, char **argv) {
     }
     update_title(a);
     startup_step("interface");
+    if (aside) {
+        /* A monitor other than the main one, and without taking the keyboard. */
+        int n = 0;
+        SDL_DisplayID *ids = SDL_GetDisplays(&n);
+        for (int i = 0; ids && i < n; i++) {
+            if (ids[i] == SDL_GetPrimaryDisplay()) continue;
+            SDL_SetWindowPosition(a->win, SDL_WINDOWPOS_CENTERED_DISPLAY(ids[i]),
+                                  SDL_WINDOWPOS_CENTERED_DISPLAY(ids[i]));
+            SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");
+            break;
+        }
+        SDL_free(ids);
+    }
     SDL_ShowWindow(a->win);
     startup_step("show window");
     SDL_AddEventWatch(while_resizing, a);
@@ -3254,7 +3276,10 @@ int main(int argc, char **argv) {
     int frames = 5; /* frames to draw before sleeping */
     while (a->running) {
         SDL_Event e;
-        bool got = frames > 0 ? SDL_PollEvent(&e) : SDL_WaitEventTimeout(&e, ed_animated(a->ed) ? 120 : 500);
+        bool got = frames > 0 ? SDL_PollEvent(&e)
+                              : SDL_WaitEventTimeout(&e, ed_counting(a->ed)   ? 16
+                                                         : ed_animated(a->ed) ? 120
+                                                                              : 500);
         for (; a->running && got; got = a->running && SDL_PollEvent(&e)) {
             if (e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) apply_scale(a);
             handle_event(a, &e);

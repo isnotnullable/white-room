@@ -350,7 +350,10 @@ static int whole_core(int w, int h) { return maxi(w, h); }
 
 static bool upscale(runner *k, ie_run_output *out) {
     const ie_image *in = &k->r->input;
-    const int w = in->w, h = in->h, want = k->r->scale, native = k->m->native_scale > 0 ? k->m->native_scale : want;
+    /* Repairing is upscaling by one: the same size, in the same overlapping parts. */
+    const ie_task task = k->r->task;
+    const int w = in->w, h = in->h, want = task == IE_TASK_UPSCALE ? k->r->scale : 1,
+              native = task == IE_TASK_UPSCALE && k->m->native_scale > 0 ? k->m->native_scale : want;
     const bool wrap = k->r->wrap;
     ie_image flat = { 0, 0, NULL }, big = { 0, 0, NULL };
     outputs o;
@@ -359,7 +362,7 @@ static bool upscale(runner *k, ie_run_output *out) {
     bool ok = ie_image_copy(&flat, in) && ie_image_fill_holes(&flat, NULL);
     if (!ok) no_memory(k);
     if (ok && in_one_piece(k->m, w, h, wrap)) {
-        if ((ok = invoke(k, IE_TASK_UPSCALE, &flat, NULL, wrap, native, &o))) {
+        if ((ok = invoke(k, task, &flat, NULL, wrap, native, &o))) {
             big = o.im[0];
             memset(&o.im[0], 0, sizeof o.im[0]);
             outputs_free(&o);
@@ -383,7 +386,7 @@ static bool upscale(runner *k, ie_run_output *out) {
                     no_memory(k);
                     break;
                 }
-                ok = invoke(k, IE_TASK_UPSCALE, &tile, NULL, false, native, &o);
+                ok = invoke(k, task, &tile, NULL, false, native, &o);
                 ie_image_free(&tile);
                 if (!ok) break;
                 if (!(ok = ie_image_resize(&part, &o.im[0], (x1 - x0) * native, (y1 - y0) * native, false)))
@@ -416,7 +419,7 @@ static bool upscale(runner *k, ie_run_output *out) {
         } else
             no_memory(k);
     }
-    out->name = "Upscaled";
+    out->name = task == IE_TASK_UPSCALE ? "Upscaled" : "Repaired photo";
     ie_image_free(&flat);
     ie_image_free(&big);
     return ok;
@@ -487,9 +490,10 @@ static bool whole(runner *k, ie_run_result *res) {
             t->name = "Cutout";
             break;
         case IE_TASK_SEAMLESS: t->name = "Seamless texture"; break;
+        case IE_TASK_COLOURISE: t->name = "Colourised"; break;
         default: t->name = "Restyled image"; break;
         }
-        if (r->task == IE_TASK_FILTER) /* what was transparent stays so */
+        if (r->task == IE_TASK_FILTER || r->task == IE_TASK_COLOURISE) /* what was transparent stays so */
             for (size_t p = 0; p < n; p++)
                 if (in->px[p * 4 + 3] < t->image.px[p * 4 + 3]) t->image.px[p * 4 + 3] = in->px[p * 4 + 3];
         if (r->task != IE_TASK_PBR_MAPS) break; /* one picture is enough */
@@ -566,10 +570,12 @@ bool ie_run_make_plan(const ie_provider *p, void *session, const ie_model_info *
         one.w = v.sw;
         one.h = v.sh;
         if (!(m->task_mask & (uint32_t)task)) task = IE_TASK_INPAINT;
-    } else if (task == IE_TASK_UPSCALE) {
-        scale = m->native_scale > 0 ? m->native_scale : r->scale;
-        plan->out_w = w * r->scale;
-        plan->out_h = h * r->scale;
+    } else if (task == IE_TASK_UPSCALE || task == IE_TASK_RESTORE) {
+        if (task == IE_TASK_UPSCALE) {
+            scale = m->native_scale > 0 ? m->native_scale : r->scale;
+            plan->out_w = w * r->scale;
+            plan->out_h = h * r->scale;
+        }
         if (!in_one_piece(m, w, h, r->wrap)) {
             const int core = m->max_input_size > 0 ? tile_core(m) : whole_core(w, h);
             plan->calls = tiles_along(w, core) * tiles_along(h, core);
@@ -613,7 +619,7 @@ bool ie_run_job(const ie_provider *p, void *session, const ie_model_info *m, con
         ok = inpaint(&k, r->task, &r->input, r->mask, r->wrap, &res->out[0]);
     } else if (r->task == IE_TASK_SEAMLESS && !(m->task_mask & IE_TASK_SEAMLESS)) {
         ok = seamless(&k, &res->out[0]);
-    } else if (r->task == IE_TASK_UPSCALE) {
+    } else if (r->task == IE_TASK_UPSCALE || r->task == IE_TASK_RESTORE) {
         ok = upscale(&k, &res->out[0]);
     } else {
         res->count = 0;

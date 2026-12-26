@@ -376,7 +376,16 @@ static double desc_num(const rd *r, const char *key8, double def) {
 
 static void read_adjust(record *l, const char *key, rd b) {
     ie_adjust a;
-    if (!memcmp(key, "nvrt", 4))
+    if (!memcmp(key, "wrAd", 4)) {
+        memset(&a, 0, sizeof a);
+        a.type = (int32_t)u32(&b);
+        a.npts = (int32_t)u32(&b);
+        for (int i = 0; i < IE_ADJUST_VALUES + IE_CURVE_MAX; i++) {
+            const uint32_t u = u32(&b);
+            memcpy(i < IE_ADJUST_VALUES ? &a.v[i] : &a.px[i - IE_ADJUST_VALUES], &u, 4);
+        }
+        if (b.bad || a.type <= IE_ADJUST_POSTERIZE || a.type >= IE_ADJUST_COUNT) return;
+    } else if (!memcmp(key, "nvrt", 4))
         a = ie_adjust_default(IE_ADJUST_INVERT);
     else if (!memcmp(key, "post", 4)) {
         a = ie_adjust_default(IE_ADJUST_POSTERIZE);
@@ -491,7 +500,7 @@ static void read_blocks(record *l, const head *f, rd *r) {
             l->fill = (int)u8(&b);
         else if (!strcmp(key, "clbl"))
             l->apart = left_of(&b) && u8(&b) == 0;
-        else if (is_key(key, "nvrtpostthrslevlcurvhue2britCgEd"))
+        else if (is_key(key, "nvrtpostthrslevlcurvhue2britCgEdwrAd"))
             read_adjust(l, key, b);
         else if (is_key(key, "blncmixrphflvibAblwhgrdmselcexpAclrLGdFlPtFl"))
             l->missing = true;
@@ -1156,6 +1165,22 @@ static bool write_adjust(ie_buf *rec, const ie_adjust *in) {
     memset(&b, 0, sizeof b);
     const char *key = "curv";
     bool same = true;
+    if (a.type > IE_ADJUST_POSTERIZE) {
+        /* Our own block, which other programs skip: PSD's forms of these mean
+         * other maths. White Room reads the settings back as they were. */
+        w32(&b, (uint32_t)a.type);
+        w32(&b, (uint32_t)a.npts);
+        for (int i = 0; i < IE_ADJUST_VALUES + IE_CURVE_MAX; i++) {
+            const float v = i < IE_ADJUST_VALUES ? a.v[i] : a.px[i - IE_ADJUST_VALUES];
+            uint32_t u;
+            memcpy(&u, &v, 4);
+            w32(&b, u);
+        }
+        block(rec, "wrAd", &b);
+        if (b.failed) rec->failed = true;
+        ie_buf_free(&b);
+        return false;
+    }
     switch (a.type) {
     case IE_ADJUST_INVERT: key = "nvrt"; break;
     case IE_ADJUST_POSTERIZE:

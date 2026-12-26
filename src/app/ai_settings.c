@@ -19,7 +19,7 @@ const ai_task_info AI_TASK[AI_TASKS] = {
     { IE_TASK_SEAMLESS, "seamless", "Make seamless",
       "Turns the picture into a texture that repeats without visible edges." },
     { IE_TASK_PBR_MAPS, "pbr", "Texture maps (PBR)",
-      "Makes height, normal, roughness, metallic and occlusion maps. Each goes into its own texture channel." },
+      "Makes height, normal, roughness and other maps of a surface, each into its own texture channel." },
     { IE_TASK_BG_REMOVE, "cutout", "Remove background",
       "Adds a layer with only the main subject and hides the others." },
     { IE_TASK_DEPTH, "depth", "Depth map", "Estimates how near everything is: white is near, black is far." },
@@ -27,6 +27,10 @@ const ai_task_info AI_TASK[AI_TASKS] = {
       "Makes a picture or texture from a description, as a new layer." },
     { IE_TASK_FILTER, "restyle", "Change with text",
       "Changes the picture as described. With a mask, only the part under it." },
+    { IE_TASK_RESTORE, "restore", "Repair photo",
+      "Removes noise, JPEG blocks or motion blur, as a new layer. The model you choose says which of these." },
+    { IE_TASK_COLOURISE, "colourise", "Colourise",
+      "Gives a black and white photo colour, as a new layer. The colours are a guess." },
 };
 
 const ai_template AI_TEMPLATE[AI_TEMPLATES] = {
@@ -301,6 +305,9 @@ int ai_catalog(const ai_settings *s, ai_download *out, int max) {
                   { "background_removal", IE_TASK_BG_REMOVE },
                   { "depth", IE_TASK_DEPTH },
                   { "edit", IE_TASK_FILTER },
+                  { "restore", IE_TASK_RESTORE },
+                  { "pbr", IE_TASK_PBR_MAPS },
+                  { "colourise", IE_TASK_COLOURISE },
 #if !defined(IE_MOBILE) /* too large for a phone */
                   { "text_to_image", IE_TASK_TEXT_TO_IMAGE }
 #endif

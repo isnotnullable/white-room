@@ -55,6 +55,7 @@ add_library(ie_core STATIC
   src/core/infinite_edit.c
   src/core/infinite_io.c
   src/core/adjust.c
+  src/core/histogram.c
   src/core/compose.c
   src/core/geometry.c
   src/core/warp.c
