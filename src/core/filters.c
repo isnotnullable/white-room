@@ -12,6 +12,9 @@
  *
  * All of this belongs to one document and its thread; the rendering of tiles is
  * shared out to other threads. */
+#ifndef _WIN32
+#  define _POSIX_C_SOURCE 200809L /* clock_gettime; Android before API 29 has no timespec_get */
+#endif
 #include "ie/ie_platform.h"
 #include "effects.h"
 #include "infinite.h"
@@ -71,7 +74,7 @@ static double now_ms(void) {
     return (double)at.QuadPart * 1000.0 / (double)rate.QuadPart;
 #else
     struct timespec t;
-    timespec_get(&t, TIME_UTC);
+    clock_gettime(CLOCK_MONOTONIC, &t);
     return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
 #endif
 }
