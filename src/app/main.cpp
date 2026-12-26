@@ -542,6 +542,7 @@ static void canvas_press(App *a, const SDL_MouseButtonEvent *b, float pressure) 
         return;
     }
     if (b->button != SDL_BUTTON_LEFT || a->panning) return;
+    if (ed_wants_clicks()) { ed_press(a->ed, b->x, b->y, SDL_GetModState(), pressure); return; }
     if (a->tool == TOOL_PICKER || (edit_tool(a->tool) != ED_CLONE && (SDL_GetModState() & SDL_KMOD_ALT))) {
         a->picking = true;
         pick_at(a, b->x, b->y);
@@ -601,7 +602,12 @@ static void make_infinite(App *a) {
     set_status(a, "Infinite canvas: scroll to zoom without limit");
 }
 
-static void undo(App *a) { a->rename = -1; ed_abort(a->ed); if (!ie_doc_undo(a->doc)) set_status(a, "Nothing to undo"); }
+static void undo(App *a) {
+    a->rename = -1;
+    const bool trying = ed_wants_clicks();           /* a filter that is not applied yet: only drop that */
+    ed_abort(a->ed);
+    if (!trying && !ie_doc_undo(a->doc)) set_status(a, "Nothing to undo");
+}
 static void redo(App *a) { a->rename = -1; ed_abort(a->ed); if (!ie_doc_redo(a->doc)) set_status(a, "Nothing to redo"); }
 
 static void merge_down(App *a, int i) {
@@ -720,7 +726,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
         a->mx = e->button.x; a->my = e->button.y;
-        if (in_canvas(a, e->button.x, e->button.y) && !ai_ui_covers(e->button.x, e->button.y) && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE)
+        if (in_canvas(a, e->button.x, e->button.y) && !ai_ui_covers(e->button.x, e->button.y) && !ed_covers(e->button.x, e->button.y) && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE)
             canvas_press(a, &e->button, e->button.which == SDL_PEN_MOUSEID ? a->pen_pressure : 1.0f);
         break;
     case SDL_EVENT_MOUSE_MOTION: {
@@ -749,7 +755,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         if (e->button.button == SDL_BUTTON_LEFT || e->button.button == SDL_BUTTON_MIDDLE) a->panning = false;
         break;
     case SDL_EVENT_MOUSE_WHEEL:
-        if (in_canvas(a, e->wheel.mouse_x, e->wheel.mouse_y) && !ai_ui_covers(e->wheel.mouse_x, e->wheel.mouse_y) && !a->popup_open && !ie_doc_in_stroke(a->doc) && !ed_dragging(a->ed)) {
+        if (in_canvas(a, e->wheel.mouse_x, e->wheel.mouse_y) && !ai_ui_covers(e->wheel.mouse_x, e->wheel.mouse_y) && !ed_covers(e->wheel.mouse_x, e->wheel.mouse_y) && !a->popup_open && !ie_doc_in_stroke(a->doc) && !ed_dragging(a->ed)) {
             const float k = density(a);
             canvas_zoom_by(a->view, a->doc, SDL_pow(1.2, (double)e->wheel.y),
                             e->wheel.mouse_x * k, e->wheel.mouse_y * k);
@@ -827,6 +833,7 @@ static void menu_bar(App *a) {
         ImGui::EndMenu();
     }
     ImGui::BeginDisabled(!idle);
+    ed_filter_menu(a->ed);
     ed_select_menu(a->ed);
     ImGui::EndDisabled();
     ai_ui_menu(a->doc);
@@ -1218,10 +1225,10 @@ static void popups(App *a) {
             { "R  O  L  W", "Select: rectangle, ellipse, lasso, wand" }, { "V  T  C", "Move, transform, crop" },
             { "D  S  X  K", "Gradient, clone, text, AI mask" }, { "Shift, " KEY_CTRL, "Add to, subtract from the selection" },
             { KEY_CTRL "+A, D, Shift+I", "Select all, none, invert" }, { KEY_CTRL "+C, X, V", "Copy, cut, paste as layer" },
-            { KEY_CTRL "+J, " KEY_CTRL "+G", "Copy to new layer, group" }, { KEY_CTRL "+Alt+G", "Clip to layer below, or release" }, { "Enter, Esc", "Apply or drop a transform or crop" }, { "[  and  ]", "Brush size" },
+            { KEY_CTRL "+J, " KEY_CTRL "+G", "Copy to new layer, group" }, { KEY_CTRL "+Alt+G", "Clip to layer below, or release" }, { "Enter, Esc", "Apply or drop a transform, crop or filter" }, { "[  and  ]", "Brush size" },
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
             { "Space+drag", "Move the view (also middle-mouse drag)" }, { KEY_CTRL "+0, " KEY_CTRL "+1", "Fit, actual size" },
-            { KEY_CTRL "+Z, " KEY_CTRL "+Y", "Undo, redo" }, { KEY_CTRL "+P", "Print" }, { KEY_CTRL "+,", "Settings" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
+            { KEY_CTRL "+Z, " KEY_CTRL "+Y", "Undo, redo" }, { KEY_CTRL "+P", "Print" }, { KEY_CTRL "+,", "Settings" }, { KEY_CTRL "+F", "Repeat the last filter" }, { "F6", "Material and shader workspace" }, { "Esc in a stroke", "Cancel the stroke" } };
         for (int i = 0; i < (int)SDL_arraysize(KEYS); i++) {
             ImGui::TextUnformatted(KEYS[i][0]);
             ImGui::SameLine(em * 11.0f);

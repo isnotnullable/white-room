@@ -60,6 +60,10 @@ void    ed_edit_menu(Editor *e);          /* items for the Edit menu */
 void    ed_layer_menu(Editor *e);         /* items for the Layer menu */
 void    ed_image_menu(Editor *e);         /* items for the Image menu */
 void    ed_select_menu(Editor *e);        /* the Select menu */
+void    ed_filter_menu(Editor *e);        /* the Filters menu */
+/* The window of a filter covers this point, or all clicks belong to a filter. */
+bool    ed_covers(float x, float y);
+bool    ed_wants_clicks(void);
 void    ed_options(Editor *e);            /* the active tool's settings */
 void    ed_layer_panel(Editor *e);        /* adjustment settings and buttons above the layer list */
 /* Before and after a row of the layer list. */

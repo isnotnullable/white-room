@@ -35,6 +35,8 @@ add_library(ie_core STATIC
   src/core/composite.c
   src/core/coords.c
   src/core/doc.c
+  src/core/effects.c
+  src/core/effects_doc.c
   src/core/paint.c
   src/core/infinite.c
   src/core/infinite_edit.c
@@ -144,8 +146,12 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_wheel_tests PRIVATE ie_core)
   target_compile_options(ie_wheel_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME colour_wheel COMMAND ie_wheel_tests)
+  add_executable(ie_effect_tests tests/test_effects.c)
+  target_link_libraries(ie_effect_tests PRIVATE ie_core)
+  target_compile_options(ie_effect_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME filters COMMAND ie_effect_tests)
   if(MINGW)                                # the SVG reader is C++
-    foreach(t ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_format_tests ie_print_tests ie_wheel_tests ie_ai_tests)
+    foreach(t ie_effect_tests ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_format_tests ie_print_tests ie_wheel_tests ie_ai_tests)
       target_link_options(${t} PRIVATE -static)
     endforeach()
   endif()
@@ -217,7 +223,7 @@ if(IE_BUILD_APP)
 
     add_executable(whiteroom WIN32 src/app/main.cpp src/app/files.c src/app/clipboard.c src/app/canvas.c src/app/gfx.c
       src/app/colour_panel.cpp src/app/theme.cpp src/app/titlebar.cpp
-      src/app/edit_tools.cpp src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
+      src/app/edit_tools.cpp src/app/effects_ui.cpp src/app/effect_job.c src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
       src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c
       src/app/settings.c src/app/settings_ui.cpp src/app/autosave.c)

@@ -2,6 +2,7 @@
 #include "ie/ie_tile.h"
 #include "ie/ie_undo.h"
 #include "ie/ie_composite.h"
+#include "ie/ie_material.h"
 #include "ie/ie_coords.h"
 #include "ie/ie_plugin_api.h"
 #include "ie/ie_platform.h"
@@ -250,6 +251,33 @@ static void test_plugin(const char *path) {
     ie_dynlib_close(lib);
 }
 
+static void test_16bit(void) {
+    const float *lin = ie_srgb16_to_linear_table();
+    int bad = 0, off = 0, back = 0;
+    for (int i = 0; i < 65536; i++) {
+        bad += ie_linear_to_srgb16(lin[i]) != i;
+        off += ie_to8((uint16_t)i) != (uint8_t)((i + 128) / 257);
+    }
+    for (int i = 0; i < 256; i++) back += ie_to8(ie_to16((uint8_t)i)) != i;
+    CHECK(bad == 0);
+    CHECK(off == 0);
+    CHECK(back == 0);
+    CHECK(ie_linear_to_srgb16(-1.0f) == 0 && ie_linear_to_srgb16(2.0f) == 65535);
+    /* Loading and storing gives the same pixel back, whatever its alpha. */
+    for (int ch = 0; ch < 2; ch++) {
+        int wrong = 0;
+        for (unsigned i = 0; i < 65536; i++) {
+            const uint16_t p[4] = { (uint16_t)i, (uint16_t)(i * 7919), (uint16_t)(65535 - i), (uint16_t)(i * 31 | 1) };
+            uint16_t q[4];
+            float f[4];
+            ie_channel_load((ie_channel)ch, IE_FMT_RGBA16, f, p, 1);
+            ie_channel_store((ie_channel)ch, IE_FMT_RGBA16, q, f, 1);
+            wrong += memcmp(p, q, 8) != 0;
+        }
+        CHECK(wrong == 0);
+    }
+}
+
 int main(int argc, char **argv) {
     test_store_basic();
     test_copy_on_write();
@@ -257,6 +285,7 @@ int main(int argc, char **argv) {
     test_lod();
     test_composite();
     test_coords();
+    test_16bit();
     if (argc > 1) test_plugin(argv[1]);
     CHECK(ie_tile_live_count() == 0);                 /* no leaked tiles */
     printf("%d checks, %d failed\n", g_checks, g_failed);
