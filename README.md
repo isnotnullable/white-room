@@ -40,8 +40,8 @@ limits.
   Unity, Unreal Engine or Godot. The model and the shader are saved in the
   project file. Ten example materials (File > Example materials) come with a
   normal map, the other textures and a shader each, to look at and change. Below
-  them are twenty example shaders: black hole, star, nebula, planets, aurora,
-  fire, rain and more.
+  them are example shaders: black hole, star, nebula, planets, aurora, fire,
+  rain, lasers, explosions and more.
 
 See [CLEANROOM.md](CLEANROOM.md) and [CONTRIBUTING.md](CONTRIBUTING.md) before
 contributing.
