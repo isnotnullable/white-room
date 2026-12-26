@@ -70,6 +70,7 @@ add_library(ie_core STATIC
   src/core/mesh_paint.c
   src/core/bake.c
   src/core/shader_src.c
+  src/core/examples.c
   src/core/export.c
   src/platform/dynlib.c
   src/platform/lock.c)

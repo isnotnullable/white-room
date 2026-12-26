@@ -18,6 +18,7 @@ struct matws_host {              /* what the editor lends it for one frame */
     float           pressure;
     void          (*status)(void *user, const char *text);
     void          (*error)(void *user, const char *text);
+    void          (*example)(void *user, int i);    /* open example material i in place of the document */
     void           *user;
 };
 
@@ -29,6 +30,11 @@ bool   matws_waiting(const matws *m);    /* for the path of a file */
 void   matws_toggle(matws *m);
 /* Another document took the place of the old one. Call right after. */
 void   matws_document_changed(matws *m, const ie_doc *d);
+/* Example material i (see ie_examples.h) with its model and shader, for the
+ * caller to use as the next document. NULL when memory runs out. */
+ie_doc *matws_example(matws *m, int i);
+/* The entries of a menu that lists them. Returns the chosen one, or -1. */
+int    matws_example_menu(void);
 /* Part of the area that the 2D canvas keeps, 0..1 of its width. */
 float  matws_canvas_share(const matws *m);
 
