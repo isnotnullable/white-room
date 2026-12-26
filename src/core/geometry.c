@@ -1083,8 +1083,10 @@ uint8_t *ie_doc_lift_image(ie_doc *d, int max_side, int *w, int *h, int *k) {
 typedef layer_px *(*map_fn)(const layer_px *src, const void *how);
 
 /* Give the document a new size and run every pixel store through `map`.
- * `m` says where positions go, for text and shapes; NULL turns them into pixels. */
-static bool change_canvas(ie_doc *d, int w, int h, const char *label, map_fn map, const void *how, const double *m) {
+ * `m` says where positions go, for text and shapes; NULL turns them into pixels.
+ * `effects` is what the sizes of layer effects are multiplied by. */
+static bool change_canvas(ie_doc *d, int w, int h, const char *label, map_fn map, const void *how, const double *m,
+                          float effects) {
     if (doc_unfit(d)) return false;
     ie_doc_commit_preview(d, NULL);
     view_size size;
@@ -1128,6 +1130,15 @@ static bool change_canvas(ie_doc *d, int w, int h, const char *label, map_fn map
     }
     for (int i = 0; i < n; i++) set_parts(&d->list.items[i], p[i].px, p[i].mask, p[i].text, p[i].shape);
     free(p);
+    for (int i = 0; effects != 1 && i < n; i++) { /* effects keep their size next to the picture */
+        ie_style *q = &d->list.items[i].props.style;
+        for (int e = 0; e < IE_STYLE_COUNT; e++) {
+            q->item[e].size *= effects;
+            q->item[e].soften *= effects;
+            if (e != IE_STYLE_BEVEL) q->item[e].distance *= effects; /* the bevel's is an angle */
+        }
+        *q = ie_style_clean(q);
+    }
     if (!doc_size_change(d, &size)) {
         doc_px_unref(sel);
         return doc_edit_abort(d);
@@ -1160,7 +1171,7 @@ bool ie_doc_set_canvas(ie_doc *d, int x, int y, int w, int h, bool cut, const ch
     if (x == 0 && y == 0 && w == d->w && h == d->h) return false;
     const copy_how how = { { 1, 0, 0, 1, x, y }, { 0, 0, w, h }, cut };
     const double m[6] = { 1, 0, -x, 0, 1, -y };
-    return change_canvas(d, w, h, label ? label : "Canvas size", map_copy, &how, m);
+    return change_canvas(d, w, h, label ? label : "Canvas size", map_copy, &how, m, 1);
 }
 
 bool ie_doc_turn_image(ie_doc *d, ie_turn t) {
@@ -1190,7 +1201,7 @@ bool ie_doc_turn_image(ie_doc *d, ie_turn t) {
                               { -1, 0, W, 0, -1, H }, /* half */
                               { -1, 0, W, 0, 1, 0 },  /* flip x */
                               { 1, 0, 0, 0, -1, H } };
-    return change_canvas(d, w, h, t >= IE_FLIP_X ? "Flip image" : "Rotate image", map_copy, &how, to[t]);
+    return change_canvas(d, w, h, t >= IE_FLIP_X ? "Flip image" : "Rotate image", map_copy, &how, to[t], 1);
 }
 
 typedef struct scale_how {
@@ -1208,5 +1219,5 @@ bool ie_doc_scale_image(ie_doc *d, int w, int h, ie_filter f) {
     if (!ie_doc_size_ok(w, h) || (w == d->w && h == d->h)) return false;
     const scale_how how = { (double)w / d->w, (double)h / d->h, f };
     const double m[6] = { how.fx, 0, 0, 0, how.fy, 0 };
-    return change_canvas(d, w, h, "Image size", map_scale, &how, m);
+    return change_canvas(d, w, h, "Image size", map_scale, &how, m, (float)sqrt(how.fx * how.fy));
 }

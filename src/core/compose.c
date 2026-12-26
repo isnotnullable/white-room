@@ -7,9 +7,14 @@
  * onto what is below, and its opacity and mask fade between before and after.
  *
  * Entries clipped to another one are blended onto a solid copy of its colours,
- * which then gets the coverage of the original back. */
+ * which then gets the coverage of the original back.
+ *
+ * Layer effects are worked out for the part that is composed, before the rows
+ * are. Shadows, glows and the outer stroke are blended under their layer; the
+ * others onto a solid copy of it, like a clipped entry. */
 #include "ie/ie_platform.h"
 #include "infinite.h"
+#include "style.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -24,6 +29,8 @@ typedef struct comp {
     int x0, w;          /* first pixel and pixels per row */
     ie_channel channel;
     int16_t base[IE_DOC_MAX_LAYERS]; /* what the entry is clipped to, or -1 */
+    const style_planes *style[IE_DOC_MAX_LAYERS];
+    int y0; /* the row where the style planes begin */
 } comp;
 
 static bool shown(const layer_item *it) { return it->props.visible && it->props.opacity > 0.0f; }
@@ -33,7 +40,7 @@ bool doc_needs_tree(const ie_doc *d) {
     for (int i = 0; i < d->list.count; i++) {
         const layer_item *it = &d->list.items[i];
         if (it->kind == IE_LAYER_GROUP || it->kind == IE_LAYER_ADJUST || it->mask || it->px->wide) return true;
-        if (it->props.clip || it->props.blend == IE_BLEND_DISSOLVE) return true;
+        if (it->props.clip || it->props.blend == IE_BLEND_DISSOLVE || (!d->space && doc_styled(it))) return true;
     }
     return false;
 }
@@ -124,7 +131,11 @@ static bool entry_row(const comp *c, int first, int i, int depth, const float *w
         memset(buf, 0, n * 4 * sizeof(float));
         compose_range(c, first, i, depth + 1, buf, y);
     } else {
-        if (!c->px[i]) return false;
+        if (!c->px[i]) {
+            if (!c->style[i]) return false;
+            memset(buf, 0, n * 4 * sizeof(float));
+            return true;
+        }
         doc_to_f32(c->d, c->channel, c->d->fmt, buf, c->px[i] + row * ie_format_bpp(c->d->fmt), n);
         if (c->sel && c->d->lift_on && i == c->d->lift_hi)
             for (size_t x = 0; x < n; x++) {
@@ -136,6 +147,78 @@ static bool entry_row(const comp *c, int first, int i, int depth, const float *w
         for (size_t x = 0; x < n; x++)
             for (size_t v = x * 4; v < x * 4 + 4; v++) buf[v] *= weight[x];
     return true;
+}
+
+/* One colour of an effect over a row, as much as `cover` says. */
+static void effect_row(const comp *c, const uint8_t rgb[4], int blend, float opacity, const float *cover,
+                       const float *times, float *acc, int y) {
+    const size_t n = (size_t)c->w;
+    if (!cover || !(opacity > 0.0f)) return;
+    bool any = false;
+    for (size_t x = 0; x < n && !any; x++) any = cover[x] > 0.0f;
+    if (!any) return;
+    uint8_t own[4] = { 0, 0, 0, 255 };
+    doc_rgb_in(c->d, c->channel, own, rgb);
+    float colour[4], src[IE_TILE_SIZE * 4];
+    doc_to_f32(c->d, c->channel, IE_FMT_RGBA8, colour, own, 1);
+    for (size_t x = 0; x < n; x++) {
+        const float k = cover[x] * (times ? times[x] : 1.0f);
+        for (size_t v = 0; v < 4; v++) src[x * 4 + v] = colour[v] * k;
+    }
+    doc_blend_row(c->d, acc, src, n, (ie_blend)blend, opacity, doc_mix_encoded(c->d, c->channel), y);
+}
+
+/* A row of a plane, or NULL. */
+static const float *plane_row(const comp *c, const style_planes *s, int plane, int y) {
+    return s->p[plane] ? s->p[plane] + (size_t)(y - c->y0) * (size_t)s->w : NULL;
+}
+
+/* What lies under the layer. */
+static void effects_under(const comp *c, int i, float *acc, int y) {
+    const layer_item *it = &c->d->list.items[i];
+    const ie_style_item *t = it->props.style.item;
+    const style_planes *s = c->style[i];
+    const float o = it->props.opacity;
+    const ie_style_item *drop = &t[IE_STYLE_DROP_SHADOW], *glow = &t[IE_STYLE_OUTER_GLOW];
+    const ie_style_item *line = &t[IE_STYLE_STROKE], *bevel = &t[IE_STYLE_BEVEL];
+    effect_row(c, drop->rgb, drop->blend, drop->opacity * o, plane_row(c, s, STYLE_DROP, y), NULL, acc, y);
+    effect_row(c, glow->rgb, glow->blend, glow->opacity * o, plane_row(c, s, STYLE_GLOW, y), NULL, acc, y);
+    effect_row(c, line->rgb, line->blend, line->opacity * o, plane_row(c, s, STYLE_STROKE_OUT, y), NULL, acc, y);
+    if (s->under) {
+        const float *under = s->under + (size_t)(y - c->y0) * (size_t)s->w;
+        effect_row(c, bevel->shade, bevel->shade_blend, bevel->shade_opacity * o, plane_row(c, s, STYLE_DARK, y), under,
+                   acc, y);
+        effect_row(c, bevel->rgb, bevel->blend, bevel->opacity * o, plane_row(c, s, STYLE_LIGHT, y), under, acc, y);
+    }
+}
+
+/* What lies on the layer: `buf` is its row, and keeps its coverage. */
+static void effects_over(const comp *c, int i, float *buf, int y) {
+    const layer_item *it = &c->d->list.items[i];
+    const ie_style_item *t = it->props.style.item;
+    const style_planes *s = c->style[i];
+    const size_t n = (size_t)c->w;
+    float cover[IE_TILE_SIZE], all[IE_TILE_SIZE];
+    for (size_t x = 0; x < n; x++) {
+        const float a = cover[x] = buf[x * 4 + 3];
+        all[x] = a > 0.0f ? 1.0f : 0.0f;
+        if (a > 0.0f)
+            for (size_t v = x * 4; v < x * 4 + 4; v++) buf[v] /= a;
+    }
+    const ie_style_item *fill = &t[IE_STYLE_OVERLAY], *glow = &t[IE_STYLE_INNER_GLOW];
+    const ie_style_item *shadow = &t[IE_STYLE_INNER_SHADOW], *line = &t[IE_STYLE_STROKE];
+    const ie_style_item *bevel = &t[IE_STYLE_BEVEL];
+    if (fill->on) effect_row(c, fill->rgb, fill->blend, fill->opacity, all, NULL, buf, y);
+    effect_row(c, glow->rgb, glow->blend, glow->opacity, plane_row(c, s, STYLE_GLOW_IN, y), all, buf, y);
+    effect_row(c, shadow->rgb, shadow->blend, shadow->opacity, plane_row(c, s, STYLE_SHADOW_IN, y), all, buf, y);
+    effect_row(c, line->rgb, line->blend, line->opacity, plane_row(c, s, STYLE_STROKE_IN, y), all, buf, y);
+    if (bevel->where != IE_BEVEL_OUTER) {
+        effect_row(c, bevel->shade, bevel->shade_blend, bevel->shade_opacity, plane_row(c, s, STYLE_DARK, y), all, buf,
+                   y);
+        effect_row(c, bevel->rgb, bevel->blend, bevel->opacity, plane_row(c, s, STYLE_LIGHT, y), all, buf, y);
+    }
+    for (size_t x = 0; x < n; x++)
+        for (size_t v = x * 4; v < x * 4 + 4; v++) buf[v] *= cover[x];
 }
 
 /* Blend entry i, whose lowest child is `first`, with everything clipped to it. */
@@ -184,6 +267,10 @@ static void draw_entry(const comp *c, int first, int i, int hi, int depth, float
         for (size_t x = 0; x < n; x++)
             for (size_t v = x * 4; v < x * 4 + 4; v++) buf[v] *= cover[x];
     }
+    if (c->style[i]) {
+        effects_under(c, i, acc, y);
+        effects_over(c, i, buf, y);
+    }
     doc_blend_row(c->d, acc, buf, n, through ? IE_BLEND_NORMAL : it->props.blend, it->props.opacity, encoded, y);
 }
 
@@ -221,6 +308,90 @@ static const uint8_t *layer_tile(const ie_doc *d, const layer_px *p, ie_tile_key
     m->next = *list;
     *list = m;
     return t;
+}
+
+/* ---- layer effects ---- */
+
+typedef struct style_job {
+    const comp *c;
+    int entry[IE_DOC_MAX_LAYERS], n;
+    style_planes *planes; /* one per entry[] */
+    int64_t x0, y0;       /* of the part, in the picture */
+    int w, h;
+    bool ok;
+} style_job;
+
+/* Is there anything of the layer within `reach` of this tile? */
+static bool near_pixels(const ie_doc *d, const layer_item *it, ie_tile_key k, int reach) {
+    const int64_t r = (reach + IE_TILE_SIZE - 1) / IE_TILE_SIZE;
+    for (int64_t ty = k.ty - r; ty <= k.ty + r; ty++)
+        for (int64_t tx = k.tx - r; tx <= k.tx + r; tx++) {
+            const int64_t x = d->wrap ? ie_floormod(tx, d->nx) : tx, y = d->wrap ? ie_floormod(ty, d->ny) : ty;
+            if (ie_tile_store_get(it->px->store, ie_key(0, x, y))) return true;
+        }
+    return false;
+}
+
+/* The alpha of the layer, with its mask, in the rectangle from (x0, y0). */
+static void shape_of(const ie_doc *d, int i, int64_t x0, int64_t y0, int w, int h, float *out) {
+    const layer_item *it = &d->list.items[i];
+    const size_t bpp = ie_format_bpp(d->fmt);
+    const bool lifted = d->lift_on && d->lift_sel && i == d->lift_hi && d->sel;
+    for (int y = 0; y < h; y++) {
+        float *o = out + (size_t)y * (size_t)w;
+        int64_t py = y0 + y;
+        if (d->wrap) py = ie_floormod(py, d->h);
+        const int64_t ty = ie_floordiv(py, IE_TILE_SIZE);
+        for (int x = 0; x < w;) {
+            int64_t px = x0 + x;
+            if (d->wrap) px = ie_floormod(px, d->w);
+            const int64_t tx = ie_floordiv(px, IE_TILE_SIZE);
+            int n = (int)((tx + 1) * IE_TILE_SIZE - px);
+            if (n > w - x) n = w - x;
+            if (d->wrap && n > d->w - px) n = (int)(d->w - px);
+            const size_t at = (size_t)(py - ty * IE_TILE_SIZE) * IE_TILE_SIZE + (size_t)(px - tx * IE_TILE_SIZE);
+            const ie_tile_key k = ie_key(0, tx, ty);
+            const ie_tile *t = ie_tile_store_get(it->px->store, k);
+            if (!t)
+                memset(o + x, 0, (size_t)n * sizeof *o);
+            else {
+                const uint8_t *p = (const uint8_t *)ie_tile_data(t) + at * bpp;
+                for (int j = 0; j < n; j++, p += bpp) {
+                    if (bpp == 16)
+                        o[x + j] = px_alpha_f32(p);
+                    else if (bpp == 8) {
+                        uint16_t a;
+                        memcpy(&a, p + 6, 2);
+                        o[x + j] = (float)a / 65535.0f;
+                    } else
+                        o[x + j] = (float)p[3] / 255.0f;
+                }
+                if (it->mask && !it->props.mask_off) {
+                    const ie_tile *m = ie_tile_store_get(it->mask->store, k);
+                    const uint8_t *hide = m ? (const uint8_t *)ie_tile_data(m) + at : NULL;
+                    for (int j = 0; hide && j < n; j++) o[x + j] *= (float)(255 - hide[j]) / 255.0f;
+                }
+                if (lifted) {
+                    const ie_tile *m = ie_tile_store_get(d->sel->store, k);
+                    const uint8_t *gone = m ? (const uint8_t *)ie_tile_data(m) + at : NULL;
+                    for (int j = 0; gone && j < n; j++) o[x + j] *= (float)(255 - gone[j]) / 255.0f;
+                }
+            }
+            x += n;
+        }
+    }
+}
+
+static void style_work(void *user, int j) {
+    style_job *s = (style_job *)user;
+    const ie_doc *d = s->c->d;
+    const int i = s->entry[j];
+    const ie_style *style = &d->list.items[i].props.style;
+    const int m = ie_style_reach(style) + 1, W = s->w + 2 * m, H = s->h + 2 * m;
+    float *alpha = (float *)malloc((size_t)W * (size_t)H * sizeof *alpha);
+    if (alpha) shape_of(d, i, s->x0 - m, s->y0 - m, W, H, alpha);
+    if (!alpha || !style_render(style, alpha, s->w, s->h, m, &s->planes[j])) s->ok = false;
+    free(alpha);
 }
 
 typedef struct compose_job {
@@ -285,6 +456,7 @@ bool doc_compose_part(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_ch
         c.base[i] = (int16_t)(base >= lo ? base : -1);
         c.px[i] = c.hide[i] = NULL;
         c.adj[i] = NULL;
+        c.style[i] = NULL;
         /* Groups let every channel through; what is inside them counts. */
         if (!shown(it) || (it->kind != IE_LAYER_GROUP && ie_doc_layer_channel(d, i) != ch)) continue;
         const bool gone = d->lift_on && !d->lift_sel && i >= d->lift_lo && i <= d->lift_hi;
@@ -296,6 +468,16 @@ bool doc_compose_part(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_ch
         }
         if (it->props.blend == IE_BLEND_DISSOLVE) c.x0 = 0; /* its grain counts from the start of a row */
         if (it->mask && !it->props.mask_off) c.hide[i] = layer_tile(d, it->mask, k, &extra);
+    }
+    style_job styles;
+    styles.n = 0;
+    for (int i = lo; i < hi && !d->space; i++) {
+        const layer_item *it = &d->list.items[i];
+        if (!shown(it) || !doc_styled(it) || ie_doc_layer_channel(d, i) != ch) continue;
+        if (d->lift_on && !d->lift_sel && i >= d->lift_lo && i <= d->lift_hi) continue;
+        if (!near_pixels(d, it, k, ie_style_reach(&it->props.style) + 1)) continue;
+        styles.entry[styles.n++] = i;
+        any = true;
     }
 #define DROP_EXTRA()                                                                                                   \
     while (extra) {                                                                                                    \
@@ -310,6 +492,24 @@ bool doc_compose_part(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_ch
     /* The range may be the inside of a group. */
     int depth = d->list.items[hi - 1].depth;
     c.w = x1 - c.x0;
+    c.y0 = part ? part->y0 : 0;
+    const int y1 = part ? part->y1 : IE_TILE_SIZE;
+    styles.planes = NULL;
+    if (styles.n && c.w > 0 && y1 > c.y0) {
+        styles.c = &c;
+        styles.x0 = k.tx * IE_TILE_SIZE + c.x0;
+        styles.y0 = k.ty * IE_TILE_SIZE + c.y0;
+        styles.w = c.w;
+        styles.h = y1 - c.y0;
+        styles.ok = true;
+        styles.planes = (style_planes *)calloc((size_t)styles.n, sizeof *styles.planes);
+        if (styles.planes) {
+            ie_parallel(styles.n, style_work, &styles);
+            /* Without memory the layer shows without its effects. */
+            for (int s = 0; s < styles.n; s++)
+                if (styles.planes[s].w) c.style[styles.entry[s]] = &styles.planes[s];
+        }
+    }
     compose_job j = {
         &c, lo, hi, depth, part ? part->y0 : 0, part ? part->y1 : IE_TILE_SIZE, h, fmt, (uint8_t *)out, { 0, 0, 0, 0 }
     };
@@ -325,6 +525,8 @@ bool doc_compose_part(ie_doc *d, int lo, int hi, ie_tile_key k, bool clip, ie_ch
                    (size_t)(IE_TILE_SIZE - x1) * bpp);
     const int bands = (j.y1 - j.y0 + BAND - 1) / BAND;
     if (c.w > 0) ie_parallel(bands, compose_band, &j);
+    for (int s = 0; styles.planes && s < styles.n; s++) style_planes_free(&styles.planes[s]);
+    free(styles.planes);
     DROP_EXTRA();
 #undef DROP_EXTRA
     return true;
@@ -372,11 +574,40 @@ static void px_visit(ie_tile_key k, const ie_tile *t, void *user) {
     if (!ie_tile_store_get(c->out, k)) c->ok = false;
 }
 
+/* Effects also put pixels into tiles around the layer's own. */
+typedef struct around_ctx {
+    px_ctx *px;
+    int64_t r;
+} around_ctx;
+
+static void around_visit(ie_tile_key k, const ie_tile *t, void *user) {
+    const around_ctx *a = (const around_ctx *)user;
+    const ie_doc *d = a->px->d;
+    for (int64_t ty = k.ty - a->r; ty <= k.ty + a->r; ty++)
+        for (int64_t tx = k.tx - a->r; tx <= k.tx + a->r; tx++) {
+            const int64_t x = d->wrap ? ie_floormod(tx, d->nx) : tx, y = d->wrap ? ie_floormod(ty, d->ny) : ty;
+            px_visit(ie_key(0, x, y), t, a->px);
+        }
+}
+
 layer_px *doc_compose_px(ie_doc *d, int lo, int hi, bool clip, ie_channel ch) {
     layer_px *px = doc_px_new(d->fmt);
     if (!px) return NULL;
+    /* What effects add beyond the canvas is not kept, unless the layers are
+     * larger than the canvas anyway. */
+    bool styled = false, wide = false;
+    for (int i = lo; i < hi; i++) {
+        styled |= !d->space && doc_styled(&d->list.items[i]);
+        wide |= d->list.items[i].px->wide;
+    }
+    if (styled && !wide) clip = true;
     px_ctx c = { d, px->store, lo, hi, clip, true, ch };
     for (int i = lo; i < hi; i++) {
+        const layer_item *it = &d->list.items[i];
+        if (!d->space && doc_styled(it)) {
+            around_ctx a = { &c, (ie_style_reach(&it->props.style) + IE_TILE_SIZE) / IE_TILE_SIZE };
+            ie_tile_store_foreach(it->px->store, around_visit, &a);
+        }
         ie_tile_store_foreach(d->list.items[i].px->store, px_visit, &c);
         /* A mask may be finer than the pixels it hides. */
         if (d->space && d->list.items[i].mask) ie_tile_store_foreach(d->list.items[i].mask->store, px_visit, &c);

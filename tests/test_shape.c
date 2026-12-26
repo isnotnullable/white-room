@@ -4,6 +4,7 @@
 #include "ie/ie_edit.h"
 #include "ie/ie_io.h"
 #include "ie/ie_shape.h"
+#include "ie/ie_style.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -261,6 +262,31 @@ static void test_editing(void) {
     CHECK(ie_tile_live_count() <= before);
 }
 
+/* Layer effects follow a shape as it changes. */
+static void test_effects_on_shapes(void) {
+    ie_anchor a[16];
+    const ie_shape_style st = red_fill();
+    ie_doc *d = new_doc(600, 600, IE_FMT_RGBA8);
+    CHECK(add(d, &st, a, ie_path_rect(a, 16, 100, 100, 200, 200, 0)));
+    ie_layer_props p = *ie_doc_layer(d, 1);
+    ie_style_item *e = &p.style.item[IE_STYLE_STROKE];
+    *e = ie_style_default(IE_STYLE_STROKE);
+    e->on = true;
+    e->size = 8;
+    CHECK(ie_doc_set_props(d, 1, &p, NULL));
+    uint8_t c[4];
+    pick(d, 204, 150, c);
+    CHECK(c[3] == 255);
+    const ie_shape s = { st, ie_path_rect(a, 16, 100, 100, 400, 200, 0), a };
+    CHECK(ie_doc_preview_shape(d, 1, &s));
+    ie_doc_commit_preview(d, NULL);
+    pick(d, 204, 150, c);
+    CHECK(c[0] == 255 && c[1] == 0 && c[3] == 255); /* inside now, the old outline is gone */
+    pick(d, 404, 150, c);
+    CHECK(c[3] == 255);
+    ie_doc_free(d);
+}
+
 static void test_files(void) {
     ie_anchor a[64];
     ie_shape_style st = red_fill();
@@ -352,6 +378,7 @@ int main(int argc, char **argv) {
     test_path_edits();
     test_depths();
     test_editing();
+    test_effects_on_shapes();
     test_files();
     printf("%d checks, %d failed\n", checks, failures);
     return failures != 0;

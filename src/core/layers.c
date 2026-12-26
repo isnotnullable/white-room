@@ -457,15 +457,21 @@ bool ie_doc_preview_shape(ie_doc *d, int i, const ie_shape *s) {
         return true;
     }
     layer_item *it = item(d, i);
-    /* Most of a large shape stays as it was; only draw again what did not. */
-    changed_tiles c = { d, it->px->store, NULL };
-    ie_tile_store_foreach(px->store, changed_new, &c);
-    c.other = px->store;
-    ie_tile_store_foreach(it->px->store, changed_gone, &c);
+    const bool styled = doc_styled(it); /* effects reach further than the tiles that changed */
+    if (styled)
+        doc_invalidate_entry(d, i);
+    else {
+        /* Most of a large shape stays as it was; only draw again what did not. */
+        changed_tiles c = { d, it->px->store, NULL };
+        ie_tile_store_foreach(px->store, changed_new, &c);
+        c.other = px->store;
+        ie_tile_store_foreach(it->px->store, changed_gone, &c);
+    }
     doc_px_unref(it->px);
     doc_shape_unref(it->shape);
     it->px = px;
     it->shape = sh;
+    if (styled) doc_invalidate_entry(d, i);
     return true;
 fail:
     doc_px_unref(px);

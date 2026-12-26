@@ -18,6 +18,7 @@
 #include "clipboard.h"
 #include "colour_panel.h"
 #include "colour_ui.h"
+#include "style_ui.h"
 #include "edit_tools.h"
 #include "files.h"
 #include "font_list.h"
@@ -1601,8 +1602,8 @@ static void handle_event(App *a, const SDL_Event *e) {
         a->mx = e->button.x;
         a->my = e->button.y;
         if (in_canvas(a, e->button.x, e->button.y) && !ai_ui_covers(e->button.x, e->button.y) &&
-            !ed_covers(e->button.x, e->button.y) && !a->popup_open && a->want_popup == POPUP_NONE &&
-            a->dialog == DIALOG_NONE)
+            !ed_covers(e->button.x, e->button.y) && !style_ui_covers(e->button.x, e->button.y) && !a->popup_open &&
+            a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE)
             canvas_press(a, &e->button, e->button.which == SDL_PEN_MOUSEID ? a->pen_pressure : 1.0f);
         break;
     case SDL_EVENT_MOUSE_MOTION: {
@@ -1641,8 +1642,8 @@ static void handle_event(App *a, const SDL_Event *e) {
         break;
     case SDL_EVENT_MOUSE_WHEEL:
         if (in_canvas(a, e->wheel.mouse_x, e->wheel.mouse_y) && !ai_ui_covers(e->wheel.mouse_x, e->wheel.mouse_y) &&
-            !ed_covers(e->wheel.mouse_x, e->wheel.mouse_y) && !a->popup_open && !ie_doc_in_stroke(a->doc) &&
-            !ed_dragging(a->ed)) {
+            !ed_covers(e->wheel.mouse_x, e->wheel.mouse_y) && !style_ui_covers(e->wheel.mouse_x, e->wheel.mouse_y) &&
+            !a->popup_open && !ie_doc_in_stroke(a->doc) && !ed_dragging(a->ed)) {
             const float k = density(a);
             canvas_zoom_by(a->view, a->doc, SDL_pow(1.2, (double)e->wheel.y), e->wheel.mouse_x * k,
                            e->wheel.mouse_y * k);
@@ -1750,6 +1751,10 @@ static void menus(App *a) {
         if (ImGui::MenuItem("Delete", NULL, false, n > 1)) {
             ed_settle(a->ed);
             ie_doc_delete_layer(a->doc, i);
+        }
+        if (ImGui::MenuItem("Layer effects...", NULL, false, style_ui_possible(a->doc))) {
+            ed_settle(a->ed);
+            style_ui_open();
         }
         ed_layer_menu(a->ed);
         ImGui::EndMenu();
@@ -1937,6 +1942,13 @@ static void layer_panel(App *a) {
     if (ImGui::Button("Merge", ImVec2(bw, 0))) act_on = DO_MERGE;
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Merge the active layer into the one below, or a group into one layer");
+    ImGui::BeginDisabled(!style_ui_possible(d));
+    if (ImGui::Button("Effects...", ImVec2(-1, 0))) {
+        ed_settle(a->ed);
+        style_ui_open();
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Shadows, glows, outline and bevel that stay editable");
     ImGui::PopStyleVar();
     switch (act_on) {
     case DO_DUP: ie_doc_duplicate_layer(d, act); break;
@@ -2713,6 +2725,7 @@ static bool frame(App *a, bool show = true) {
 
     const matws_host mat = material_host(a);
     const bool moving = matws_frame(a->material, &mat, a->area);
+    style_ui_frame(a->doc, a->area);
     popups(a);
     if (const char *text = settings_ui_frame(a->win)) set_status(a, "%s", text);
     bool failed = false;
