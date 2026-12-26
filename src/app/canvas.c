@@ -102,7 +102,7 @@ canvas_place canvas_get_place(const canvas *c) {
 
 void canvas_set_place(canvas *c, const canvas_place *p) {
     c->zoom = p->zoom;
-    c->ox = p->ox + (c->area.w - p->w) * 0.5;      /* the window may have another size by now */
+    c->ox = p->ox + (c->area.w - p->w) * 0.5; /* the window may have another size by now */
     c->oy = p->oy + (c->area.h - p->h) * 0.5;
 }
 

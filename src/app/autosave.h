@@ -19,8 +19,8 @@ extern "C" {
  * that is about "the document" means the one whose record is in use. Without
  * any records there is a single one. */
 typedef struct autosave_doc autosave_doc;
-autosave_doc *autosave_new(void);                  /* NULL without memory */
-void autosave_use(autosave_doc *a);                /* NULL: the single one */
+autosave_doc *autosave_new(void);   /* NULL without memory */
+void autosave_use(autosave_doc *a); /* NULL: the single one */
 /* The document is closed: deletes its copy too. Then another one is in use. */
 void autosave_free(autosave_doc *a);
 

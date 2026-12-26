@@ -157,8 +157,9 @@ void mobile_init(void) {
     const size_t n = SDL_strlen(g_dir);
     if (n > 1 && g_dir[n - 1] == '/') g_dir[n - 1] = 0;
     unpack("ai_models.json");
-    static const char *const GRAPHS[] = { "graphs/realesr-general-x4v3.graph.onnx", "graphs/RealESRGAN_x4plus.graph.onnx",
-                                          "graphs/Real_HAT_GAN_SRx4.graph.onnx", "graphs/Real_HAT_GAN_sharper.graph.onnx" };
+    static const char *const GRAPHS[] = { "graphs/realesr-general-x4v3.graph.onnx",
+                                          "graphs/RealESRGAN_x4plus.graph.onnx", "graphs/Real_HAT_GAN_SRx4.graph.onnx",
+                                          "graphs/Real_HAT_GAN_sharper.graph.onnx" };
     char dir[1200];
     SDL_snprintf(dir, sizeof dir, "%s/graphs", g_dir);
     SDL_CreateDirectory(dir);

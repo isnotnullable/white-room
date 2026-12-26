@@ -291,7 +291,11 @@ static void test_several(void) {
         paint(d[i], (uint8_t)(100 + i));
     }
     /* All want one at once. They take turns, and nobody is forgotten. */
-    for (int i = 0; i < N; i++) { autosave_use(rec[i]); autosave_hurry(); CHECK(autosave_wanted()); }
+    for (int i = 0; i < N; i++) {
+        autosave_use(rec[i]);
+        autosave_hurry();
+        CHECK(autosave_wanted());
+    }
     bool more = true;
     for (int k = 0; more && k < 2000; k++) {
         int busy = 0;

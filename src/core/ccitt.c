@@ -229,7 +229,7 @@ static bool line_2d(rd *r, const int *ref, int *cur, int w) {
             r->at += 4;
             a0 = b2;
             continue;
-        }                       /* pass */
+        } /* pass */
         else if (v >> 4 == 1) { /* horizontal */
             r->at += 3;
             const int one = run(r, colour), two = one < 0 ? -1 : run(r, colour ^ 1);

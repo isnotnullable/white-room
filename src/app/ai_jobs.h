@@ -45,8 +45,8 @@ ai_job *ai_job_download(const char *url, const char *path, const char *sha256, u
 /* The same for a ZIP archive, of which it saves the files `names` (count of
  * them) in `folder` as `as`, replacing what is there. */
 enum { AI_MAX_PARTS = 4 };
-ai_job  *ai_job_install(const char *url, const char *folder, const char *const *names, const char *const *as, int count,
-                        const char *sha256, uint64_t bytes, Uint32 wake);
+ai_job *ai_job_install(const char *url, const char *folder, const char *const *names, const char *const *as, int count,
+                       const char *sha256, uint64_t bytes, Uint32 wake);
 
 ai_state ai_job_state(ai_job *j);
 float ai_job_progress(ai_job *j);

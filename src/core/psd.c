@@ -858,7 +858,7 @@ ie_doc *psd_decode(const uint8_t *data, size_t len, const char *layer_name, bool
         if (id == 1032) {
             take(&b, 12);
             if (u32(&b)) *simplified = true;
-        }                 /* guides */
+        } /* guides */
         if (id == 1005) { /* always per inch; the unit is for display */
             rd q = b;
             const double v = u32(&q) / 65536.0;
