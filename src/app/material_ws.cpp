@@ -86,7 +86,8 @@ struct matws {
     compile_job *job;
     char messages[8192];
     bool failed;
-    char *watch; /* .hlsl file to reload when it changes */
+    code_mark mark; /* a line picked from the colour list */
+    char *watch;    /* .hlsl file to reload when it changes */
     SDL_Time watch_time;
     Uint64 watch_next;
     SDL_Texture *image_tex;
@@ -421,6 +422,7 @@ static void set_model_file(matws *m, const matws_host *h, const char *path) {
 /* ---- shader text ---- */
 
 static void set_text(matws *m, const char *t, size_t n) {
+    m->mark.line = 0;
     if (n >= TEXT_MAX) n = TEXT_MAX - 1;
     SDL_memcpy(m->text, t, n);
     m->text[n] = 0;
@@ -1492,12 +1494,13 @@ static void tab_shader(matws *m, const matws_host *h) {
         ImGui::PopStyleColor();
         if (m->failed && m->program) ImGui::TextDisabled("The view still shows the last version that worked.");
     }
+    code_colours(m->text, m->shader, &m->mark);
     if (ImGui::TreeNode("What can I use?")) {
         ImGui::TextWrapped("%s", HELP);
         ImGui::TreePop();
     }
     if (code_edit("##source", m->text, TEXT_MAX, ImVec2(-1, SDL_max(ImGui::GetContentRegionAvail().y, em * 16)),
-                  m->shader, m->failed ? ie_hlsl_error_line(m->messages) : 0)) {
+                  m->shader, m->failed ? ie_hlsl_error_line(m->messages) : 0, &m->mark)) {
         m->text_dirty = m->text_uncommitted = true;
         m->text_changed = SDL_max(SDL_GetTicks(), (Uint64)1);
     }

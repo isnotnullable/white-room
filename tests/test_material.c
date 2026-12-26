@@ -520,11 +520,16 @@ static void test_hlsl_colours(void) {
     while (n < 8 && ie_hlsl_next_colour(s, strlen(s), &pos, &c[n])) n++;
     CHECK(n == 5);
     if (n != 5) return;
-    CHECK(s[c[0].start] == '{' && c[0].rgba[1] == 0.5f && !c[0].srgb);
+    CHECK(s[c[0].start] == '{' && c[0].rgba[1] == 0.5f && !c[0].srgb && c[0].setting && !c[1].setting);
     CHECK(c[1].rgba[0] == 0.25f && c[1].rgba[2] == 2.0f && !c[1].has_alpha && c[1].rgba[3] == 1.0f);
     CHECK(c[2].has_alpha && c[2].rgba[3] == 0.5f);
     CHECK(c[3].rgba[0] == 0.6f && c[3].rgba[2] == 0.6f);
     CHECK(c[4].srgb && !strncmp(s + c[4].start, "float3(1, 0, 1)", c[4].len));
+
+    const char *d = "uniform float3 A < type = \"color\"; > = float3(1, 0, 0); float3 b = float3(0, 1, 0);";
+    pos = 0;
+    CHECK(ie_hlsl_next_colour(d, strlen(d), &pos, &c[0]) && c[0].setting);
+    CHECK(ie_hlsl_next_colour(d, strlen(d), &pos, &c[1]) && !c[1].setting);
 
     CHECK(ie_hlsl_error_line("shader(12): missing ;") == 12);
     CHECK(ie_hlsl_error_line("ERROR: shader:7: 'x' : undeclared identifier") == 7);
@@ -728,7 +733,7 @@ static void test_channel_tree(void) {
 
 /* Example materials: complete, seamless, and with nothing to undo. */
 static void test_examples(void) {
-    CHECK(ie_example_count() == 30 && !ie_example_at(-1) && !ie_example_at(ie_example_count()) && !ie_example_new(-1));
+    CHECK(ie_example_count() == 42 && !ie_example_at(-1) && !ie_example_at(ie_example_count()) && !ie_example_new(-1));
     for (int i = 0; i < ie_example_count(); i++) {
         const ie_example *e = ie_example_at(i);
         ie_doc *d = ie_example_new(i);

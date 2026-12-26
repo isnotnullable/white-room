@@ -195,13 +195,15 @@ static int vector_size(const char *s, const ie_hlsl_token *t) {
     return 0;
 }
 
-static void found(ie_hlsl_colour *c, size_t start, size_t end, const float *v, int n, int size, bool srgb) {
+static void found(ie_hlsl_colour *c, size_t start, size_t end, const float *v, int n, int size, bool srgb,
+                  bool setting) {
     c->start = start;
     c->len = end - start;
     for (int i = 0; i < 3; i++) c->rgba[i] = v[n == 1 ? 0 : i];
     c->has_alpha = size == 4;
     c->rgba[3] = size == 4 ? v[3] : 1.0f;
     c->srgb = srgb;
+    c->setting = setting;
 }
 
 bool ie_hlsl_next_colour(const char *s, size_t len, size_t *pos, ie_hlsl_colour *c) {
@@ -219,7 +221,8 @@ bool ie_hlsl_next_colour(const char *s, size_t len, size_t *pos, ie_hlsl_colour 
             if (code(s, len, &p, &open) && is(s, &open, "(")) {
                 const int n = numbers(s, len, &p, ")", v);
                 if (n == size || (n == 1 && size == 3)) {
-                    found(c, t.start, p, v, n, size, is(s, &before1, "(") && is(s, &before2, "srgbToLinear"));
+                    found(c, t.start, p, v, n, size, is(s, &before1, "(") && is(s, &before2, "srgbToLinear"),
+                          colour_type);
                     *pos = p;
                     return true;
                 }
@@ -241,7 +244,7 @@ bool ie_hlsl_next_colour(const char *s, size_t len, size_t *pos, ie_hlsl_colour 
             size_t p = *pos;
             float v[4];
             if (colour_type && is(s, &before1, "=") && numbers(s, len, &p, "}", v) == 3) {
-                found(c, t.start, p, v, 3, 3, false);
+                found(c, t.start, p, v, 3, 3, false, true);
                 *pos = p;
                 return true;
             }

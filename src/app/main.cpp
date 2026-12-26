@@ -424,6 +424,15 @@ static void update_title(App *a) {
     }
 }
 
+/* The empty image of the start, as long as nothing was done to it. */
+static bool untouched(const App *a) {
+    return a->tabs[a->tab].fresh && !a->path && !ie_doc_modified(a->doc) && !ie_doc_can_undo(a->doc) &&
+           !ie_doc_can_redo(a->doc);
+}
+
+/* There is an image that closing would take away. */
+static bool can_close(const App *a) { return a->tab_count > 1 || !untouched(a); }
+
 /* The modules go on with a->doc, which is another one than before. */
 static void doc_shows(App *a) {
     a->rename = -1;
@@ -535,8 +544,7 @@ static bool add_doc(App *a, ie_doc *d, const char *path) {
         ie_doc_free(d);
         return false;
     }
-    const Tab *now = &a->tabs[a->tab];
-    if (now->fresh && !a->path && !ie_doc_modified(a->doc) && !ie_doc_can_undo(a->doc) && !ie_doc_can_redo(a->doc)) {
+    if (untouched(a)) {
         replace_doc(a, d, path);
         return true;
     }
@@ -577,6 +585,7 @@ static void drop_tab(App *a, int i) {
         }
         replace_doc(a, d, NULL);
         a->tabs[0].fresh = true;
+        a->status[0] = 0; /* it was about the image that is gone */
         return;
     }
     const bool shows = i == a->tab;
@@ -1660,7 +1669,7 @@ static void menus(App *a) {
         ImGui::Separator();
         if (ImGui::MenuItem("Save", KEY_CTRL "+S", false, idle)) save(a, false);
         if (ImGui::MenuItem("Save as / Export...", KEY_CTRL "+Shift+S", false, idle)) save(a, true);
-        if (ImGui::MenuItem("Close", KEY_CTRL "+W", false, idle)) a->close_tab = a->tabs[a->tab].id;
+        if (ImGui::MenuItem("Close", KEY_CTRL "+W", false, idle && can_close(a))) a->close_tab = a->tabs[a->tab].id;
 #if !defined(IE_MOBILE)
         if (ImGui::MenuItem("Export for print...", NULL, false, idle)) {
             ed_settle(a->ed);
@@ -2336,13 +2345,10 @@ static void fill(SDL_Renderer *ren, ImU32 colour, const SDL_FRect *where) {
         SDL_RenderClear(ren);
 }
 
-/* The open documents, along the top of `room`, which loses that part. Not there
- * for a single one. What was clicked is dealt with after the frame. */
+/* The open documents, along the top of `room`, which loses that part. There for
+ * a single one too, so that it can be closed. What was clicked is dealt with
+ * after the frame. */
 static void tab_strip(App *a, SDL_FRect *room) {
-    if (a->tab_count < 2) {
-        a->tab_drawn = 0;
-        return;
-    }
     const float gap = theme_gap(), h = ImGui::GetFrameHeight();
     ImGui::SetNextWindowPos(ImVec2(room->x, room->y));
     ImGui::SetNextWindowSize(ImVec2(SDL_max(1.0f, room->w), h));
@@ -2367,7 +2373,7 @@ static void tab_strip(App *a, SDL_FRect *room) {
             SDL_snprintf(label, sizeof label, "%.200s###%d", tab_name(a, i), t->id);
             const ImGuiTabItemFlags fl = (ie_doc_modified(t->doc) ? ImGuiTabItemFlags_UnsavedDocument : 0) |
                                          (behind && t->id == now ? ImGuiTabItemFlags_SetSelected : 0);
-            if (ImGui::BeginTabItem(label, &stay, fl)) {
+            if (ImGui::BeginTabItem(label, can_close(a) ? &stay : NULL, fl)) {
                 chosen = t->id;
                 ImGui::EndTabItem();
             }
@@ -2662,6 +2668,7 @@ static void phone_layout(App *a) {
 /* Build and draw one frame. Returns true when another one is needed soon.
  * `show`: false only works out where everything goes. */
 static bool frame(App *a, bool show = true) {
+    canvas_frame_began(a->view);
     if (a->doc) ie_doc_stroke_flush(a->doc);
     a->drawing = true;
     SDL_GetWindowSize(a->win, &a->drawn_w, &a->drawn_h);
