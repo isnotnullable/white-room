@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: MIT */
+#include "ie/ie_layout.h"
 #include "material_ws.h"
 #include "theme.h"
 
@@ -311,7 +312,7 @@ void matws_document_changed(matws *m, const ie_doc *d) {
     m->text_uncommitted = false;
     m->scene.hidden_parts = 0;
     m->image_dirty = m->redraw = true;
-    if (ie_doc_attachment_count(d) > 0) m->open = true;
+    if (ie_doc_extras_besides_guides(d) > 0) m->open = true;
 }
 
 /* ---- examples ---- */

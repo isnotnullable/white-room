@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MIT */
+#include "guides_ui.h"
+#include "settings.h"
 #include "edit_tools.h"
 #include "shape_ui.h"
 
@@ -26,12 +28,13 @@ enum Drag {
     DRAG_CROP,
     DRAG_CENTRE,
     DRAG_PICK,
-    DRAG_CORNER,     /* a corner or side of a skewed or distorted box */
-    DRAG_POINT,      /* a control point of a warp */
-    DRAG_BEND,       /* the warped picture itself */
-    DRAG_VECTOR,     /* the Shape and Pen tools */
+    DRAG_CORNER, /* a corner or side of a skewed or distorted box */
+    DRAG_POINT,  /* a control point of a warp */
+    DRAG_BEND,   /* the warped picture itself */
+    DRAG_VECTOR, /* the Shape and Pen tools */
+    DRAG_GUIDE,
     DRAG_TEXT,       /* out a box for a new text, or the corner of one */
-    DRAG_TEXT_SELECT /* over the characters of the text */
+    DRAG_TEXT_SELECT /* over the letters, to select them */
 };
 /* What dragging does with the transform tool. */
 enum TMode { T_FREE, T_SKEW, T_DISTORT, T_PERSPECTIVE, T_WARP };
@@ -104,6 +107,15 @@ struct Editor {
     bool keep_colour;
 
     ShapeUi *shapes; /* the Shape and Pen tools */
+
+    /* Guides and snapping. */
+    ie_snap lines;                 /* what the drag going on can stick to */
+    double box[4];                 /* what a move drags, before it moves */
+    bool stuck_x, stuck_y;         /* it sticks to a line now, */
+    double stuck_at_x, stuck_at_y; /* this one */
+    ie_guide guide;                /* the dragged guide, */
+    int guide_index;               /* its number, -1 for a new one */
+    float last_x, last_y;          /* where the drag is, window coordinates */
 
     bool text_on, text_focus;
     int text_layer; /* -1 until there is something to show */
@@ -219,6 +231,144 @@ static double move_unit(const Editor *e) {
 static double snap(double v, double unit) { return SDL_round(v / unit) * unit; }
 
 static uint8_t to_byte(float v) { return (uint8_t)(SDL_clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
+
+/* ---- guides and snapping ---- */
+
+static GuideMap guide_map(const Editor *e) {
+    GuideMap m;
+    const ImVec2 at = to_win(e, e->repeat.x, e->repeat.y); /* the first repeat of a seamless picture */
+    m.x = at.x;
+    m.y = at.y;
+    m.z = scale_now(e) / e->h.density;
+    m.area = e->h.area;
+    m.w = ie_doc_width(e->h.doc);
+    m.h = ie_doc_height(e->h.doc);
+    return m;
+}
+
+/* Gather what a drag can stick to. With `moving`, the picked layers are the
+ * ones being dragged, so their own edges are left out, as is `skip`. */
+static void snap_begin(Editor *e, bool moving, int skip) {
+    const app_settings *s = settings();
+    const ie_doc *d = e->h.doc;
+    ie_snap_clear(&e->lines);
+    e->stuck_x = e->stuck_y = false;
+    if (!s->snap || endless(e)) return;
+    if (s->snap_guides && s->show_guides) {
+        ie_guide g[IE_MAX_GUIDES];
+        const int n = ie_doc_guides(d, g, IE_MAX_GUIDES);
+        for (int i = 0; i < n; i++)
+            if (e->drag != DRAG_GUIDE || i != e->guide_index) ie_snap_line(&e->lines, g[i].vertical, g[i].at);
+    }
+    if (s->snap_canvas) ie_snap_box(&e->lines, 0, 0, ie_doc_width(d), ie_doc_height(d));
+    if (s->snap_grid && s->show_grid) e->lines.grid = (double)s->grid_size / s->grid_parts;
+    if (!s->snap_layers) return;
+    for (int i = 0; i < ie_doc_layer_count(d); i++) {
+        const ie_layer_kind kind = ie_doc_layer_kind(d, i);
+        int x0, y0, x1, y1;
+        if (i == skip || kind == IE_LAYER_GROUP || kind == IE_LAYER_ADJUST || !ie_doc_layer(d, i)->visible) continue;
+        if (moving && ie_doc_layer_moves(d, i)) continue;
+        if (ie_doc_layer_bounds(d, i, &x0, &y0, &x1, &y1)) ie_snap_box(&e->lines, x0, y0, x1, y1);
+    }
+}
+
+/* Ctrl pressed during a drag places freely. */
+static bool snap_off(const Editor *e, SDL_Keymod mod) {
+    return (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) && !(e->mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI));
+}
+
+/* How far, in document pixels, a line pulls. */
+static double snap_reach(const Editor *e) { return 8.0 * e->h.density / scale_now(e); }
+
+/* The shift along one axis that puts one of the values on a line. */
+static double snap_axis(Editor *e, bool vertical, const double *v, int n) {
+    double shift = 0, at = 0;
+    const bool found = ie_snap_find(&e->lines, vertical, v, n, snap_reach(e), &shift, &at);
+    (vertical ? e->stuck_x : e->stuck_y) = found;
+    (vertical ? e->stuck_at_x : e->stuck_at_y) = at;
+    return shift;
+}
+
+static Vec snap_point(Editor *e, Vec p, SDL_Keymod mod) {
+    e->stuck_x = e->stuck_y = false;
+    if (snap_off(e, mod)) return p;
+    p.x += snap_axis(e, true, &p.x, 1);
+    p.y += snap_axis(e, false, &p.y, 1);
+    return p;
+}
+
+float ed_ruler_size(const Editor *e) { return endless(e) ? 0.0f : guides_ruler_size(); }
+
+/* The number of the guide that a press at (x, y) takes hold of, or -1. */
+static int guide_under(const Editor *e, float x, float y, ie_guide *out) {
+    if (endless(e) || !settings()->show_guides || settings()->lock_guides) return -1;
+    ie_guide g[IE_MAX_GUIDES];
+    const int i = guides_at(guide_map(e), g, ie_doc_guides(e->h.doc, g, IE_MAX_GUIDES), x, y);
+    if (i >= 0 && out) *out = g[i];
+    return i;
+}
+
+int ed_over_guide(const Editor *e, float x, float y) {
+    ie_guide g;
+    if (e->drag == DRAG_GUIDE) return e->guide.vertical ? 1 : 2;
+    if (e->h.tool != ED_MOVE || e->drag != DRAG_NONE || guide_under(e, x, y, &g) < 0) return 0;
+    return g.vertical ? 1 : 2;
+}
+
+static void guide_begin(Editor *e, float x, float y) {
+    e->drag = DRAG_GUIDE;
+    e->mod = SDL_KMOD_NONE;
+    e->last_x = x;
+    e->last_y = y;
+    snap_begin(e, false, -1);
+}
+
+bool ed_ruler_press(Editor *e, float x, float y) {
+    bool top = false;
+    if (ed_ruler_size(e) <= 0 || !guides_on_ruler(guide_map(e), x, y, &top)) return false;
+    ie_guide g[IE_MAX_GUIDES];
+    ed_settle(e);
+    if (ie_doc_guides(e->h.doc, g, IE_MAX_GUIDES) >= IE_MAX_GUIDES) return true;
+    if (!settings()->show_guides) guides_toggle(&settings()->show_guides);
+    e->repeat = Vec{ 0, 0 };
+    e->guide_index = -1;
+    e->guide = ie_guide{ !top, -1 }; /* the top ruler gives horizontal ones */
+    guide_begin(e, x, y);
+    return true;
+}
+
+static void guide_motion(Editor *e, SDL_Keymod mod) {
+    const Vec p = snap_point(e, e->to, mod);
+    const bool stuck = e->guide.vertical ? e->stuck_x : e->stuck_y;
+    const double at = e->guide.vertical ? p.x : p.y;
+    e->guide.at = stuck ? at : SDL_round(at);
+}
+
+/* Dropped on a ruler or off the picture, the guide is gone. */
+static bool guide_stays(const Editor *e) {
+    const SDL_FRect &a = e->h.area;
+    const int size = e->guide.vertical ? ie_doc_width(e->h.doc) : ie_doc_height(e->h.doc);
+    return e->last_x >= a.x && e->last_y >= a.y && e->last_x < a.x + a.w && e->last_y < a.y + a.h && e->guide.at >= 0 &&
+           e->guide.at <= size;
+}
+
+static void guide_release(Editor *e) {
+    ie_guide g[IE_MAX_GUIDES + 1];
+    int n = ie_doc_guides(e->h.doc, g, IE_MAX_GUIDES);
+    const int i = e->guide_index;
+    const bool stays = guide_stays(e);
+    const char *label = i < 0 ? "Add guide" : stays ? "Move guide" : "Remove guide";
+    if (i < 0) {
+        if (!stays) return;
+        g[n++] = e->guide;
+    } else if (i < n) {
+        if (stays)
+            g[i] = e->guide;
+        else
+            SDL_memmove(g + i, g + i + 1, (size_t)(--n - i) * sizeof *g);
+    }
+    if (!ie_doc_set_guides(e->h.doc, g, n, label)) say(e, "The guide could not be changed.");
+}
 
 /* Why an operation that worked on whole areas failed. */
 static void say_failed(Editor *e, const char *what) {
@@ -865,7 +1015,7 @@ static void text_drag_end(Editor *e) {
 
 void ed_settle(Editor *e) {
     if (e->drag == DRAG_MOVE && e->h.tool == ED_MOVE) e->drag = DRAG_NONE;
-    if (e->drag == DRAG_CENTRE) e->drag = DRAG_NONE;
+    if (e->drag == DRAG_CENTRE || e->drag == DRAG_GUIDE) e->drag = DRAG_NONE;
     fx_ui_settle(&e->h);
     if (e->s.on) {
         e->drag = DRAG_NONE;
@@ -1408,6 +1558,38 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
     ie_doc *d = e->h.doc;
     const int px = (int)SDL_floor(e->from.x), py = (int)SDL_floor(e->from.y);
     const bool inside = px >= 0 && py >= 0 && px < ie_doc_width(d) && py < ie_doc_height(d);
+    e->last_x = x;
+    e->last_y = y;
+    if (e->h.tool == ED_MOVE && !e->s.on) {
+        const int g = guide_under(e, x, y, &e->guide);
+        if (g >= 0) {
+            e->guide_index = g;
+            guide_begin(e, x, y);
+            return;
+        }
+        /* Ctrl+click takes the layer under the pointer, with Shift as well it
+         * adds that one to the picked ones or drops it. */
+        const int i = (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) ? ie_doc_layer_at(d, px, py) : -1;
+        if (i >= 0 && (mod & SDL_KMOD_SHIFT)) {
+            ie_doc_pick_layer(d, i, !ie_doc_layer_picked(d, i));
+            return;
+        }
+        if (i >= 0 && !ie_doc_layer_moves(d, i)) ie_doc_set_active(d, i);
+    }
+    /* The tools that place edges and points stick to lines. The pen leaves a
+     * press on a shape alone, or it could not take hold of its points. */
+    const bool places = e->h.tool == ED_RECT || e->h.tool == ED_ELLIPSE || e->h.tool == ED_CROP ||
+                        e->h.tool == ED_GRADIENT || e->h.tool == ED_SHAPE || e->h.tool == ED_PEN ||
+                        e->h.tool == ED_TEXT;
+    ie_snap_clear(&e->lines);
+    e->stuck_x = e->stuck_y = false;
+    if (places) {
+        const int active = ie_doc_active(d);
+        const bool shaped = ie_doc_layer_kind(d, active) == IE_LAYER_SHAPE;
+        snap_begin(e, false, shape_tool(e->h.tool) && shaped ? active : -1);
+        if (e->h.tool != ED_TEXT && e->h.tool != ED_CROP && !(e->h.tool == ED_PEN && shaped))
+            e->from = e->to = snap_point(e, e->from, SDL_KMOD_NONE);
+    }
     ImVec2 c, ax, ay;
     switch (e->h.tool) {
     case ED_RECT:
@@ -1440,6 +1622,7 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
                 SDL_fabsf(y - c.y) <= ay.y)
                 e->hx = e->hy = 0;
         }
+        if (e->hx == 2) e->from = e->to = snap_point(e, e->from, SDL_KMOD_NONE);
         break;
     case ED_GRADIENT: {
         const char *why = ed_paint_problem(d);
@@ -1471,10 +1654,30 @@ void ed_press(Editor *e, float x, float y, SDL_Keymod mod, float pressure) {
                 e->drag = DRAG_TEXT_SELECT;
             } else
                 text_end(e); /* the click only finishes that text */
-        } else
+        } else {
             text_begin(e, e->from);
+            if (e->drag == DRAG_TEXT) { /* a new one starts on a line */
+                e->from = e->to = snap_point(e, e->from, mod);
+                e->text.x = SDL_round(e->from.x);
+                e->text.y = SDL_round(e->from.y);
+            }
+        }
         break;
     default: break;
+    }
+    /* Moving and resizing a box stick with its edges and centre. */
+    if (e->drag == DRAG_MOVE || e->drag == DRAG_HANDLE) {
+        double m[6], b[4] = { 1e300, 1e300, -1e300, -1e300 };
+        session_matrix(&e->s, m);
+        for (int i = 0; i < 4; i++) {
+            const Vec v = apply(m, e->s.quad[i][0], e->s.quad[i][1]);
+            b[0] = SDL_min(b[0], v.x);
+            b[1] = SDL_min(b[1], v.y);
+            b[2] = SDL_max(b[2], v.x);
+            b[3] = SDL_max(b[3], v.y);
+        }
+        SDL_memcpy(e->box, b, sizeof b);
+        snap_begin(e, true, -1);
     }
     if (e->drag != DRAG_NONE) hold(e);
 }
@@ -1520,6 +1723,15 @@ void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
         return;
     }
     if (SDL_fabsf(x - e->from_x) + SDL_fabsf(y - e->from_y) >= 3) e->far = true;
+    e->last_x = x;
+    e->last_y = y;
+    if (e->drag == DRAG_GUIDE) {
+        guide_motion(e, mod);
+        return;
+    }
+    if (e->drag == DRAG_SHAPE || e->drag == DRAG_LINE || e->drag == DRAG_VECTOR || e->drag == DRAG_TEXT ||
+        (e->drag == DRAG_CROP && e->hx == 2) || (e->drag == DRAG_HANDLE && e->s0.deg == 0))
+        e->to = snap_point(e, e->to, mod);
     const double dx = e->to.x - e->from.x, dy = e->to.y - e->from.y;
     if (e->s.on) e->s.unit = SDL_min(e->s.unit, move_unit(e));
     switch (e->drag) {
@@ -1533,17 +1745,24 @@ void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
         break;
     case DRAG_CENTRE: move_centre(e); break;
     case DRAG_LASSO: path_add(e, e->to); break;
-    case DRAG_MOVE:
+    case DRAG_MOVE: {
         if (!e->far) break;
-        e->s.tx = e->s0.tx + snap(dx, e->s.unit);
-        e->s.ty = e->s0.ty + snap(dy, e->s.unit);
-        if (mod & SDL_KMOD_SHIFT) {
-            if (SDL_fabs(dx) > SDL_fabs(dy))
-                e->s.ty = e->s0.ty;
-            else
-                e->s.tx = e->s0.tx;
+        /* Shift keeps to the direction that the drag mostly goes. */
+        const bool across = !(mod & SDL_KMOD_SHIFT) || SDL_fabs(dx) > SDL_fabs(dy);
+        const bool down = !(mod & SDL_KMOD_SHIFT) || !across;
+        double mx = across ? snap(dx, e->s.unit) : 0, my = down ? snap(dy, e->s.unit) : 0;
+        e->stuck_x = e->stuck_y = false;
+        if (!snap_off(e, mod)) {
+            const double *b = e->box;
+            const double xs[3] = { b[0] + mx, (b[0] + b[2]) / 2 + mx, b[2] + mx },
+                         ys[3] = { b[1] + my, (b[1] + b[3]) / 2 + my, b[3] + my };
+            if (across) mx = snap(mx + snap_axis(e, true, xs, 3), e->s.unit);
+            if (down) my = snap(my + snap_axis(e, false, ys, 3), e->s.unit);
         }
+        e->s.tx = e->s0.tx + mx;
+        e->s.ty = e->s0.ty + my;
         break;
+    }
     case DRAG_HANDLE:
         if (e->far) drag_handle(e, mod);
         break;
@@ -1577,6 +1796,17 @@ void ed_motion(Editor *e, float x, float y, SDL_Keymod mod) {
         } else {
             int ix = (int)SDL_round(dx), iy = (int)SDL_round(dy);
             SDL_memcpy(r, e->crop0, sizeof r);
+            e->stuck_x = e->stuck_y = false;
+            if (!snap_off(e, mod)) { /* the sides that move stick to lines */
+                double xs[3], ys[3];
+                int nx = 0, ny = 0;
+                if (e->hx <= 0) xs[nx++] = r[0] + ix;
+                if (e->hx >= 0) xs[nx++] = r[2] + ix;
+                if (e->hy <= 0) ys[ny++] = r[1] + iy;
+                if (e->hy >= 0) ys[ny++] = r[3] + iy;
+                if (e->hx || !e->hy) ix += (int)SDL_round(snap_axis(e, true, xs, nx));
+                if (e->hy || !e->hx) iy += (int)SDL_round(snap_axis(e, false, ys, ny));
+            }
             if (!e->hx && !e->hy) { /* move, staying on the canvas */
                 ix = SDL_clamp(ix, SDL_min(-r[0], 0), SDL_max(W - r[2], 0));
                 iy = SDL_clamp(iy, SDL_min(-r[1], 0), SDL_max(H - r[3], 0));
@@ -1626,7 +1856,9 @@ void ed_release(Editor *e) {
     e->drag = DRAG_NONE;
     ie_doc *d = e->h.doc;
     bool ok = true;
-    if (was == DRAG_VECTOR)
+    if (was == DRAG_GUIDE)
+        guide_release(e);
+    else if (was == DRAG_VECTOR)
         shape_release(e->shapes, &e->h);
     else if (was == DRAG_TEXT)
         text_drag_end(e);
@@ -1721,6 +1953,15 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
             ed_settle(e);
             ie_doc_select_none(d);
             return true;
+        case SDLK_R:
+        case SDLK_APOSTROPHE:
+        case SDLK_SEMICOLON:
+            if (endless(e)) return false;
+            guides_toggle(k->key == SDLK_R            ? &settings()->show_rulers
+                          : k->key == SDLK_APOSTROPHE ? &settings()->show_grid
+                          : shift                     ? &settings()->snap
+                                                      : &settings()->show_guides);
+            return true;
         case SDLK_I:
             if (!shift) return false;
             ed_settle(e);
@@ -1749,7 +1990,7 @@ bool ed_key(Editor *e, const SDL_KeyboardEvent *k) {
             else if (shift)
                 ie_doc_ungroup(d, ie_doc_active(d));
             else
-                ie_doc_group_layer(d, ie_doc_active(d), "Group");
+                ie_doc_group_picked(d, "Group");
             return true;
         default: return false;
         }
@@ -2440,6 +2681,8 @@ void ed_options(Editor *e) {
     case ED_MOVE:
         ImGui::TextWrapped(
             "Drag to move the layer, or only what is selected. Arrow keys move by 1 pixel, with Shift by 10.");
+        ImGui::TextWrapped("To move several layers, pick them in the list with " KEY_CTRL
+                           " or Shift+click, or here with " KEY_CTRL "+click and " KEY_CTRL "+Shift+click.");
         break;
     case ED_TRANSFORM: transform_options(e); break;
     case ED_CROP:
@@ -2795,7 +3038,11 @@ static void histogram_plot(Editor *e) {
     }
 }
 
-void ed_view_items(Editor *e) { ImGui::MenuItem("Histogram", NULL, &e->histogram_on, !endless(e)); }
+void ed_view_items(Editor *e) {
+    ImGui::MenuItem("Histogram", NULL, &e->histogram_on, !endless(e));
+    ImGui::Separator();
+    guides_menu(e->h.doc);
+}
 
 bool ed_counting(Editor *e) {
     const bool more = e->counting; /* said again by every frame that shows it */
@@ -3079,6 +3326,20 @@ static void text_overlay(Editor *e, ImDrawList *dl) {
     }
 }
 
+static void guides_overlay(const Editor *e, const GuideMap &map, ImDrawList *dl) {
+    guides_draw_grid(map, dl);
+    if (settings()->show_guides) {
+        ie_guide g[IE_MAX_GUIDES];
+        const int n = ie_doc_guides(e->h.doc, g, IE_MAX_GUIDES);
+        guides_draw_lines(map, dl, g, n, e->drag == DRAG_GUIDE ? e->guide_index : -1);
+    }
+    if (e->drag != DRAG_NONE && e->drag != DRAG_GUIDE) {
+        if (e->stuck_x) guides_draw_snap(map, dl, true, e->stuck_at_x);
+        if (e->stuck_y) guides_draw_snap(map, dl, false, e->stuck_at_y);
+    }
+    if (e->drag == DRAG_GUIDE && guide_stays(e)) guides_draw_guide(map, dl, e->guide);
+}
+
 void ed_overlay(Editor *e, float mx, float my, bool over) {
     ImDrawList *dl = ImGui::GetBackgroundDrawList();
     const SDL_FRect &a = e->h.area;
@@ -3112,7 +3373,13 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
     if (e->s.on) {
         const ie_warp w = session_warp(&e->s);
         if (e->s.tex) preview(e, dl, &w);
-        if (e->h.tool == ED_TRANSFORM) shape_overlay(e, dl, &w);
+    }
+    /* Over the picture that is being dragged, under the handles. */
+    const GuideMap map = endless(e) ? GuideMap{} : guide_map(e);
+    if (!endless(e)) guides_overlay(e, map, dl);
+    if (e->s.on && e->h.tool == ED_TRANSFORM) {
+        const ie_warp w = session_warp(&e->s);
+        shape_overlay(e, dl, &w);
     }
     if (e->drag == DRAG_SHAPE && e->far) {
         double b[4];
@@ -3180,6 +3447,7 @@ void ed_overlay(Editor *e, float mx, float my, bool over) {
     if (shape_tool(e->h.tool)) shape_overlay(e->shapes, &e->h, e->h.tool == ED_PEN, dl, shape_to_win, e, mx, my);
     if (e->text_on) text_overlay(e, dl);
     dl->PopClipRect();
+    if (ed_ruler_size(e) > 0) guides_draw_rulers(map, dl, mx, my);
 }
 
 /* ---- the selection's outline ---- */
