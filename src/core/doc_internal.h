@@ -6,6 +6,7 @@
 #include "ie/ie_canvas.h"
 #include "ie/ie_colour.h"
 #include "ie/ie_edit.h"
+#include "ie/ie_shape.h"
 
 #include <string.h>
 
@@ -23,10 +24,16 @@ typedef struct layer_text { /* never changed once made */
     ie_text t;
 } layer_text;
 
+typedef struct layer_shape { /* never changed once made; the anchors follow it */
+    int refs;
+    ie_shape s;
+} layer_shape;
+
 typedef struct layer_item {
-    layer_px *px;     /* in the document's format; an empty store for groups and adjustments */
-    layer_px *mask;   /* A8, how much is hidden; may be NULL */
-    layer_text *text; /* text layers only */
+    layer_px *px;       /* in the document's format; an empty store for groups and adjustments */
+    layer_px *mask;     /* A8, how much is hidden; may be NULL */
+    layer_text *text;   /* text layers only */
+    layer_shape *shape; /* shape layers only */
     ie_layer_kind kind;
     int depth;
     ie_layer_props props;
@@ -376,6 +383,12 @@ bool doc_px_outside(const ie_doc *d, const layer_px *p); /* any pixel off the ca
 
 /* effects_doc.c: the document drops the running preview of a filter. */
 void doc_fx_drop(ie_doc *d);
+
+/* shape.c */
+layer_shape *doc_shape_new(const ie_shape *s);
+void doc_shape_unref(layer_shape *s);
+layer_shape *doc_shape_move(const layer_shape *s, const double m[6]);
+layer_px *doc_shape_render(const ie_doc *d, const ie_shape *s);
 
 /* text.c */
 layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font, size_t len, int index);

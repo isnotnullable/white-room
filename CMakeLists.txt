@@ -61,6 +61,7 @@ add_library(ie_core STATIC
   src/core/warp.c
   src/core/layers.c
   src/core/select.c
+  src/core/shape.c
   src/core/text.c
   src/core/font.c
   src/core/io.c
@@ -164,6 +165,10 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_canvas_tests PRIVATE ie_core)
   target_compile_options(ie_canvas_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME canvas_modes COMMAND ie_canvas_tests)
+  add_executable(ie_shape_tests tests/test_shape.c)
+  target_link_libraries(ie_shape_tests PRIVATE ie_core)
+  target_compile_options(ie_shape_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME shapes COMMAND ie_shape_tests)
   add_executable(ie_edit_tests tests/test_edit.c)
   target_link_libraries(ie_edit_tests PRIVATE ie_core)
   target_compile_options(ie_edit_tests PRIVATE ${IE_WARNINGS})
@@ -209,7 +214,7 @@ if(IE_BUILD_TESTS)
   target_compile_options(ie_effect_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME filters COMMAND ie_effect_tests)
   if(MINGW)                                # the SVG reader is C++
-    foreach(t ie_effect_tests ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_retouch_tests ie_format_tests ie_deep_tests ie_float_tests ie_colour_tests ie_print_tests ie_wheel_tests ie_ai_tests)
+    foreach(t ie_shape_tests ie_effect_tests ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_retouch_tests ie_format_tests ie_deep_tests ie_float_tests ie_colour_tests ie_print_tests ie_wheel_tests ie_ai_tests)
       target_link_options(${t} PRIVATE -static)
     endforeach()
   endif()

@@ -630,11 +630,13 @@ static bool from_node(const ie_doc *d, int32_t node, const double m[6], double q
 
 /* Replace an entry's pixels, mask and text by transformed ones. Any of the new
  * parts may equal the old one. */
-static void set_parts(layer_item *it, layer_px *px, layer_px *mask, layer_text *text) {
+static void set_parts(layer_item *it, layer_px *px, layer_px *mask, layer_text *text, layer_shape *shape) {
     doc_px_unref(it->px);
     doc_px_unref(it->mask);
-    if (it->text && !text) it->kind = IE_LAYER_RASTER;
+    if ((it->text && !text) || (it->shape && !shape)) it->kind = IE_LAYER_RASTER;
     doc_text_unref(it->text);
+    doc_shape_unref(it->shape);
+    it->shape = shape;
     it->px = px;
     it->mask = mask;
     it->text = text;
@@ -644,7 +646,7 @@ static void set_parts(layer_item *it, layer_px *px, layer_px *mask, layer_text *
 
 static bool partial(const ie_doc *d) { /* move selected pixels only? */
     const layer_item *it = &d->list.items[d->list.active];
-    return d->sel && (it->kind == IE_LAYER_RASTER || it->kind == IE_LAYER_TEXT);
+    return d->sel && (it->kind == IE_LAYER_RASTER || it->kind == IE_LAYER_TEXT || it->kind == IE_LAYER_SHAPE);
 }
 
 typedef struct split {
@@ -754,7 +756,7 @@ static bool transform_infinite(ie_doc *d, const double m[6], ie_filter f, const 
         it = &d->list.items[a];
         doc_invalidate_entry(d, a);
         if (it->mask) it->mask->refs++;
-        set_parts(it, px, it->mask, NULL);
+        set_parts(it, px, it->mask, NULL, NULL);
         doc_invalidate_entry(d, a);
         if (!sel->outside) sel = empty_to_null(sel);
         if (!doc_sel_record(d, sel)) return doc_edit_abort(d);
@@ -763,6 +765,7 @@ static bool transform_infinite(ie_doc *d, const double m[6], ie_filter f, const 
     struct part {
         layer_px *px, *mask;
         layer_text *text;
+        layer_shape *shape;
     } *p = calloc((size_t)n, sizeof *p);
     if (!p) return false;
     bool ok = true, any = false;
@@ -778,7 +781,7 @@ static bool transform_infinite(ie_doc *d, const double m[6], ie_filter f, const 
     ok = ok && any && doc_edit_begin(d, label);
     if (ok) {
         doc_invalidate_entry(d, a);
-        for (int i = 0; i < n; i++) set_parts(&d->list.items[lo + i], p[i].px, p[i].mask, p[i].text);
+        for (int i = 0; i < n; i++) set_parts(&d->list.items[lo + i], p[i].px, p[i].mask, p[i].text, p[i].shape);
         doc_invalidate_all(d);
         doc_edit_commit(d);
     } else
@@ -786,6 +789,7 @@ static bool transform_infinite(ie_doc *d, const double m[6], ie_filter f, const 
             doc_px_unref(p[i].px);
             doc_px_unref(p[i].mask);
             doc_text_unref(p[i].text);
+            doc_shape_unref(p[i].shape);
         }
     free(p);
     return ok;
@@ -816,7 +820,7 @@ static bool apply_map(ie_doc *d, const mapping *map, ie_filter f, const char *la
         layer_item *it = &d->list.items[a];
         doc_invalidate_entry(d, a);
         if (it->mask) it->mask->refs++;
-        set_parts(it, rest, it->mask, NULL);
+        set_parts(it, rest, it->mask, NULL, NULL);
         doc_invalidate_entry(d, a);
         if (!doc_sel_record(d, empty_to_null(sel))) return doc_edit_abort(d);
         return doc_edit_commit(d);
@@ -824,6 +828,7 @@ static bool apply_map(ie_doc *d, const mapping *map, ie_filter f, const char *la
     struct part {
         layer_px *px, *mask;
         layer_text *text;
+        layer_shape *shape;
     } *p = calloc((size_t)n, sizeof *p);
     if (!p) return false;
     bool ok = true, any = false;
@@ -839,7 +844,9 @@ static bool apply_map(ie_doc *d, const mapping *map, ie_filter f, const char *la
             ok = sane_map(map, &r);
         }
         if (!ok) break;
-        p[i].px = map_px(it->px, map, f);
+        /* A shape that can follow is drawn afresh from its path, which stays sharp. */
+        p[i].shape = it->shape && map->m ? doc_shape_move(it->shape, map->m) : NULL;
+        p[i].px = p[i].shape ? doc_shape_render(d, &p[i].shape->s) : map_px(it->px, map, f);
         p[i].mask = it->mask ? map_px(it->mask, map, f) : NULL;
         p[i].text = it->text && map->m ? move_text(it->text, map->m) : NULL;
         ok = p[i].px && (!it->mask || p[i].mask);
@@ -848,7 +855,7 @@ static bool apply_map(ie_doc *d, const mapping *map, ie_filter f, const char *la
     ok = ok && any && doc_edit_begin(d, label);
     if (ok) {
         doc_invalidate_entry(d, a);
-        for (int i = 0; i < n; i++) set_parts(&d->list.items[lo + i], p[i].px, p[i].mask, p[i].text);
+        for (int i = 0; i < n; i++) set_parts(&d->list.items[lo + i], p[i].px, p[i].mask, p[i].text, p[i].shape);
         doc_invalidate_entry(d, a);
         doc_edit_commit(d);
     } else
@@ -856,6 +863,7 @@ static bool apply_map(ie_doc *d, const mapping *map, ie_filter f, const char *la
             doc_px_unref(p[i].px);
             doc_px_unref(p[i].mask);
             doc_text_unref(p[i].text);
+            doc_shape_unref(p[i].shape);
         }
     free(p);
     return ok;
@@ -1075,7 +1083,7 @@ uint8_t *ie_doc_lift_image(ie_doc *d, int max_side, int *w, int *h, int *k) {
 typedef layer_px *(*map_fn)(const layer_px *src, const void *how);
 
 /* Give the document a new size and run every pixel store through `map`.
- * `m` says where positions go, for text; NULL turns text into pixels. */
+ * `m` says where positions go, for text and shapes; NULL turns them into pixels. */
 static bool change_canvas(ie_doc *d, int w, int h, const char *label, map_fn map, const void *how, const double *m) {
     if (doc_unfit(d)) return false;
     ie_doc_commit_preview(d, NULL);
@@ -1085,6 +1093,7 @@ static bool change_canvas(ie_doc *d, int w, int h, const char *label, map_fn map
     struct part {
         layer_px *px, *mask;
         layer_text *text;
+        layer_shape *shape;
     } *p = calloc((size_t)n + 1, sizeof *p);
     layer_px *sel = NULL;
     bool ok = p != NULL;
@@ -1093,6 +1102,7 @@ static bool change_canvas(ie_doc *d, int w, int h, const char *label, map_fn map
         p[i].px = map(it->px, how);
         p[i].mask = it->mask ? map(it->mask, how) : NULL;
         p[i].text = it->text && m ? move_text(it->text, m) : NULL;
+        p[i].shape = it->shape && m ? doc_shape_move(it->shape, m) : NULL;
         ok = p[i].px && (!it->mask || p[i].mask);
     }
     if (ok && d->sel) {
@@ -1109,18 +1119,27 @@ static bool change_canvas(ie_doc *d, int w, int h, const char *label, map_fn map
             doc_px_unref(p[i].px);
             doc_px_unref(p[i].mask);
             doc_text_unref(p[i].text);
+            doc_shape_unref(p[i].shape);
         }
         free(p);
         doc_px_unref(sel);
         doc_size_free(&size);
         return false;
     }
-    for (int i = 0; i < n; i++) set_parts(&d->list.items[i], p[i].px, p[i].mask, p[i].text);
+    for (int i = 0; i < n; i++) set_parts(&d->list.items[i], p[i].px, p[i].mask, p[i].text, p[i].shape);
     free(p);
     if (!doc_size_change(d, &size)) {
         doc_px_unref(sel);
         return doc_edit_abort(d);
     }
+    for (int i = 0; i < n; i++) { /* shapes are drawn afresh for the new canvas */
+        layer_item *it = &d->list.items[i];
+        layer_px *px = it->shape ? doc_shape_render(d, &it->shape->s) : NULL;
+        if (!px) continue; /* without memory the moved pixels stay */
+        doc_px_unref(it->px);
+        it->px = px;
+    }
+    doc_invalidate_all(d);
     for (int i = 0; i < n; i++) d->list.items[i].px->wide = doc_px_outside(d, d->list.items[i].px);
     if (d->sel && !doc_sel_record(d, sel)) return doc_edit_abort(d);
     return doc_edit_commit(d);
@@ -1164,7 +1183,14 @@ bool ie_doc_turn_image(ie_doc *d, ie_turn t) {
     case IE_FLIP_Y: how.m = (imat){ 1, 0, 0, -1, 0, d->h - 1 }; break;
     default: return false;
     }
-    return change_canvas(d, w, h, t >= IE_FLIP_X ? "Flip image" : "Rotate image", map_copy, &how, NULL);
+    /* Where positions go, for shapes. Text cannot follow and becomes pixels. */
+    const double W = d->w, H = d->h;
+    const double to[5][6] = { { 0, 1, 0, -1, 0, W },  /* left */
+                              { 0, -1, H, 1, 0, 0 },  /* right */
+                              { -1, 0, W, 0, -1, H }, /* half */
+                              { -1, 0, W, 0, 1, 0 },  /* flip x */
+                              { 1, 0, 0, 0, -1, H } };
+    return change_canvas(d, w, h, t >= IE_FLIP_X ? "Flip image" : "Rotate image", map_copy, &how, to[t]);
 }
 
 typedef struct scale_how {

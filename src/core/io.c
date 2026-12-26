@@ -9,6 +9,7 @@
 #include "ie/ie_composite.h"
 #include "ie/ie_edit.h"
 #include "ie/ie_io.h"
+#include "ie/ie_shape.h"
 #include "ie/ie_export.h"
 #include "formats.h"
 #include "infinite_io.h"
@@ -572,6 +573,7 @@ typedef struct tag {
     char deep[64], profile[64]; /* files in the archive */
     bool wrap, pass_through, has_adjust, has_text, mask_off, local_only, clip, srgb_blending, own;
     const char *recipe, *recipe_end; /* still escaped */
+    const char *shape, *shape_end;
     char mask[64];
     long mask_x, mask_y;
     ie_adjust adjust;
@@ -776,7 +778,10 @@ static const char *next_tag(const char *p, const char *end, tag *t) {
             t->visible = strcmp(num, "hidden") != 0;
         else if (KEY("opacity"))
             t->opacity = (float)parse_num(num);
-        else if (KEY("iem:recipe")) {
+        else if (KEY("iem:shape")) {
+            t->shape = v;
+            t->shape_end = p;
+        } else if (KEY("iem:recipe")) {
             t->recipe = v;
             t->recipe_end = p;
         } else if (KEY("iem:local-only"))
@@ -1041,6 +1046,17 @@ static ie_doc *decode_ora(const uint8_t *data, size_t len, bool *simplified, cha
         if (!ok) {
             set_err(err, errlen, "Out of memory.");
             goto fail;
+        }
+        if (t.shape) {
+            const size_t cap = (size_t)(t.shape_end - t.shape) + 1;
+            char *path = (char *)malloc(cap);
+            ie_shape sh;
+            ie_anchor *anchors = NULL;
+            if (path) unescape(path, cap, t.shape, t.shape_end);
+            if (path && ie_shape_read(path, &sh, &anchors))
+                ie_doc_load_shape(d, &sh); /* damaged or unknown: the pixels are still there */
+            free(anchors);
+            free(path);
         }
         if (t.recipe) {
             char *text = (char *)malloc(IE_RECIPE_MAX);
@@ -1531,6 +1547,15 @@ static void own_attributes(ie_buf *b, const ie_doc *d, int i) {
         }
         buf_str(b, "\"");
     }
+    const ie_shape *shape = ie_doc_shape(d, i);
+    char *path = shape ? ie_shape_write(shape) : NULL;
+    if (path) {
+        buf_str(b, " iem:shape=\"");
+        buf_str(b, path); /* numbers and spaces only */
+        buf_str(b, "\"");
+        free(path);
+    } else if (shape)
+        b->failed = true;
     if (t) {
         buf_str(b, " iem:text=\"");
         xml_escape(b, t->text);
