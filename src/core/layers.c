@@ -379,9 +379,15 @@ static void text_name(char name[IE_LAYER_NAME_MAX], const char *text) {
 }
 
 bool ie_doc_preview_text(ie_doc *d, int i, const ie_text *t, const uint8_t *font, size_t len, int index) {
+    const ie_font_data one = { font, len, index };
+    return ie_doc_preview_text_fonts(d, i, t, &one, 1);
+}
+
+bool ie_doc_preview_text_fonts(ie_doc *d, int i, const ie_text *t, const ie_font_data *fonts, int nfonts) {
+    if (nfonts < 1) return false;
     if (doc_busy(d) || (i >= 0 && ie_doc_layer_kind(d, i) != IE_LAYER_TEXT) || i >= d->list.count) return false;
     layer_text *tx = text_new(d, t);
-    layer_px *px = tx ? doc_text_render(d, &tx->t, font, len, index) : NULL;
+    layer_px *px = tx ? doc_text_render(d, &tx->t, fonts, nfonts) : NULL;
     /* Typing on in a text that is still being added belongs to the same step. */
     const bool adding = d->preview_open && d->preview_before.count != d->list.count;
     if (!px || !doc_preview_begin(d, i < 0 ? "Add text" : adding ? d->preview_label : "Edit text")) goto fail;

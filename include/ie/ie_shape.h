@@ -2,6 +2,7 @@
 #ifndef IE_SHAPE_H
 #define IE_SHAPE_H
 
+#include "ie_anchor.h"
 #include "ie_doc.h"
 
 #ifdef __cplusplus
@@ -14,20 +15,6 @@ extern "C" {
  * stays sharp and editable. Not for infinite documents yet. */
 
 #define IE_SHAPE_MAX_ANCHORS 2048
-
-enum {
-    IE_ANCHOR_MOVE = 1,   /* starts a new part of the path; the first anchor always does */
-    IE_ANCHOR_CLOSED = 2, /* on the first anchor of a part: it runs back to it */
-    IE_ANCHOR_SMOOTH = 4  /* the two handles stay in line when one is dragged */
-};
-
-/* A point of a path. The curve to the next one is a cubic Bezier through this
- * anchor, its out handle, the next in handle and the next anchor. Handles are
- * positions in the document; one that sits on its anchor makes a corner. */
-typedef struct ie_anchor {
-    double x, y, in_x, in_y, out_x, out_y;
-    uint8_t flags;
-} ie_anchor;
 
 typedef enum ie_cap { IE_CAP_BUTT = 0, IE_CAP_ROUND, IE_CAP_SQUARE } ie_cap;
 typedef enum ie_join { IE_JOIN_MITRE = 0, IE_JOIN_ROUND, IE_JOIN_BEVEL } ie_join;

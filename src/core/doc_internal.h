@@ -423,7 +423,7 @@ layer_shape *doc_shape_move(const layer_shape *s, const double m[6]);
 layer_px *doc_shape_render(const ie_doc *d, const ie_shape *s);
 
 /* text.c */
-layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const uint8_t *font, size_t len, int index);
+layer_px *doc_text_render(const ie_doc *d, const ie_text *t, const ie_font_data *fonts, int nfonts);
 
 /* record.c: the public functions that change a document are there. Each calls
  * one of these, which do the work, and notes it down for a running recorder. */
