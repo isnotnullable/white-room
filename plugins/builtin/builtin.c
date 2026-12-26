@@ -189,5 +189,5 @@ static bool run(const char *model, void *state, const ie_infer_request *q, ip_ou
     return ok;
 }
 
-static const ip_plugin PLUGIN = { "builtin", NULL, model_count, model_info, NULL, NULL, NULL, run };
+static const ip_plugin PLUGIN = { "builtin", NULL, model_count, model_info, NULL, NULL, NULL, run, NULL };
 IP_DEFINE_PLUGIN(PLUGIN)
