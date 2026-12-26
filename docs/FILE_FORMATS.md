@@ -74,34 +74,55 @@ FOGRA39 for CMYK files without one. Saving over such a file is not offered.
 GIF, BMP, TGA, PDF, EXR and HDR files are converted to sRGB colours when they are
 saved. Pictures that are added to an image are converted to its profile.
 
+## Guides
+
+`.ora` projects and PSD files keep them. Other types leave them out, also when
+Ctrl+S writes straight back to a PNG.
+
 ## PSD
 
-Kept in both directions: layers, groups, layer masks, names, opacity,
-visibility, clipping, all blend modes that Photoshop has, and levels, curves, invert,
-threshold and posterize adjustments. Hue/saturation is kept too; brightness and
-contrast is written as a curve with the same effect.
+Kept in both directions:
 
-Colour balance, vibrance, exposure, white balance, black and white, photo filter,
-channel mixer, selective colour and gradient map are kept in a block that only
-White Room reads. Other programs see an empty layer there, so keep an `.ora`
-project file as well.
+- Layers, groups, layer masks, names, opacity, visibility, clipping, guides and all
+  blend modes that Photoshop has.
+- Type layers: the text stays text, with its fonts, sizes, colours, spacing,
+  alignment and paragraph box. The pixels in the file show until you edit it.
+- Layer effects: drop shadow, inner shadow, outer glow, inner glow, colour overlay,
+  bevel and emboss, and stroke.
+- Adjustments, all of them. White balance has no PSD form and is written as curves.
+- Smart objects: they show as pixels, and the embedded object stays in the file
+  as long as you do not paint on that layer. There is no editing of its contents.
 
-When opening:
+Some of this is written twice: once as Photoshop has it, and once in a block that
+only White Room reads, so that nothing is rounded to Photoshop's forms. This
+covers adjustments (whose maths differ a little between the two), and text and
+shapes. If another program changes the layer, what it wrote counts.
 
-- Text, smart objects and shapes become pixels. Layer effects and other
-  adjustments are left out.
-- Layers are blended as sRGB values, as in Photoshop. If linear light matches the
-  picture in the file better, that is used instead.
-- When the result looks different from the picture saved in the file, that
-  picture is added as a hidden top layer named "Original look".
+Not kept, and listed in a message when you open the file:
+
+- Warped text, vertical text and text on a path become pixels, and so do vector
+  shapes made elsewhere.
+- Gradient and pattern overlays, satin, gradient strokes, effects on groups and
+  second copies of an effect are left out. Editing text loses super- and
+  subscript, stretched letters, outlines and all-capitals.
+- Colour lookup adjustments and gradient and pattern fills.
+
+When saving, shapes and text on a path are pixels to other programs, and editable
+filters are applied to the pixels (use `.ora` to keep them). 3D models, shaders
+and AI generation settings are not written. The editor's own blend modes (Soft
+darken, Soft lighten, Exposure, Local contrast, Shade, Tint and Tone) are written
+as the most similar mode that PSD has.
+
+Layers are blended as sRGB values, as in Photoshop. If linear light matches the
+picture in the file better, that is used instead. When the result looks different
+from the picture saved in the file, that picture is added as a hidden top layer
+named "Original look".
+
+The text and effect blocks have been checked with two independent readers
+(ag-psd and psd-tools), not with Photoshop itself.
 
 32-bit PSD files are written with 32 bits. Photoshop blends their layers in linear
 light, and so does the editor when it opens one.
-
-When saving, text and shape layers become pixels. Use `.ora` to keep them as
-they are. The
-editor's own blend modes (Soft darken, Soft lighten, Exposure, Local contrast,
-Shade, Tint and Tone) are written as the most similar mode that PSD has.
 
 Images set to **Image > Blend layers in > Linear light** can look different in
 other programs, which blend sRGB values.

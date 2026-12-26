@@ -23,6 +23,10 @@ typedef struct app_settings {
     int new_bits;         /* bits per channel of new images: 8, 16 or 32 */
     /* colour_ui.h */
     bool screen_profile; /* fit the colours of pictures to the profile of the screen */
+    /* guides_ui.h: the View menu */
+    bool show_rulers, show_grid, show_guides, lock_guides;
+    int grid_size, grid_parts; /* document pixels between lines, and parts between them */
+    bool snap, snap_guides, snap_grid, snap_canvas, snap_layers;
 } app_settings;
 
 /* Read settings.json in this folder, which ends with a separator. What is

@@ -172,10 +172,31 @@ int fonts_count(void) {
 }
 const char *fonts_name(int i) { return i >= 0 && i < fonts_count() ? g_fonts[i].name : ""; }
 
+/* A name without what differs between the ways of writing it: spaces, hyphens,
+ * capitals and the "Regular", "PS" and "MT" of PostScript names, which PSD files
+ * use ("TimesNewRomanPSMT" is "Times New Roman"). */
+static void plain_name(const char *name, char *out, size_t cap) {
+    size_t n = 0;
+    for (const char *c = name; *c && n + 1 < cap; c++)
+        if (*c != ' ' && *c != '-') out[n++] = (char)SDL_tolower((unsigned char)*c);
+    out[n] = 0;
+    static const char *const TAIL[] = { "regular", "mt", "ps" };
+    for (int i = 0; i < (int)SDL_arraysize(TAIL); i++) {
+        const size_t k = SDL_strlen(TAIL[i]);
+        if (n > k && !SDL_strcmp(out + n - k, TAIL[i])) out[n -= k] = 0;
+    }
+}
+
 int fonts_find(const char *name) {
     prepare();
     for (int i = 0; i < g_count; i++)
         if (!SDL_strcasecmp(g_fonts[i].name, name)) return i;
+    char want[256], have[256];
+    plain_name(name, want, sizeof want);
+    for (int i = 0; want[0] && i < g_count; i++) {
+        plain_name(g_fonts[i].name, have, sizeof have);
+        if (!SDL_strcmp(want, have)) return i;
+    }
     return -1;
 }
 

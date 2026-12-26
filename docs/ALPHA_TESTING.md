@@ -65,6 +65,13 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    paste as layers too. Edit > Settings can keep the clipboard to White Room.
    Edit > Paste as new image (Ctrl+Shift+V) makes an image of its own instead,
    as large as what was copied. Copied files open as if you had chosen them.
+   To line things up: show rulers (Ctrl+R), drag a guide out of one and, with
+   Move, drag it back to remove it. Ctrl+' shows a grid. Layers, selections,
+   the crop box and shapes snap to guides, the grid, the canvas and other
+   layers; hold Ctrl during a drag to place freely. View > Guides, grid and
+   snapping sets the rest. Several layers: Ctrl or Shift+click them in the list,
+   or Ctrl+click and Ctrl+Shift+click with Move. They move, transform, hide,
+   duplicate, delete and group (Ctrl+G) together.
 8. Resize and turn a layer or a selection with Transform (T). Then try Skew,
    Distort, Perspective and Warp in the tool's options; in Free, Ctrl+drag a
    corner to distort it or a side to skew it. Enter applies, Esc goes back.
@@ -168,7 +175,8 @@ sample stroke.
 - Move and Transform keep shapes sharp. Distort, Perspective, Warp and moving
   only selected pixels turn them into pixels, as does painting after Layer > Turn
   shape into pixels.
-- Projects (.ora) keep shapes. PSD and other formats get pixels.
+- Projects (.ora) keep shapes, and so does a PSD opened here again. Other
+  programs and other formats get pixels.
 - Not on an infinite canvas. On a seamless texture a shape is cut off at the edges.
 
 ## Editable filters
@@ -194,9 +202,17 @@ overlay, bevel and emboss, or stroke. They follow the layer as you paint, erase,
 mask or move it, and can be changed at any time.
 
 - Projects (.ora) keep them. Other programs that open the project see the layer
-  without them, and PSD files do not hold them yet. Exported pictures show them.
+  without them. PSD files keep them, for Photoshop too. Exported pictures show them.
 - Not on groups or on an infinite canvas.
 - While the Move tool drags selected pixels, the dragged part shows without them.
+
+## PSD files
+
+Text, layer effects, adjustments and smart objects are now kept. What helps most
+is trying files from Photoshop or another editor, and opening ones saved here in
+it: does text stay text, do effects and adjustments look right, does it complain?
+None of this has been tried in Photoshop yet. A message lists what could not be
+kept when you open or save a file.
 
 ## Materials and shaders
 
@@ -273,6 +289,9 @@ File > New offers three, and the Image menu changes an open image.
 
 ## Known limits
 
+- Infinite canvases have no rulers, guides, grid or snapping.
+- With several layers picked, whole layers move even with a selection, and
+  painting, opacity, blend mode and effects apply to the active layer only.
 - Crop, Image size, Canvas size, Crop to selection and turning the whole image
   are off on an infinite canvas, because it has no size and no edges. Turn or
   flip single layers instead, and use a selection or a mask to cut things out.
