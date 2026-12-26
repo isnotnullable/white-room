@@ -19,6 +19,7 @@ struct matws_host { /* what the editor lends it for one frame */
     void (*status)(void *user, const char *text);
     void (*error)(void *user, const char *text);
     void (*example)(void *user, int i); /* open example material i, later than this call */
+    void (*upscale)(void *user);        /* show the settings for upscaling the textures */
     void *user;
 };
 

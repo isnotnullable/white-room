@@ -714,11 +714,95 @@ static void test_examples(void) {
     }
 }
 
+static void test_upscale(void) {
+    ie_doc *d = ie_example_new(0);
+    CHECK(d);
+    if (!d) return;
+    const int w = ie_doc_width(d), h = ie_doc_height(d);
+    CHECK(ie_doc_load_attachment(d, "shader", "float4 x;", 9));
+    uint8_t *small = (uint8_t *)malloc((size_t)w * h * 4), *colour = (uint8_t *)malloc((size_t)w * h * 16);
+    CHECK(ie_material_channel_rgba(d, IE_CH_COLOUR, small));
+    for (size_t i = 0; i < (size_t)w * h * 4; i++) {
+        uint8_t *p = colour + i * 4;
+        p[0] = 200, p[1] = 100, p[2] = 50, p[3] = 255;
+    }
+    const uint8_t *made[IE_CH_COUNT] = { colour };
+    ie_doc *big = ie_material_upscaled(d, 2, made);
+    CHECK(big);
+    if (big) {
+        CHECK(ie_doc_width(big) == w * 2 && ie_doc_height(big) == h * 2);
+        CHECK(!ie_doc_can_undo(big));
+        CHECK(ie_doc_mode(big) == ie_doc_mode(d));
+        CHECK(ie_doc_attachment_count(big) == ie_doc_attachment_count(d));
+        int channels = 0;
+        uint8_t *a = (uint8_t *)malloc((size_t)w * h * 4), *b = (uint8_t *)malloc((size_t)w * h * 16);
+        for (int c = 0; c < IE_CH_COUNT; c++) {
+            const ie_channel ch = (ie_channel)c;
+            CHECK(ie_material_has_channel(big, ch) == ie_material_has_channel(d, ch));
+            if (!ie_material_has_channel(d, ch)) continue;
+            channels++;
+            CHECK(ie_material_flatten(d, ch, a) && ie_material_flatten(big, ch, b));
+            if (ch == IE_CH_COLOUR) {
+                CHECK(rgb_is(b, 200, 100, 50, 0));
+                continue;
+            }
+            /* The same picture, on average, and it still repeats. */
+            double was = 0, is = 0, inside = 0, seam = 0;
+            const int W = w * 2, H = h * 2;
+            for (size_t i = 0; i < (size_t)w * h; i++) was += a[i * 4];
+            for (size_t i = 0; i < (size_t)W * H; i++) is += b[i * 4];
+            CHECK(fabs(was / (w * h) - is / (W * H)) < 2);
+            for (int y = 0; y < H; y++) {
+                seam += abs(b[((size_t)y * W) * 4] - b[((size_t)y * W + W - 1) * 4]);
+                for (int x = 1; x < W; x++) inside += abs(b[((size_t)y * W + x) * 4] - b[((size_t)y * W + x - 1) * 4]);
+            }
+            CHECK(seam / H < inside / H / (W - 1) * 3 + 2);
+            if (ch == IE_CH_NORMAL)
+                for (size_t i = 0; i < (size_t)W * H; i += 97) {
+                    double len = 0;
+                    for (int k = 0; k < 3; k++) {
+                        const double v = b[i * 4 + k] / 127.5 - 1;
+                        len += v * v;
+                    }
+                    CHECK(fabs(sqrt(len) - 1) < 0.02);
+                }
+        }
+        CHECK(ie_doc_layer_count(big) == channels);
+        free(a);
+        free(b);
+    }
+    ie_doc_free(big);
+    /* A model's normals are made length one again. */
+    if (ie_material_has_channel(d, IE_CH_NORMAL)) {
+        const uint8_t *flat[IE_CH_COUNT] = { NULL };
+        flat[IE_CH_NORMAL] = colour; /* (200, 100, 50) is no unit vector */
+        big = ie_material_upscaled(d, 2, flat);
+        uint8_t *b = (uint8_t *)malloc((size_t)w * h * 16);
+        CHECK(big && ie_material_flatten(big, IE_CH_NORMAL, b));
+        double len = 0;
+        for (int k = 0; k < 3; k++) len += (b[k] / 127.5 - 1) * (b[k] / 127.5 - 1);
+        CHECK(fabs(sqrt(len) - 1) < 0.02);
+        free(b);
+        ie_doc_free(big);
+    }
+    /* 16 bits stay 16 bits. */
+    CHECK(ie_doc_set_format(d, IE_FMT_RGBA16));
+    const uint8_t *none[IE_CH_COUNT] = { NULL };
+    big = ie_material_upscaled(d, 3, none);
+    CHECK(big && ie_doc_format(big) == IE_FMT_RGBA16 && ie_doc_width(big) == w * 3);
+    ie_doc_free(big);
+    CHECK(!ie_material_upscaled(d, 100, none));
+    free(small);
+    free(colour);
+    ie_doc_free(d);
+}
+
 int main(void) {
     test_examples();
     test_export();
     test_channel_tree();
     test_shader_text();
+    test_upscale();
     test_channel_names();
     test_channel_view();
     test_material();

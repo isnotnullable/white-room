@@ -78,7 +78,7 @@ add_library(ie_core STATIC
   src/core/webp.c
   src/core/wheel.c
   src/core/manage.c
-  src/core/material.c
+  src/core/material.c src/core/material_upscale.c
   src/core/mesh.c
   src/core/mesh_io.c
   src/core/mesh_paint.c
