@@ -174,6 +174,7 @@ struct App {
     bool     running, quit_wanted;
     bool     drawing;              /* inside frame() */
     bool     asleep;               /* in the background */
+    bool     keeping;              /* unsaved work is still being put away */
     int      drawn_w, drawn_h;     /* window size of the last frame */
 
     touch    fingers;
@@ -1822,17 +1823,25 @@ static bool SDLCALL while_resizing(void *user, SDL_Event *e) {
 }
 
 #if defined(IE_MOBILE)
+static void keep_going(App *a) {
+    autosave_tick(a->doc, a->path, false, a->simplified);
+    if (!autosave_busy()) { a->keeping = false; mobile_kept(); }
+}
+
 /* The system may end the app without a word once it is in the background. So put
- * unsaved work away before that, whatever the autosave settings say. */
-static void keep(App *a) {
+ * unsaved work away before that, whatever the autosave settings say. If that
+ * takes longer than `ms`, the main loop waits for the rest: an iPhone ends apps
+ * that do not let go. */
+static void keep(App *a, Uint64 ms) {
     bool &on = settings()->autosave;
     const bool was = on;
-    on = true;
+    const Uint64 start = SDL_GetTicks();
+    mobile_keeping();
+    a->keeping = on = true;
     end_stroke(a);
-    while (autosave_busy()) { SDL_Delay(5); autosave_tick(a->doc, a->path, false, a->simplified); }      /* an older state */
     if (!ed_pending(a->ed)) matws_flush(a->material, a->doc);
     autosave_hurry();
-    do { SDL_Delay(1); autosave_tick(a->doc, a->path, false, a->simplified); } while (autosave_busy());
+    do { SDL_Delay(1); keep_going(a); } while (a->keeping && SDL_GetTicks() - start < ms);
     on = was;
 }
 
@@ -1841,8 +1850,13 @@ static bool SDLCALL app_moved(void *user, SDL_Event *e) {
     App *a = (App *)user;
     if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND || e->type == SDL_EVENT_TERMINATING) {
         touch_reset(&a->fingers);
-        if (!a->drawing) keep(a);
-        mobile_kept();
+#if defined(SDL_PLATFORM_IOS)
+        const Uint64 ms = e->type == SDL_EVENT_TERMINATING ? 4500 : 3000;
+#else
+        const Uint64 ms = SDL_MAX_UINT64;                /* the main loop stops when this returns */
+#endif
+        if (!a->drawing) keep(a, ms);
+        else mobile_kept();
         a->asleep = true;
     } else if (e->type == SDL_EVENT_DID_ENTER_FOREGROUND) a->asleep = false;
     return true;
@@ -2026,6 +2040,9 @@ int main(int argc, char **argv) {
             frames = 3;
         }
         if (!a->running) break;
+#if defined(IE_MOBILE)
+        if (a->keeping) keep_going(a);
+#endif
         if (a->asleep) { SDL_Delay(50); continue; }       /* iPhones end apps that draw in the background */
         touch_tick(&a->fingers, SDL_GetTicksNS());
         if (touch_waiting(&a->fingers)) frames = SDL_max(frames, 2);

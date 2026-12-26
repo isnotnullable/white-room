@@ -29,7 +29,7 @@ void autosave_end(void);
 const char *autosave_tick(ie_doc *d, const char *path, bool whole, bool simplified);
 /* Is it time for a tick that may do something? */
 bool autosave_due(void);
-/* Make it time. */
+/* Make it time, and make that copy as fast as possible. */
 void autosave_hurry(void);
 bool autosave_busy(void);
 

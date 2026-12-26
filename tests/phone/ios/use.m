@@ -37,7 +37,7 @@
     [self shot:@"start" after:5];
     [self draw:80 :380 to:300 :520];
     [self shot:@"stroke" after:1];
-    [app twoFingerTap];
+    [self tap:119 :97];                        /* Undo. XCTest's two fingers would land outside the picture */
     [self shot:@"undone" after:1];
     [self tap:177 :97];                        /* Redo */
     [self draw:80 :520 to:300 :400];

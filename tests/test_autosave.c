@@ -231,6 +231,31 @@ static void test_killed(const char *self) {
     autosave_end();
 }
 
+/* A phone puts the app away while an ordinary copy is still being made. */
+static void test_hurry(void) {
+    char err[300] = "";
+    autosave_start(g_dir);
+    CHECK(autosave_found_count() == 0);
+    ie_doc *d = picture();
+    paint(d, 60);
+    settings()->autosave_minutes = 0;
+    autosave_tick(d, NULL, false, false);
+    CHECK(autosave_busy());
+    paint(d, 61);
+    run(d, NULL, false);
+    settings_reset();
+    ie_doc_free(d);
+    autosave_end();
+    CHECK(count(in_dir("recovery/"), "whiteroom-*.ora") == 1);
+    autosave_start(g_dir);
+    CHECK(autosave_found_count() == 1);
+    d = autosave_load(0, err, sizeof err);
+    CHECK(shows(d, 61));
+    ie_doc_free(d);
+    CHECK(autosave_delete(0));
+    autosave_end();
+}
+
 int main(int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[1], "--child")) return child(argv[2]);
     char *here = SDL_GetCurrentDirectory();
@@ -241,6 +266,7 @@ int main(int argc, char **argv) {
     test_settings();
     test_copies();
     test_own_file();
+    test_hurry();
     test_killed(argv[0]);
     clear(g_dir);
     CHECK(ie_tile_live_count() == 0);

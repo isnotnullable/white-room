@@ -174,6 +174,7 @@ bool mobile_export(SDL_Window *win, const char *path, const char *mime) {
     return !threw(e) && ok;
 }
 
+void mobile_keeping(void) {}            /* the activity waits by itself */
 void mobile_kept(void) { JNIEnv *e = env(); (*e)->CallStaticVoidMethod(e, g_class, g_kept); threw(e); }
 void mobile_leave(SDL_Window *win) { (void)win; JNIEnv *e = env(); (*e)->CallStaticVoidMethod(e, g_class, g_leave); threw(e); }
 

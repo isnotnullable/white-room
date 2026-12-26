@@ -191,7 +191,21 @@ const char *mobile_data_dir(void) {
     return dir;
 }
 
-void mobile_kept(void) {}
+static UIBackgroundTaskIdentifier g_task;
+static bool g_has_task;
+
+void mobile_kept(void) {
+    if (!g_has_task) return;
+    g_has_task = false;
+    [UIApplication.sharedApplication endBackgroundTask:g_task];
+}
+
+void mobile_keeping(void) {
+    if (g_has_task) return;
+    g_task = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Recovery copy" expirationHandler:^{ mobile_kept(); }];
+    g_has_task = g_task != UIBackgroundTaskInvalid;
+}
+
 void mobile_leave(SDL_Window *win) { (void)win; }       /* there is no back button */
 
 /* secrets.c uses the keychain here. */
