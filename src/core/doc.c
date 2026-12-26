@@ -668,6 +668,7 @@ ie_doc *ie_doc_new(int w, int h) {
 
 void ie_doc_free(ie_doc *d) {
     if (!d) return;
+    doc_record_forget(d);
     doc_fx_drop(d);
     doc_stroke_free(d);
     ie_undo_free(d->undo);
@@ -825,7 +826,7 @@ static void wrap_flip(void *p) {
     d->wrap = !d->wrap;
 }
 
-bool ie_doc_set_wrap(ie_doc *d, bool on) {
+bool doc_do_set_wrap(ie_doc *d, bool on) {
     static const ie_undo_command FLIP = { wrap_flip, wrap_flip, NULL };
     if (doc_unfit(d)) return false;
     if (d->wrap == on) return true;
@@ -901,7 +902,7 @@ static void format_tables(ie_format fmt) {
     (void)ie_linear_to_srgb16(0.5f);
 }
 
-bool ie_doc_set_format(ie_doc *d, ie_format fmt) {
+bool doc_do_set_format(ie_doc *d, ie_format fmt) {
     static const ie_undo_command SWAP = { format_swap, format_swap, free };
     if (!colour_format(fmt) || doc_busy(d)) return false;
     if (d->fmt == fmt) return true;
@@ -994,7 +995,7 @@ bool doc_insert(ie_doc *d, const layer_item *it, int at, const char *label) {
     return doc_edit_commit(d);
 }
 
-bool ie_doc_add_layer(ie_doc *d, const char *name) {
+bool doc_do_add_layer(ie_doc *d, const char *name) {
     layer_px *px = doc_px_new(d->fmt);
     if (!px) return false;
     layer_item it = doc_item_new(px, IE_LAYER_RASTER, name);
@@ -1086,7 +1087,7 @@ bool ie_doc_load_solid_layer(ie_doc *d, const char *name, const uint8_t rgba[4])
     return false;
 }
 
-bool ie_doc_delete_layer(ie_doc *d, int i) {
+bool doc_do_delete_layer(ie_doc *d, int i) {
     if (!valid_index(d, i)) return false;
     const int lo = ie_doc_layer_first(d, i), n = i - lo + 1;
     if (d->list.count <= n) return false;
@@ -1149,7 +1150,7 @@ bool doc_duplicate_entry(ie_doc *d, int i) {
     return true;
 }
 
-bool ie_doc_duplicate_layer(ie_doc *d, int i) {
+bool doc_do_duplicate_layer(ie_doc *d, int i) {
     if (!valid_index(d, i)) return false;
     const int n = i - ie_doc_layer_first(d, i) + 1;
     const int at = doc_clip_top(d, i) + 1;
@@ -1162,7 +1163,7 @@ bool ie_doc_duplicate_layer(ie_doc *d, int i) {
     return doc_edit_commit(d);
 }
 
-bool ie_doc_move_layer(ie_doc *d, int from, int to) {
+bool doc_do_move_layer(ie_doc *d, int from, int to) {
     if (!valid_index(d, from) || !valid_index(d, to) || from == to) return false;
     if (to == from + 1 || to == from - 1) return ie_doc_move_layer_step(d, from, to > from);
     for (int i = 0; i < d->list.count; i++)
@@ -1286,7 +1287,7 @@ bool ie_doc_can_merge_down(const ie_doc *d, int i) {
     return c.ok;
 }
 
-bool ie_doc_merge_down(ie_doc *d, int i) {
+bool doc_do_merge_down(ie_doc *d, int i) {
     if (!valid_index(d, i) || i < 1) return false;
     ie_doc_commit_preview(d, NULL);
     if (!ie_doc_can_merge_down(d, i)) return false;
@@ -1372,7 +1373,7 @@ static void apply_props(ie_doc *d, int i, const ie_layer_props *p) {
         doc_invalidate_entry(d, i);
 }
 
-bool ie_doc_set_props(ie_doc *d, int i, const ie_layer_props *pin, const char *label) {
+bool doc_do_set_props(ie_doc *d, int i, const ie_layer_props *pin, const char *label) {
     if (!valid_index(d, i)) return false;
     ie_layer_props p = doc_clean_props(pin);
     if (props_equal(&p, &d->list.items[i].props)) return true;
@@ -1412,7 +1413,7 @@ void doc_preview_cancel(ie_doc *d) {
     doc_invalidate_all(d);
 }
 
-void ie_doc_commit_preview(ie_doc *d, const char *label) {
+void doc_do_commit_preview(ie_doc *d, const char *label) {
     if (!d->preview_open) return;
     if (d->fx) {
         doc_fx_drop(d);

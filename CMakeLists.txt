@@ -94,6 +94,7 @@ add_library(ie_core STATIC
   src/core/hlsl.c
   src/core/examples.c
   src/core/export.c
+  src/core/action.c src/core/record.c
   src/platform/dynlib.c
   src/platform/lock.c)
 target_sources(ie_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/icc_data.c) # by cmake/formats.cmake
@@ -129,6 +130,7 @@ if(NOT MSVC)
   set_source_files_properties(third_party/mikktspace/mikktspace.c third_party/ufbx/ufbx.c PROPERTIES COMPILE_OPTIONS "-fno-sanitize=shift")
 endif()
 target_link_libraries(ie_core PRIVATE ie_stb ie_webp ie_svg ie_lcms ie_exr)
+target_link_libraries(ie_core PUBLIC ie_parallel)
 if(UNIX)
   target_link_libraries(ie_core PUBLIC m ${CMAKE_DL_LIBS})
 endif()
@@ -236,8 +238,12 @@ if(IE_BUILD_TESTS)
   target_link_libraries(ie_filter_tests PRIVATE ie_core)
   target_compile_options(ie_filter_tests PRIVATE ${IE_WARNINGS})
   add_test(NAME editable_filters COMMAND ie_filter_tests)
+  add_executable(ie_action_tests tests/test_action.c)
+  target_link_libraries(ie_action_tests PRIVATE ie_core)
+  target_compile_options(ie_action_tests PRIVATE ${IE_WARNINGS})
+  add_test(NAME recorded_actions COMMAND ie_action_tests)
   if(MINGW)                                # the SVG reader is C++
-    foreach(t ie_richtext_tests ie_filter_tests ie_shape_tests ie_style_tests ie_effect_tests ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_retouch_tests ie_format_tests ie_deep_tests ie_float_tests ie_colour_tests ie_print_tests ie_wheel_tests ie_ai_tests)
+    foreach(t ie_action_tests ie_richtext_tests ie_filter_tests ie_shape_tests ie_style_tests ie_effect_tests ie_tests ie_doc_tests ie_material_tests ie_canvas_tests ie_edit_tests ie_retouch_tests ie_format_tests ie_deep_tests ie_float_tests ie_colour_tests ie_print_tests ie_wheel_tests ie_ai_tests)
       target_link_options(${t} PRIVATE -static)
     endforeach()
   endif()
@@ -329,7 +335,7 @@ if(IE_BUILD_APP)
       src/app/ai_ui.cpp src/app/ai_select.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
       src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c src/app/touch.c
       src/app/settings.c src/app/settings_ui.cpp src/app/autosave.c
-      src/app/brush_presets.c src/app/brush_ui.cpp)
+      src/app/brush_presets.c src/app/brush_ui.cpp src/app/action_ui.cpp src/app/batch_job.c)
     target_compile_options(whiteroom PRIVATE ${IE_WARNINGS})
     target_compile_definitions(whiteroom PRIVATE IE_VERSION="${PROJECT_VERSION}-alpha")
     if(IE_MOBILE)
@@ -355,6 +361,15 @@ if(IE_BUILD_APP)
         target_link_options(ie_autosave_tests PRIVATE -static)
       endif()
       add_test(NAME autosave COMMAND $<TARGET_FILE:ie_autosave_tests>)
+
+      add_executable(ie_batch_tests tests/test_batch.c src/app/batch_job.c src/app/files.c)
+      target_include_directories(ie_batch_tests PRIVATE src/app)
+      target_link_libraries(ie_batch_tests PRIVATE ie_core SDL3::SDL3)
+      target_compile_options(ie_batch_tests PRIVATE ${IE_WARNINGS})
+      if(MINGW)
+        target_link_options(ie_batch_tests PRIVATE -static)
+      endif()
+      add_test(NAME batch_files COMMAND $<TARGET_FILE:ie_batch_tests>)
     endif()
     if(WIN32)
       set_target_properties(whiteroom PROPERTIES OUTPUT_NAME WhiteRoom)

@@ -925,7 +925,7 @@ static bool apply_map(ie_doc *d, const mapping *map, ie_filter f, const char *la
     return ok;
 }
 
-bool ie_doc_transform(ie_doc *d, const double m[6], ie_filter f) {
+bool doc_do_transform(ie_doc *d, const double m[6], ie_filter f) {
     const int a = d->list.active;
     if (a < 0 || doc_busy(d)) return false;
     ie_doc_commit_preview(d, NULL);
@@ -936,7 +936,7 @@ bool ie_doc_transform(ie_doc *d, const double m[6], ie_filter f) {
     return apply_map(d, &map, f, label);
 }
 
-bool ie_doc_warp(ie_doc *d, const ie_warp *w, ie_filter f) {
+bool doc_do_warp(ie_doc *d, const ie_warp *w, ie_filter f) {
     if (!ie_warp_valid(w)) return false;
     const double x0 = w->box[0], y0 = w->box[1], bw = w->box[2] - x0, bh = w->box[3] - y0;
     if (!w->curved) { /* a parallelogram is a matrix */
@@ -1303,7 +1303,7 @@ static layer_px *map_copy(const layer_px *src, const void *how) {
     return copy_px(src, &c->m, c->use_cut ? &c->cut : NULL);
 }
 
-bool ie_doc_set_canvas(ie_doc *d, int x, int y, int w, int h, bool cut, const char *label) {
+bool doc_do_set_canvas(ie_doc *d, int x, int y, int w, int h, bool cut, const char *label) {
     if (!ie_doc_size_ok(w, h) || abs(x) > IE_DOC_MAX_SIDE * 2 || abs(y) > IE_DOC_MAX_SIDE * 2) return false;
     if (x == 0 && y == 0 && w == d->w && h == d->h) return false;
     const copy_how how = { { 1, 0, 0, 1, x, y }, { 0, 0, w, h }, cut };
@@ -1311,7 +1311,7 @@ bool ie_doc_set_canvas(ie_doc *d, int x, int y, int w, int h, bool cut, const ch
     return change_canvas(d, w, h, label ? label : "Canvas size", map_copy, &how, m, 1);
 }
 
-bool ie_doc_turn_image(ie_doc *d, ie_turn t) {
+bool doc_do_turn_image(ie_doc *d, ie_turn t) {
     copy_how how;
     memset(&how, 0, sizeof how);
     int w = d->w, h = d->h;
@@ -1352,7 +1352,7 @@ static layer_px *map_scale(const layer_px *src, const void *how) {
     return scale_px(src, &box, c->fx, 0, c->fy, 0, c->f, NULL);
 }
 
-bool ie_doc_scale_image(ie_doc *d, int w, int h, ie_filter f) {
+bool doc_do_scale_image(ie_doc *d, int w, int h, ie_filter f) {
     if (!ie_doc_size_ok(w, h) || (w == d->w && h == d->h)) return false;
     const scale_how how = { (double)w / d->w, (double)h / d->h, f };
     const double m[6] = { how.fx, 0, 0, 0, how.fy, 0 };

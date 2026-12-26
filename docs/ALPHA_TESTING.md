@@ -205,6 +205,27 @@ mask or move it, and can be changed at any time.
 - Not on groups or on an infinite canvas.
 - While the Move tool drags selected pixels, the dragged part shows without them.
 
+## Actions and batches
+
+Edit > Actions records edits and makes them again on another picture. Choose
+Record a new action, edit, then Stop and save. Undo while recording takes a
+step out. Play on this picture runs it, and one undo takes it all back.
+
+File > Batch process runs an action over many files, or only converts or
+shrinks them. Add files or a folder, choose the action, and press Start. The
+results go to a folder "White Room batch" next to the originals, and an
+existing file is never replaced unless you tick Overwrite the original files.
+
+Things to try:
+
+- Record a filter, an adjustment layer and Image size, and run them over photos
+  of different shapes and sizes.
+- Run the same batch twice: the second results get " (2)".
+- Keep painting while a large batch runs.
+
+Brush strokes, text, shapes, pasting, imports and AI results are not recorded.
+The Actions window says so, and leaves them out of the saved action.
+
 ## Materials and shaders
 
 Press F6, or choose View > Material and shader workspace.

@@ -9,6 +9,7 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 
+#include "action_ui.h"
 #include "ai_settings.h"
 #include "ai_ui.h"
 #include "autosave.h"
@@ -1416,7 +1417,9 @@ static void finger_mouse(void *user, const SDL_Event *e) { handle_event((App *)u
 static bool finger_on_canvas(void *user, float x, float y) {
     const App *a = (const App *)user;
     /* In the material workspace the 3D view is next door and takes a mouse. */
-    if (!in_canvas(a, x, y) || a->popup_open || a->want_popup != POPUP_NONE || ai_ui_covers(x, y)) return false;
+    if (!in_canvas(a, x, y) || a->popup_open || a->want_popup != POPUP_NONE || ai_ui_covers(x, y) ||
+        action_ui_covers(x, y))
+        return false;
     const ImGuiWindow *w = NULL;
     ImGui::FindHoveredWindowEx(ImVec2(x, y), false, (ImGuiWindow **)&w, NULL);
     return !w;
@@ -1604,8 +1607,9 @@ static void handle_event(App *a, const SDL_Event *e) {
         a->mx = e->button.x;
         a->my = e->button.y;
         if (in_canvas(a, e->button.x, e->button.y) && !ai_ui_covers(e->button.x, e->button.y) &&
-            !ed_covers(e->button.x, e->button.y) && !style_ui_covers(e->button.x, e->button.y) && !a->popup_open &&
-            a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE)
+            !ed_covers(e->button.x, e->button.y) && !style_ui_covers(e->button.x, e->button.y) &&
+            !action_ui_covers(e->button.x, e->button.y) && !a->popup_open && a->want_popup == POPUP_NONE &&
+            a->dialog == DIALOG_NONE)
             canvas_press(a, &e->button, e->button.which == SDL_PEN_MOUSEID ? a->pen_pressure : 1.0f);
         else if (e->button.button == SDL_BUTTON_LEFT && !io.WantCaptureMouse && !a->popup_open && !a->panning &&
                  a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE && !ie_doc_in_stroke(a->doc) &&
@@ -1649,7 +1653,8 @@ static void handle_event(App *a, const SDL_Event *e) {
     case SDL_EVENT_MOUSE_WHEEL:
         if (in_canvas(a, e->wheel.mouse_x, e->wheel.mouse_y) && !ai_ui_covers(e->wheel.mouse_x, e->wheel.mouse_y) &&
             !ed_covers(e->wheel.mouse_x, e->wheel.mouse_y) && !style_ui_covers(e->wheel.mouse_x, e->wheel.mouse_y) &&
-            !a->popup_open && !ie_doc_in_stroke(a->doc) && !ed_dragging(a->ed)) {
+            !action_ui_covers(e->wheel.mouse_x, e->wheel.mouse_y) && !a->popup_open && !ie_doc_in_stroke(a->doc) &&
+            !ed_dragging(a->ed)) {
             const float k = density(a);
             canvas_zoom_by(a->view, a->doc, SDL_pow(1.2, (double)e->wheel.y), e->wheel.mouse_x * k,
                            e->wheel.mouse_y * k);
@@ -1699,6 +1704,8 @@ static void menus(App *a) {
         if (ImGui::MenuItem("Save as / Export...", KEY_CTRL "+Shift+S", false, idle)) save(a, true);
         if (ImGui::MenuItem("Close", KEY_CTRL "+W", false, idle && can_close(a))) a->close_tab = a->tabs[a->tab].id;
 #if !defined(IE_MOBILE)
+        if (ImGui::MenuItem("Batch process...")) action_ui_show_batch();
+        ImGui::SetItemTooltip("Run an action over many files, or convert or shrink them");
         if (ImGui::MenuItem("Export for print...", NULL, false, idle)) {
             ed_settle(a->ed);
             colour_ui_open_print();
@@ -1723,6 +1730,8 @@ static void menus(App *a) {
         if (new_image) paste_new(a);
         ImGui::EndDisabled();
         ImGui::Separator();
+        if (ImGui::MenuItem("Actions...", NULL, false, idle)) action_ui_show_actions();
+        ImGui::SetItemTooltip("Record edits and make them again on another picture");
         if (ImGui::MenuItem("Settings...", KEY_CTRL "+,", false, idle)) {
             ed_settle(a->ed);
             settings_ui_open();
@@ -2768,6 +2777,12 @@ static bool frame(App *a, bool show = true) {
 #if defined(IE_MOBILE)
     phone_files_frame();
 #endif
+    const char *acted = NULL;
+    const bool acting = action_ui_frame(a->doc, settle, a, &acted);
+    if (acted) {
+        set_status(a, "%s", acted);
+        a->fit_wanted = true; /* the size may have changed */
+    }
     print_ui_frame(a->doc);
     if (print_ui_waiting()) set_status(a, "Printing...");
     ai_ui_windows(a->doc,
@@ -2850,7 +2865,7 @@ static bool frame(App *a, bool show = true) {
     if (SDL_RenderPresent(a->ren)) gfx_shown();
     update_title(a);
     a->drawing = false;
-    return pending || moving || print_ui_waiting() || font_list_busy();
+    return pending || moving || acting || print_ui_waiting() || font_list_busy();
 }
 
 /* While the border is dragged, Windows keeps the main loop waiting. Draw from
@@ -3181,6 +3196,7 @@ int main(int argc, char **argv) {
 
     App *a = &app;
     a->ev_dialog = SDL_RegisterEvents(1);
+    action_ui_open(a->win, folder);
 #if defined(IE_MOBILE)
     a->touch_ui = true;
     mobile_init();
@@ -3451,6 +3467,7 @@ int main(int argc, char **argv) {
     SDL_HideWindow(a->win); /* a copy that is being made may take a moment to end */
     autosave_end();
     matws_free(a->material);
+    action_ui_close();
     ai_ui_shutdown();
     print_ui_shutdown();
     brush_ui_shutdown();
