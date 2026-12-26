@@ -36,6 +36,8 @@ void canvas_zoom_by(canvas *c, ie_doc *d, double factor, float px, float py); /*
 void canvas_actual_size(canvas *c, ie_doc *d);
 void canvas_pan(canvas *c, ie_doc *d, float dx, float dy);
 void canvas_to_doc(const canvas *c, const ie_doc *d, float px, float py, double *x, double *y);
+/* The frame starts now: work done before canvas_draw counts against it. */
+void canvas_frame_began(canvas *c);
 /* Returns true when parts of the picture are still being computed. */
 bool canvas_draw(canvas *c, ie_doc *d);
 

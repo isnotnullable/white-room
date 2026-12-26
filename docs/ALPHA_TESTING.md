@@ -46,8 +46,9 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    scroll to zoom, hold Space and drag to move. What each type can hold is in
    [FILE_FORMATS.md](FILE_FORMATS.md).
    Choose several files at once, or drop them on the window: each gets a tab.
-   Ctrl+Tab goes to the next one and Ctrl+W closes one. A dot marks unsaved
-   changes. An empty image that you never touched makes way for the first file.
+   Ctrl+Tab goes to the next one. Ctrl+W or the cross on its tab closes one,
+   also the last, which leaves an empty image. A dot marks unsaved changes. An
+   empty image that you never touched makes way for the first file.
 2. Paint with the brush (B), change size with `[` and `]`, erase (E), fill
    (G), pick a colour (Alt+click). Choose colours on the wheel: the ring sets the
    hue, the triangle how pure, light or dark it is.
@@ -135,7 +136,7 @@ workspace. Each one opens as a new document with a layer for each texture:
 | Stream | Ripples that follow a flow map | Paint blue on `[texture1]` for foam |
 | Raised tiles | Parallax depth on a flat square | Turn the view, move Depth |
 
-Under the materials are two submenus of example shaders, which work out their
+Under the materials are three submenus of example shaders, which work out their
 whole picture themselves. **Space shaders** has Black hole, Starfield, Nebula,
 Spiral galaxy, Comet, Hyperspace, Star, Gas giant, Living planet and Cratered
 moon. **Nature and effects shaders** has Aurora, Ocean sunset, Fireworks,
@@ -143,6 +144,11 @@ Lightning storm, Campfire, Snowfall, Rainy window, Underwater, Plasma orb and
 Hologram. The flat scenes are image shaders, so "Apply to active layer" keeps a
 frame as a picture. Turn off "Own night sky" in Snowfall, or "Own city lights" in
 Rainy window, to use them on your own picture.
+
+**Weapon effect shaders** has Laser beam, Lightning gun, Plasma bolt, Rail gun,
+Energy blade, Muzzle flash, Explosion, Shockwave, Flamethrower, Ice blast, Homing
+missiles and Energy shield. Tick "Transparent background" before applying one of
+the flat effects to get a layer you can lay over another picture.
 
 1. Open a texture. It shows on a ball. In the Model tab load a `.glb`, `.gltf`,
    `.fbx` or `.obj` file, or drop one on the window. Drag to turn it, scroll to
@@ -163,7 +169,8 @@ Rainy window, to use them on your own picture.
 9. Save as `.ora` and reopen it: the model, the shader and its settings come back.
 10. The shader text is coloured and numbered, and the line of an error turns red.
     Rest the mouse on a colour written as numbers, such as `float3(1, 0.5, 0)`,
-    or on the name of a colour setting, to see it.
+    or on the name of a colour setting, to see it. "Colours" above the text
+    lists them all; pick one to go to its line.
 
 ## Canvas types
 
