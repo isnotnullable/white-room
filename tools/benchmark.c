@@ -64,7 +64,12 @@ static double memory_mb(void) { /* what the process has asked for and holds now 
 #endif
 }
 
-static int workers(void) { /* as many as the editor takes, see effect_job.c */
+/* As many as the editor takes, see effect_job.c. IE_BENCH_THREADS tries another
+ * number. */
+static int workers(void) {
+    const char *asked = getenv("IE_BENCH_THREADS");
+    const int t = asked ? atoi(asked) : 0;
+    if (t > 0) return t > 64 ? 64 : t;
 #if defined(_WIN32)
     const int n = (int)GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) - 1;
 #else
@@ -101,7 +106,7 @@ static void *work(void *user) {
 #endif
 
 static bool run_filter(ie_doc *d, ie_effect_type type) {
-    thread t[16];
+    thread t[64];
     const int n = workers();
     int started = 0;
     const ie_effect e = ie_effect_default(type);
