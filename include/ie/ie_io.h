@@ -21,7 +21,8 @@ typedef enum ie_file_kind {
     IE_FILE_PSD,        /* keeps layers, groups, masks and most adjustments */
     IE_FILE_WEBP,       /* lossless */
     IE_FILE_TIFF,       /* Deflate compression */
-    IE_FILE_GIF         /* at most 256 colours */
+    IE_FILE_GIF,        /* at most 256 colours */
+    IE_FILE_PDF         /* one page, lossless; cannot be opened again */
 } ie_file_kind;
 
 typedef struct ie_buf {

@@ -103,6 +103,9 @@ in the meantime, White Room leaves it alone and keeps a recovery copy instead.
    (N) darkens; choose shadows, midtones or highlights. Clone (S) copies from
    the place you Alt+click, without fitting it in.
 
+19. File > Save as / Export: choose PDF. Open the file in a PDF reader and check
+   the page size, the colours and any transparent areas.
+
 ## Materials and shaders
 
 Press F6, or choose View > Material and shader workspace.
@@ -207,6 +210,7 @@ File > New offers three, and the Image menu changes an open image.
 - Most printers leave a few millimetres blank at the edges, so an image that
   fills the paper loses its rim at actual size. Fit to page keeps all of it.
 - One image prints on one page: no posters over several sheets.
+- PDF export writes one flat page, and PDF files cannot be opened.
 - On Linux and macOS printing uses CUPS. The preview does not know the blank
   edges of the printer.
 - 8 or 16 bits per channel, not 32. In 16-bit images, layer masks, selections, brush
