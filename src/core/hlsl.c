@@ -2,6 +2,8 @@
 /* Tokens and written-out colours in HLSL text, for the shader editor. */
 #include "ie/ie_hlsl.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bool digit(char c) { return c >= '0' && c <= '9'; }
@@ -13,52 +15,198 @@ static bool letter(char c) {
 
 static bool blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
-static const char KEYWORDS[] =
-    " break case cbuffer centroid class const continue default discard do else export extern false for groupshared if "
-    "in inline inout interface linear namespace nointerpolation noperspective out packoffset precise register return "
-    "row_major column_major sample shared snorm static struct switch tbuffer true typedef uniform unorm volatile "
-    "while ";
+/* ---- the style ---- */
 
-/* Also with a size, as in float3 or float4x4. */
-static const char *const SIZED[] = { "bool",     "int",       "uint",       "dword",    "half",
-                                     "float",    "double",    "min10float", "min12int", "min16float",
-                                     "min16int", "min16uint", "int16_t",    "uint16_t", "float16_t" };
+/* The word lists, in the order in which a word found in two of them counts. */
+enum { KEYWORDS, TYPES, SIZED, BUILTINS, LISTS };
 
-static const char TYPES[] =
-    " void string vector matrix sampler SamplerState SamplerComparisonState Texture1D Texture2D Texture3D TextureCube "
-    "Texture2DArray RWTexture2D Buffer StructuredBuffer RWStructuredBuffer Surface ";
+#define STYLE_MAX (64 * 1024)
 
-static const char BUILTINS[] =
-    /* HLSL's own functions */
-    " abs acos all any asin atan atan2 ceil clamp clip cos cosh cross ddx ddy degrees determinant distance dot exp "
-    "exp2 faceforward floor fmod frac frexp fwidth isinf isnan ldexp length lerp lit log log10 log2 mad max min modf "
-    "mul normalize pow radians rcp reflect refract round rsqrt saturate sign sin sincos sinh smoothstep sqrt step tan "
-    "tanh transpose trunc "
-    /* what the fixed parts of every shader provide */
-    "shade lightOne lightEnvironment resample colourAt normalAt roughnessAt metallicAt occlusionAt heightAt emissiveAt "
-    "texture1At texture2At texture3At texture4At environment noise fbm hash21 luminance srgbToLinear linearToSrgb Time "
-    "CameraPosition LightDirection LightStrength LightColour EnvironmentStrength TextureSize PI ";
+struct ie_hlsl_style {
+    char *words[LISTS]; /* each " one two three " */
+    uint32_t colour[IE_HLSL_KINDS];
+    bool set[IE_HLSL_KINDS];
+};
+
+static const struct {
+    const char *name;
+    ie_hlsl_kind kind;
+} COLOURS[] = { { "text", IE_HLSL_NAME },        { "comment", IE_HLSL_COMMENT },   { "directive", IE_HLSL_DIRECTIVE },
+                { "keyword", IE_HLSL_KEYWORD },  { "type", IE_HLSL_TYPE },         { "number", IE_HLSL_NUMBER },
+                { "string", IE_HLSL_STRING },    { "function", IE_HLSL_FUNCTION }, { "builtin", IE_HLSL_BUILTIN },
+                { "punctuation", IE_HLSL_PUNCT } };
+
+/* #RRGGBB or #RRGGBBAA. */
+static bool hex_colour(const char *s, size_t n, uint32_t *out) {
+    if ((n != 7 && n != 9) || s[0] != '#') return false;
+    uint32_t v = 0;
+    for (size_t i = 1; i < n; i++) {
+        const char c = s[i];
+        const int d = digit(c)               ? c - '0'
+                      : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                      : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                             : -1;
+        if (d < 0) return false;
+        v = v << 4 | (uint32_t)d;
+    }
+    *out = n == 7 ? v << 8 | 0xff : v;
+    return true;
+}
+
+/* Sections of the file: the lists, then these. */
+enum { PLAIN = LISTS, COLOUR_SECTION, COLOR_SECTION, SECTIONS, NONE, UNKNOWN };
+
+static const char *const SECTION_NAMES[SECTIONS] = { "keywords", "types",   "sized-types", "builtins",
+                                                     "plain",    "colours", "colors" };
+
+/* Take a word out of a list, if it is there. */
+static void drop_word(char *list, const char *w, size_t n) {
+    for (char *p = list; p && (p = strchr(p, ' ')) != NULL;) {
+        p++;
+        if (!strncmp(p, w, n) && p[n] == ' ') {
+            memmove(p, p + n + 1, strlen(p + n + 1) + 1);
+            p--;
+        }
+    }
+}
+
+/* A word belongs to one list: the one it was written in last, or none. */
+static bool put_word(ie_hlsl_style *s, int to, const char *w, size_t n) {
+    for (int i = 0; i < LISTS; i++) drop_word(s->words[i], w, n);
+    if (to == PLAIN) return true;
+    const size_t had = s->words[to] ? strlen(s->words[to]) : 1;
+    char *t = (char *)realloc(s->words[to], had + n + 2);
+    if (!t) return false;
+    if (!s->words[to]) t[0] = ' ';
+    memcpy(t + had, w, n);
+    t[had + n] = ' ';
+    t[had + n + 1] = 0;
+    s->words[to] = t;
+    return true;
+}
+
+/* The words of one line. NULL, or what is wrong with it. */
+static const char *put_words(ie_hlsl_style *s, int to, const char *p, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (!letter(p[i]) && !digit(p[i]) && !blank(p[i]))
+            return "words are letters, digits and _, with blanks between them";
+    for (size_t i = 0; i < n;) {
+        size_t e = i;
+        while (e < n && !blank(p[e])) e++;
+        if (e > i && !put_word(s, to, p + i, e - i)) return "out of memory";
+        i = e + 1;
+    }
+    return NULL;
+}
+
+/* "comment = #RRGGBB". NULL, or what is wrong with it. */
+static const char *put_colour(ie_hlsl_style *s, const char *p, size_t n) {
+    const char *eq = (const char *)memchr(p, '=', n);
+    if (!eq) return "there is no \"=\"";
+    size_t key = (size_t)(eq - p);
+    while (key && blank(p[key - 1])) key--;
+    const char *v = eq + 1;
+    size_t m = (size_t)(p + n - v);
+    while (m && blank(*v)) v++, m--;
+    for (size_t i = 0; i < sizeof COLOURS / sizeof *COLOURS; i++) {
+        if (key != strlen(COLOURS[i].name) || memcmp(p, COLOURS[i].name, key)) continue;
+        uint32_t c;
+        if (!hex_colour(v, m, &c)) return "a colour is written as #RRGGBB or #RRGGBBAA";
+        s->colour[COLOURS[i].kind] = c;
+        s->set[COLOURS[i].kind] = true;
+        return NULL;
+    }
+    return "there is no colour of this name";
+}
+
+bool ie_hlsl_style_read(ie_hlsl_style *s, const char *text, size_t len, char *err, size_t errlen) {
+    if (err && errlen) err[0] = 0;
+    if (len > STYLE_MAX || memchr(text, 0, len)) {
+        if (err && errlen) snprintf(err, errlen, "this is not a text file of a sensible size");
+        return false;
+    }
+    bool good = true;
+    int section = NONE;
+    /* Some editors start a file with a byte order mark. */
+    size_t at = len >= 3 && !memcmp(text, "\xef\xbb\xbf", 3) ? 3 : 0;
+    for (int line = 1; at < len; line++) {
+        const char *nl = (const char *)memchr(text + at, '\n', len - at);
+        const size_t end = nl ? (size_t)(nl - text) : len;
+        size_t a = at, b = end;
+        at = end + 1;
+        const char *comment = (const char *)memchr(text + a, ';', b - a);
+        if (comment) b = (size_t)(comment - text);
+        while (a < b && blank(text[a])) a++;
+        while (b > a && blank(text[b - 1])) b--;
+        if (a == b) continue;
+        const char *why = NULL;
+        if (text[a] == '[') {
+            section = UNKNOWN;
+            for (int i = 0; i < SECTIONS; i++) {
+                const size_t n = strlen(SECTION_NAMES[i]);
+                if (b - a == n + 2 && text[b - 1] == ']' && !memcmp(text + a + 1, SECTION_NAMES[i], n)) section = i;
+            }
+            if (section == UNKNOWN) why = "there is no section of this name";
+        } else if (section == NONE)
+            why = "this comes before the first [section]";
+        else if (section == COLOUR_SECTION || section == COLOR_SECTION)
+            why = put_colour(s, text + a, b - a);
+        else if (section != UNKNOWN) /* its heading has been reported */
+            why = put_words(s, section, text + a, b - a);
+        if (why && good) {
+            good = false;
+            if (err && errlen) snprintf(err, errlen, "line %d: %s", line, why);
+        }
+    }
+    return good;
+}
+
+ie_hlsl_style *ie_hlsl_style_new(void) {
+    ie_hlsl_style *s = (ie_hlsl_style *)calloc(1, sizeof *s);
+    if (s) ie_hlsl_style_read(s, ie_hlsl_style_default, strlen(ie_hlsl_style_default), NULL, 0);
+    return s;
+}
+
+void ie_hlsl_style_free(ie_hlsl_style *s) {
+    if (!s) return;
+    for (int i = 0; i < LISTS; i++) free(s->words[i]);
+    free(s);
+}
+
+bool ie_hlsl_style_colour(const ie_hlsl_style *s, ie_hlsl_kind k, uint32_t *rgba) {
+    if (!s || (unsigned)k >= IE_HLSL_KINDS || !s->set[k]) return false;
+    *rgba = s->colour[k];
+    return true;
+}
+
+/* ---- tokens ---- */
 
 /* True when the word is one of a list written as " one two three ". */
 static bool listed(const char *list, const char *w, size_t n) {
-    for (const char *p = list; (p = strchr(p, ' ')) != NULL;) {
+    for (const char *p = list; p && (p = strchr(p, ' ')) != NULL;) {
         p++;
         if (!strncmp(p, w, n) && p[n] == ' ') return true;
     }
     return false;
 }
 
-static bool type_name(const char *w, size_t n) {
-    if (listed(TYPES, w, n)) return true;
-    for (size_t i = 0; i < sizeof SIZED / sizeof *SIZED; i++) {
-        const size_t k = strlen(SIZED[i]);
-        if (n < k || memcmp(w, SIZED[i], k)) continue;
-        const char *s = w + k;
-        const size_t m = n - k;
-        if (!m || (m == 1 && s[0] >= '1' && s[0] <= '4')) return true;
-        if (m == 3 && s[0] >= '1' && s[0] <= '4' && s[1] == 'x' && s[2] >= '1' && s[2] <= '4') return true;
+/* A word of the list, alone or with a size after it. */
+static bool sized(const char *list, const char *w, size_t n) {
+    if (listed(list, w, n)) return true;
+    if (n > 1 && w[n - 1] >= '1' && w[n - 1] <= '4') {
+        if (listed(list, w, n - 1)) return true;
+        if (n > 3 && w[n - 2] == 'x' && w[n - 3] >= '1' && w[n - 3] <= '4') return listed(list, w, n - 3);
     }
     return false;
+}
+
+static ie_hlsl_kind word_kind(const ie_hlsl_style *s, const char *w, size_t n, bool call) {
+    if (s) {
+        if (listed(s->words[KEYWORDS], w, n)) return IE_HLSL_KEYWORD;
+        if (listed(s->words[TYPES], w, n) || sized(s->words[SIZED], w, n)) return IE_HLSL_TYPE;
+        if (listed(s->words[BUILTINS], w, n)) return IE_HLSL_BUILTIN;
+    }
+    return call ? IE_HLSL_FUNCTION : IE_HLSL_NAME;
 }
 
 /* Only blanks between the start of its line and i. */
@@ -71,7 +219,7 @@ static bool comment_at(const char *s, size_t len, size_t i) {
     return i + 1 < len && s[i] == '/' && (s[i + 1] == '/' || s[i + 1] == '*');
 }
 
-bool ie_hlsl_next(const char *s, size_t len, size_t *pos, ie_hlsl_token *t) {
+bool ie_hlsl_next(const ie_hlsl_style *style, const char *s, size_t len, size_t *pos, ie_hlsl_token *t) {
     size_t i = *pos;
     while (i < len && blank(s[i])) i++;
     if (i >= len) {
@@ -115,11 +263,7 @@ bool ie_hlsl_next(const char *s, size_t len, size_t *pos, ie_hlsl_token *t) {
         const size_t n = i - a;
         size_t k = i;
         while (k < len && blank(s[k])) k++;
-        kind = listed(KEYWORDS, s + a, n)   ? IE_HLSL_KEYWORD
-               : type_name(s + a, n)        ? IE_HLSL_TYPE
-               : listed(BUILTINS, s + a, n) ? IE_HLSL_BUILTIN
-               : k < len && s[k] == '('     ? IE_HLSL_FUNCTION
-                                            : IE_HLSL_NAME;
+        kind = word_kind(style, s + a, n, k < len && s[k] == '(');
     } else
         i++;
     t->start = a;
@@ -133,7 +277,7 @@ bool ie_hlsl_next(const char *s, size_t len, size_t *pos, ie_hlsl_token *t) {
 
 /* The next token that is not a comment. */
 static bool code(const char *s, size_t len, size_t *pos, ie_hlsl_token *t) {
-    while (ie_hlsl_next(s, len, pos, t))
+    while (ie_hlsl_next(NULL, s, len, pos, t))
         if (t->kind != IE_HLSL_COMMENT) return true;
     return false;
 }
@@ -184,7 +328,7 @@ static int numbers(const char *s, size_t len, size_t *pos, const char *close, fl
 /* 3 or 4 for float3, half4 and the like, else 0. */
 static int vector_size(const char *s, const ie_hlsl_token *t) {
     static const char *const BASE[] = { "float", "half", "min16float" };
-    if (t->kind != IE_HLSL_TYPE) return 0;
+    if (t->kind == IE_HLSL_STRING || t->kind == IE_HLSL_DIRECTIVE) return 0;
     for (size_t i = 0; i < sizeof BASE / sizeof *BASE; i++) {
         const size_t k = strlen(BASE[i]);
         if (t->len == k + 1 && !memcmp(s + t->start, BASE[i], k)) {

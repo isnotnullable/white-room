@@ -93,6 +93,9 @@ add_library(ie_core STATIC
   src/platform/dynlib.c
   src/platform/lock.c)
 target_sources(ie_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/icc_data.c) # by cmake/formats.cmake
+include(cmake/embed_highlighting.cmake)
+ie_embed_highlighting(${CMAKE_CURRENT_BINARY_DIR}/highlighting_data.c)
+target_sources(ie_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/highlighting_data.c)
 target_include_directories(ie_core PUBLIC include PRIVATE src/core)
 target_compile_options(ie_core PRIVATE ${IE_WARNINGS})
 

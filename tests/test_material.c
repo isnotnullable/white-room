@@ -475,36 +475,72 @@ static void test_bakes(void) {
 }
 
 /* The token that starts where `word` first does has this kind and length. */
-static bool token_is(const char *text, const char *word, ie_hlsl_kind kind, size_t len) {
+static bool token_is(const ie_hlsl_style *style, const char *text, const char *word, ie_hlsl_kind kind, size_t len) {
     const size_t at = (size_t)(strstr(text, word) - text);
     size_t pos = 0;
     ie_hlsl_token t;
-    while (ie_hlsl_next(text, strlen(text), &pos, &t))
+    while (ie_hlsl_next(style, text, strlen(text), &pos, &t))
         if (t.start == at) return t.kind == kind && t.len == len;
     return false;
 }
 
 static void test_hlsl_tokens(void) {
+    ie_hlsl_style *st = ie_hlsl_style_new();
     const char *s = "  #define A 1 // why\n"
                     "/* two\nlines */ float4x4 m; if (x) Mine(lerp(0.5.xxx, 1e-3f, .5)); \"a\\\"b\" caf\xc3\xa9";
-    CHECK(token_is(s, "#define", IE_HLSL_DIRECTIVE, 12));
-    CHECK(token_is(s, "// why", IE_HLSL_COMMENT, 6));
-    CHECK(token_is(s, "/* two", IE_HLSL_COMMENT, 15));
-    CHECK(token_is(s, "float4x4", IE_HLSL_TYPE, 8));
-    CHECK(token_is(s, "if", IE_HLSL_KEYWORD, 2));
-    CHECK(token_is(s, "Mine", IE_HLSL_FUNCTION, 4));
-    CHECK(token_is(s, "lerp", IE_HLSL_BUILTIN, 4));
-    CHECK(token_is(s, "0.5", IE_HLSL_NUMBER, 3));
-    CHECK(token_is(s, "1e-3f", IE_HLSL_NUMBER, 5));
-    CHECK(token_is(s, ".5)", IE_HLSL_NUMBER, 2));
-    CHECK(token_is(s, "\"a", IE_HLSL_STRING, 6));
-    CHECK(token_is(s, "caf", IE_HLSL_NAME, 5));
+    CHECK(token_is(st, s, "#define", IE_HLSL_DIRECTIVE, 12));
+    CHECK(token_is(st, s, "// why", IE_HLSL_COMMENT, 6));
+    CHECK(token_is(st, s, "/* two", IE_HLSL_COMMENT, 15));
+    CHECK(token_is(st, s, "float4x4", IE_HLSL_TYPE, 8));
+    CHECK(token_is(st, s, "if", IE_HLSL_KEYWORD, 2));
+    CHECK(token_is(st, s, "Mine", IE_HLSL_FUNCTION, 4));
+    CHECK(token_is(st, s, "lerp", IE_HLSL_BUILTIN, 4));
+    CHECK(token_is(st, s, "0.5", IE_HLSL_NUMBER, 3));
+    CHECK(token_is(st, s, "1e-3f", IE_HLSL_NUMBER, 5));
+    CHECK(token_is(st, s, ".5)", IE_HLSL_NUMBER, 2));
+    CHECK(token_is(st, s, "\"a", IE_HLSL_STRING, 6));
+    CHECK(token_is(st, s, "caf", IE_HLSL_NAME, 5));
     /* Cut off anywhere, it still comes to an end inside the text. */
     for (size_t n = 0; n <= strlen(s); n++) {
         size_t pos = 0;
         ie_hlsl_token t;
-        while (ie_hlsl_next(s, n, &pos, &t)) CHECK(t.len && t.start + t.len <= n);
+        while (ie_hlsl_next(st, s, n, &pos, &t)) CHECK(t.len && t.start + t.len <= n);
     }
+    ie_hlsl_style_free(st);
+}
+
+static void test_hlsl_style(void) {
+    ie_hlsl_style *st = ie_hlsl_style_new();
+    char err[160];
+    uint32_t c = 0;
+    /* The built-in file is read whole. */
+    CHECK(ie_hlsl_style_read(st, ie_hlsl_style_default, strlen(ie_hlsl_style_default), err, sizeof err));
+    CHECK(ie_hlsl_style_colour(st, IE_HLSL_COMMENT, &c) && c == 0x7A8E80FFu);
+    CHECK(!ie_hlsl_style_colour(st, IE_HLSL_NAME, &c));
+    CHECK(token_is(st, "float4x4 x", "float4x4", IE_HLSL_TYPE, 8));
+    CHECK(token_is(st, "float5 x", "float5", IE_HLSL_NAME, 6));
+
+    const char *f = "\xef\xbb\xbf; mine\r\n[colors]\r\ncomment=#01020304 ; see-through\r\ntext = #ABCDEF\r\n"
+                    "[types]\nMine\twords_2\nreturn\n[plain]\nvoid lerp";
+    CHECK(ie_hlsl_style_read(st, f, strlen(f), err, sizeof err) && !err[0]);
+    CHECK(ie_hlsl_style_colour(st, IE_HLSL_COMMENT, &c) && c == 0x01020304u);
+    CHECK(ie_hlsl_style_colour(st, IE_HLSL_NAME, &c) && c == 0xABCDEFFFu);
+    CHECK(token_is(st, "Mine a", "Mine", IE_HLSL_TYPE, 4));
+    CHECK(token_is(st, "Surface a", "Surface", IE_HLSL_TYPE, 7)); /* added to, not replaced */
+    CHECK(token_is(st, "return a", "return", IE_HLSL_TYPE, 6));   /* moved */
+    CHECK(token_is(st, "void a", "void", IE_HLSL_NAME, 4));       /* switched off */
+    CHECK(token_is(st, "lerp a", "lerp", IE_HLSL_NAME, 4));
+
+    /* A bad line is named and left out; the others still count. */
+    const char *b = "[colours]\ntype = #111111\nnumber = red\nnonsense\nstring = #222222\n";
+    CHECK(!ie_hlsl_style_read(st, b, strlen(b), err, sizeof err) && !strncmp(err, "line 3:", 7));
+    CHECK(ie_hlsl_style_colour(st, IE_HLSL_STRING, &c) && c == 0x222222FFu);
+    CHECK(ie_hlsl_style_colour(st, IE_HLSL_NUMBER, &c) && c == 0xF0AA69FFu);
+    CHECK(!ie_hlsl_style_read(st, "[types]\na-b", 11, err, sizeof err));
+    CHECK(!ie_hlsl_style_read(st, "[nope]\nx", 8, err, sizeof err) && !strncmp(err, "line 1:", 7));
+    CHECK(!ie_hlsl_style_read(st, "word", 4, err, sizeof err));
+    CHECK(!ie_hlsl_style_read(st, "a\0b", 3, err, sizeof err) && err[0]);
+    ie_hlsl_style_free(st);
 }
 
 static void test_hlsl_colours(void) {
@@ -870,6 +906,7 @@ int main(void) {
     test_export();
     test_channel_tree();
     test_hlsl_tokens();
+    test_hlsl_style();
     test_hlsl_colours();
     test_shader_text();
     test_upscale();

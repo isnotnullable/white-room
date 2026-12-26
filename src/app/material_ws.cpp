@@ -2,6 +2,7 @@
 #include "material_ws.h"
 #include "theme.h"
 
+#include "ai_settings.h"
 #include "bake_job.h"
 #include "code_edit.h"
 #include "edit_tools.h"
@@ -21,6 +22,7 @@
 #define KEY_MODEL  "model" /* a .glb, or "shape:Cube" */
 #define KEY_SHADER "shader.hlsl"
 #define KEY_VALUES "shader.values"
+#define STYLE_FILE "shader_highlighting.ini" /* in the user's folder */
 
 #define TEXT_MAX         (256 * 1024)
 #define MAX_TEXTURE_SIDE 4096
@@ -87,7 +89,14 @@ struct matws {
     char messages[8192];
     bool failed;
     code_mark mark; /* a line picked from the colour list */
-    char *watch;    /* .hlsl file to reload when it changes */
+
+    /* how the text is coloured */
+    ie_hlsl_style *style;
+    char style_path[1200]; /* the user's own file, which need not be there */
+    char style_error[200];
+    SDL_Time style_time; /* of the file as last read; 0 when there was none */
+    Uint64 style_next;
+    char *watch; /* .hlsl file to reload when it changes */
     SDL_Time watch_time;
     Uint64 watch_next;
     SDL_Texture *image_tex;
@@ -166,6 +175,9 @@ static void reset_camera(matws *m) {
 matws *matws_new(SDL_Window *w, SDL_Renderer *r) {
     matws *m = (matws *)SDL_calloc(1, sizeof *m);
     if (!m) return NULL;
+    char folder[1024];
+    ai_settings_folder(folder, sizeof folder);
+    SDL_snprintf(m->style_path, sizeof m->style_path, "%s" STYLE_FILE, folder);
     m->text = (char *)SDL_calloc(1, TEXT_MAX);
     if (!m->text) {
         SDL_free(m);
@@ -267,6 +279,7 @@ void matws_free(matws *m) {
     ie_shader_free(m->shader);
     SDL_free(m->px);
     SDL_free(m->text);
+    ie_hlsl_style_free(m->style);
     SDL_free(m->watch);
     SDL_free(m->export_dir);
     SDL_free(m);
@@ -418,6 +431,60 @@ static void set_model_file(matws *m, const matws_host *h, const char *path) {
     ie_mesh_free(mesh);
     m->open = true;
 }
+
+/* ---- highlighting ---- */
+
+/* Read the user's file when it appears, changes or goes. */
+static void check_style(matws *m) {
+    const Uint64 now = SDL_GetTicks();
+    if (now < m->style_next) return;
+    m->style_next = now + 500;
+    SDL_PathInfo info;
+    const SDL_Time time = SDL_GetPathInfo(m->style_path, &info) ? info.modify_time : 0;
+    if (m->style && time == m->style_time) return;
+    ie_hlsl_style *s = ie_hlsl_style_new();
+    if (!s) return;
+    ie_hlsl_style_free(m->style);
+    m->style = s;
+    m->style_time = time;
+    m->style_error[0] = 0;
+    if (!time) return;
+    size_t n = 0;
+    char err[160];
+    char *text = (char *)app_read_file(m->style_path, &n, err, sizeof err);
+    if (!text) {
+        SDL_snprintf(m->style_error, sizeof m->style_error, STYLE_FILE ": %s", err);
+        return;
+    }
+    if (!ie_hlsl_style_read(s, text, n, err, sizeof err))
+        SDL_snprintf(m->style_error, sizeof m->style_error, STYLE_FILE ", %s", err);
+    SDL_free(text);
+}
+
+#ifndef IE_MOBILE
+static void edit_style(matws *m, const matws_host *h) {
+    char err[200];
+    if (!app_file_exists(m->style_path) &&
+        !app_write_file(m->style_path, ie_hlsl_style_default, SDL_strlen(ie_hlsl_style_default), err, sizeof err)) {
+        h->error(h->user, err);
+        return;
+    }
+    /* As a file URL: blanks and the like written as %20. */
+    char url[sizeof m->style_path * 3 + 16];
+    size_t k = SDL_strlcpy(url, m->style_path[0] == '/' ? "file://" : "file:///", sizeof url);
+    for (const char *p = m->style_path; *p; p++) {
+        const unsigned char c = (unsigned char)*p;
+        if (SDL_isalnum(c) || SDL_strchr("/:._-~", c))
+            url[k++] = (char)c;
+        else if (c == '\\')
+            url[k++] = '/';
+        else
+            k += (size_t)SDL_snprintf(url + k, 4, "%%%02X", c);
+    }
+    url[k] = 0;
+    say(h, SDL_OpenURL(url) ? "Opened %s" : "No program opened it. The file is %s", m->style_path);
+}
+#endif
 
 /* ---- shader text ---- */
 
@@ -1494,13 +1561,23 @@ static void tab_shader(matws *m, const matws_host *h) {
         ImGui::PopStyleColor();
         if (m->failed && m->program) ImGui::TextDisabled("The view still shows the last version that worked.");
     }
+    check_style(m);
     code_colours(m->text, m->shader, &m->mark);
     if (ImGui::TreeNode("What can I use?")) {
         ImGui::TextWrapped("%s", HELP);
         ImGui::TreePop();
     }
+#ifndef IE_MOBILE
+    if (ImGui::SmallButton("Edit highlighting...")) edit_style(m, h);
+    ImGui::SetItemTooltip("Colours and word lists, in a text file of your own:\n%s", m->style_path);
+#endif
+    if (m->style_error[0]) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.8f, 0.4f, 1));
+        ImGui::TextWrapped("%s", m->style_error);
+        ImGui::PopStyleColor();
+    }
     if (code_edit("##source", m->text, TEXT_MAX, ImVec2(-1, SDL_max(ImGui::GetContentRegionAvail().y, em * 16)),
-                  m->shader, m->failed ? ie_hlsl_error_line(m->messages) : 0, &m->mark)) {
+                  m->style, m->shader, m->failed ? ie_hlsl_error_line(m->messages) : 0, &m->mark)) {
         m->text_dirty = m->text_uncommitted = true;
         m->text_changed = SDL_max(SDL_GetTicks(), (Uint64)1);
     }
