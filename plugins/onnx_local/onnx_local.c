@@ -153,6 +153,9 @@ static void add_catalog(const char *path) {
                   { "depth", IE_TASK_DEPTH },
                   { "edit", IE_TASK_FILTER },
                   { "select", IE_TASK_SELECT },
+                  { "restore", IE_TASK_RESTORE },
+                  { "pbr", IE_TASK_PBR_MAPS },
+                  { "colourise", IE_TASK_COLOURISE },
 #if !defined(IE_STATIC_PLUGIN) /* too large for a phone */
                   { "text_to_image", IE_TASK_TEXT_TO_IMAGE }
 #endif
@@ -182,14 +185,23 @@ static void add_catalog(const char *path) {
         m->stretch = yyjson_get_bool(yyjson_obj_get(o, "stretch_output"));
         three(m->mean, yyjson_obj_get(o, "mean"), 0.0f);
         three(m->std, yyjson_obj_get(o, "std"), 1.0f);
+        /* A model in several files is offered only when all of them are here. */
+        bool whole = true;
+        yyjson_val *part;
+        size_t at, count;
+        yyjson_arr_foreach(yyjson_obj_get(o, "more"), at, count, part) {
+            char file[160];
+            copy(file, sizeof file, part, "file", "");
+            whole = whole && in_models_dir(file);
+        }
         if (m->multiple < 1) m->multiple = 1;
         if (m->size > 0) m->max = m->size;
         if (!in_models_dir(m->file)) { /* one from before the weights came from the author */
             copy(m->file, sizeof m->file, o, "old_file", "");
             m->graph[0] = 0;
         }
-        bool ok = m->id[0] && m->task && in_models_dir(m->file) && !strpbrk(m->graph, "/\\:") && m->size >= 0 &&
-                  m->size <= 8192 && m->scale >= 0 && m->scale <= 8;
+        bool ok = whole && m->id[0] && m->task && in_models_dir(m->file) && !strpbrk(m->graph, "/\\:") &&
+                  m->size >= 0 && m->size <= 8192 && m->scale >= 0 && m->scale <= 8;
         for (int c = 0; c < 3; c++) ok = ok && m->std[c] != 0.0f;
         if (m->task == IE_TASK_SELECT) ok = ok && m->size > 0 && in_models_dir(m->decoder);
         for (uint32_t k = 0; ok && k < g_count; k++) ok = strcmp(g_models[k].id, m->id) != 0;
@@ -232,11 +244,12 @@ static bool model_info(uint32_t i, ie_model_info *out) {
     out->version = m->version;
     out->task_mask = m->task;
     out->caps = IE_CAP_SEED | (m->task == IE_TASK_INPAINT ? (uint32_t)IE_CAP_MASK : 0u) |
+                (m->task == IE_TASK_PBR_MAPS ? (uint32_t)IE_CAP_WRAP : 0u) |
                 (m->task == IE_TASK_TEXT_TO_IMAGE ? (uint32_t)IE_CAP_PROMPT : 0u);
     out->max_input_size = m->max;
     out->native_scale = m->scale;
     out->kind = IE_KIND_LOCAL_OPEN;
-    out->output_count = 1;
+    out->output_count = m->task == IE_TASK_PBR_MAPS ? 3 : 1;
     return true;
 }
 
@@ -478,6 +491,170 @@ static void *open_model(const char *id, char *err, size_t errlen) {
 /* ---- one image ---- */
 
 static uint8_t to_byte(float v) { return (uint8_t)(!(v > 0.0f) ? 0 : v >= 255.0f ? 255 : (int)(v + 0.5f)); }
+
+/* ---- one picture in, one tensor out ---- */
+
+/* `pix` is [1, 3, h, w]; `*out` gets what the model makes of it. */
+static bool run_picture(engine *e, float *pix, int w, int h, OrtValue **out, char *err, size_t errlen) {
+    const int64_t shape[4] = { 1, 3, h, w };
+    const char *in_name = e->in_name[0], *out_name = e->out_name;
+    OrtValue *iv = NULL;
+    if (bad(e,
+            e->ort->CreateTensorWithDataAsOrtValue(e->mem, pix, (size_t)w * (size_t)h * 3 * sizeof(float), shape, 4,
+                                                   ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &iv),
+            err, errlen))
+        return false;
+    bool ok = !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, &out_name, 1, out), err,
+                   errlen);
+    if (!ok && e->fast) /* as for the other models: the processor can */
+        ok = start_session(e, e->m->graph[0] ? e->m->graph : e->m->file, false, err, errlen) &&
+             !bad(e, e->ort->Run(e->session, NULL, &in_name, (const OrtValue *const *)&iv, 1, &out_name, 1, out), err,
+                  errlen);
+    e->ort->ReleaseValue(iv);
+    return ok;
+}
+
+/* ---- texture maps ---- */
+
+/* The network looks no further than this to each side, so parts that overlap
+ * by it give exactly what one large run would. */
+enum { PBR_MARGIN = 32, PBR_CORE = 448 };
+
+/* Height, normal and roughness. The network gives normals with green pointing
+ * down (DirectX); the editor wants it up unless "directx" is set. */
+static bool run_pbr(engine *e, const ie_infer_request *q, ip_output *out, char *err, size_t errlen) {
+    static const uint32_t MAP[3] = { IE_PBR_HEIGHT, IE_PBR_NORMAL, IE_PBR_ROUGHNESS };
+    const ie_image in = ip_input(q);
+    const bool wrap = q->wrap_edges != 0, dx = ip_param_f(q, "directx", 0) != 0;
+    for (int i = 0; i < 3; i++) {
+        if (!ie_image_alloc(&out->image[i], in.w, in.h)) {
+            snprintf(err, errlen, "Out of memory.");
+            return false;
+        }
+        out->channel[i] = MAP[i];
+        out->count++;
+    }
+    bool ok = true;
+    for (int ty = 0; ok && ty < in.h; ty += PBR_CORE)
+        for (int tx = 0; ok && tx < in.w; tx += PBR_CORE) {
+            const int cw = in.w - tx < PBR_CORE ? in.w - tx : PBR_CORE,
+                      ch = in.h - ty < PBR_CORE ? in.h - ty : PBR_CORE;
+            const int w = cw + 2 * PBR_MARGIN, h = ch + 2 * PBR_MARGIN;
+            const size_t n = (size_t)w * (size_t)h;
+            ie_image part = { 0, 0, NULL };
+            float *pix = (float *)malloc(n * 3 * sizeof(float)), *res = NULL;
+            OrtValue *ov = NULL;
+            ok = pix && ie_image_window(&part, &in, tx - PBR_MARGIN, ty - PBR_MARGIN, w, h, wrap);
+            if (!ok) snprintf(err, errlen, "Out of memory.");
+            for (size_t i = 0; ok && i < n; i++)
+                for (size_t c = 0; c < 3; c++) pix[c * n + i] = (float)part.px[i * 4 + c] / 255.0f;
+            ok = ok && run_picture(e, pix, w, h, &ov, err, errlen) &&
+                 !bad(e, e->ort->GetTensorMutableData(ov, (void **)&res), err, errlen);
+            for (int y = 0; ok && y < ch; y++)
+                for (int x = 0; x < cw; x++) {
+                    const size_t i = (size_t)(y + PBR_MARGIN) * (size_t)w + (size_t)(x + PBR_MARGIN);
+                    const size_t o = ((size_t)(ty + y) * (size_t)in.w + (size_t)(tx + x)) * 4;
+                    float nx = res[i] * 2.0f - 1.0f, ny = res[n + i] * 2.0f - 1.0f, nz = res[2 * n + i] * 2.0f - 1.0f;
+                    if (!dx) ny = -ny;
+                    const float len = sqrtf(nx * nx + ny * ny + nz * nz), k = len > 1e-6f ? 127.5f / len : 0.0f;
+                    uint8_t *height = out->image[0].px + o, *normal = out->image[1].px + o,
+                            *rough = out->image[2].px + o;
+                    normal[0] = to_byte(nx * k + 127.5f);
+                    normal[1] = to_byte(ny * k + 127.5f);
+                    normal[2] = to_byte(nz * k + 127.5f);
+                    /* Grey maps come out as three nearly equal channels. */
+                    rough[0] = rough[1] = rough[2] = to_byte((res[3 * n + i] + res[4 * n + i] + res[5 * n + i]) *
+                                                             85.0f);
+                    height[0] = height[1] = height[2] = to_byte((res[6 * n + i] + res[7 * n + i] + res[8 * n + i]) *
+                                                                85.0f);
+                    normal[3] = rough[3] = height[3] = 255;
+                }
+            if (ov) e->ort->ReleaseValue(ov);
+            ie_image_free(&part);
+            free(pix);
+        }
+    return ok;
+}
+
+/* ---- colour for black and white photos ---- */
+
+/* CIE Lab with the D65 white of sRGB. */
+static const float WHITE_X = 0.950456f, WHITE_Z = 1.088754f;
+
+static float from_srgb(float v) { return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f); }
+static float to_srgb(float v) {
+    if (!(v > 0.0f)) return 0.0f;
+    return v <= 0.0031308f ? v * 12.92f : v < 1.0f ? 1.055f * powf(v, 1.0f / 2.4f) - 0.055f : 1.0f;
+}
+
+/* Lightness (0 to 100) of a pixel, and the luminance it stands for. */
+static float lightness(const float linear[256], const uint8_t *p, float *luminance) {
+    const float y = 0.212671f * linear[p[0]] + 0.715160f * linear[p[1]] + 0.072169f * linear[p[2]];
+    if (luminance) *luminance = y;
+    return y > 0.008856f ? 116.0f * cbrtf(y) - 16.0f : 903.3f * y;
+}
+
+static float unbend(float f) { return f > 6.0f / 29.0f ? f * f * f : (f - 16.0f / 116.0f) / 7.787f; }
+
+static void lab_to_rgb(float l, float a, float b, uint8_t *rgb) {
+    const float fy = (l + 16.0f) / 116.0f;
+    const float y = l > 7.9996f ? fy * fy * fy : l / 903.3f;
+    const float f = l > 7.9996f ? fy : 7.787f * y + 16.0f / 116.0f;
+    const float x = WHITE_X * unbend(f + a / 500.0f), z = WHITE_Z * unbend(f - b / 200.0f);
+    rgb[0] = to_byte(to_srgb(3.240479f * x - 1.537150f * y - 0.498535f * z) * 255.0f);
+    rgb[1] = to_byte(to_srgb(-0.969256f * x + 1.875991f * y + 0.041556f * z) * 255.0f);
+    rgb[2] = to_byte(to_srgb(0.055648f * x - 0.204043f * y + 1.057311f * z) * 255.0f);
+}
+
+/* The model sees a small grey copy and answers with the two colour channels.
+ * Those are stretched back and put on the lightness of the picture itself, so
+ * no detail is lost. */
+static bool run_colourise(engine *e, const ie_infer_request *q, ip_output *out, char *err, size_t errlen) {
+    const ie_image in = ip_input(q);
+    const int side = e->m->size > 0 ? e->m->size : 512;
+    const size_t n = (size_t)side * (size_t)side;
+    float linear[256];
+    for (int i = 0; i < 256; i++) linear[i] = from_srgb((float)i / 255.0f);
+    ie_image small = { 0, 0, NULL };
+    float *pix = (float *)malloc(n * 3 * sizeof(float)), *ab = NULL;
+    OrtValue *ov = NULL;
+    bool ok = pix && ie_image_resize(&small, &in, side, side, false) && ie_image_alloc(&out->image[0], in.w, in.h);
+    if (!ok) snprintf(err, errlen, "Out of memory.");
+    for (size_t i = 0; ok && i < n; i++) {
+        float y;
+        lightness(linear, small.px + i * 4, &y);
+        pix[i] = pix[n + i] = pix[2 * n + i] = to_srgb(y);
+    }
+    ok = ok && run_picture(e, pix, side, side, &ov, err, errlen) &&
+         !bad(e, e->ort->GetTensorMutableData(ov, (void **)&ab), err, errlen);
+    for (int y = 0; ok && y < in.h; y++) {
+        float fy = ((float)y + 0.5f) * (float)side / (float)in.h - 0.5f;
+        fy = fy < 0.0f ? 0.0f : fy > (float)(side - 1) ? (float)(side - 1) : fy;
+        const int y0 = (int)fy, y1 = y0 + 1 < side ? y0 + 1 : y0;
+        for (int x = 0; x < in.w; x++) {
+            float fx = ((float)x + 0.5f) * (float)side / (float)in.w - 0.5f;
+            fx = fx < 0.0f ? 0.0f : fx > (float)(side - 1) ? (float)(side - 1) : fx;
+            const int x0 = (int)fx, x1 = x0 + 1 < side ? x0 + 1 : x0;
+            float c[2];
+            for (int k = 0; k < 2; k++) {
+                const float *p = ab + (size_t)k * n;
+                const float top = p[(size_t)y0 * side + x0] +
+                                  (p[(size_t)y0 * side + x1] - p[(size_t)y0 * side + x0]) * (fx - (float)x0),
+                            low = p[(size_t)y1 * side + x0] +
+                                  (p[(size_t)y1 * side + x1] - p[(size_t)y1 * side + x0]) * (fx - (float)x0);
+                c[k] = top + (low - top) * (fy - (float)y0);
+            }
+            const size_t i = ((size_t)y * (size_t)in.w + (size_t)x) * 4;
+            lab_to_rgb(lightness(linear, in.px + i, NULL), c[0], c[1], out->image[0].px + i);
+            out->image[0].px[i + 3] = 255;
+        }
+    }
+    out->count = ok;
+    if (ov) e->ort->ReleaseValue(ov);
+    ie_image_free(&small);
+    free(pix);
+    return ok;
+}
 
 /* ---- click to select ----
  * The network of "Segment Anything" (Kirillov et al., 2023) and "SAM 2" (Ravi
@@ -958,6 +1135,8 @@ static bool run(const char *id, void *state, const ie_infer_request *q, ip_outpu
     (void)id;
     engine *e = (engine *)state;
     const model *m = e->m;
+    if (m->task == IE_TASK_PBR_MAPS) return run_pbr(e, q, out, err, errlen);
+    if (m->task == IE_TASK_COLOURISE) return run_colourise(e, q, out, err, errlen);
     if (m->task == IE_TASK_TEXT_TO_IMAGE) return generate(e, q, err, errlen);
     const ie_image in = ip_input(q);
     if (m->task == IE_TASK_SELECT) return select_object(e, q, &in, out, err, errlen);

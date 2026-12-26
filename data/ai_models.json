@@ -101,6 +101,62 @@
       "bytes": 66764249, "sha256": "2d8c6cb8f415229daf1eb041024208e2608c9f98e17c81cc7c6ecb449c56fd58"
     },
     {
+      "id": "scunet-real-psnr", "name": "SCUNet, noise", "task": "restore",
+      "note": "For grain and sensor noise.",
+      "file": "scunet_color_real_psnr.pth", "graph": "scunet_color_real_psnr.graph.onnx", "max_size": 384, "multiple": 64,
+      "license": "Apache-2.0", "license_url": "https://github.com/cszn/SCUNet/blob/main/LICENSE",
+      "url": "https://github.com/cszn/KAIR/releases/download/v1.0/scunet_color_real_psnr.pth",
+      "bytes": 71982841, "sha256": "fa78899ba2caec9d235a900e91d96c689da71c42029230c2028b00f09f809c2e"
+    },
+    {
+      "id": "fbcnn-color", "name": "FBCNN, JPEG blocks", "task": "restore",
+      "note": "For the blocks and halos of a JPEG file that was saved small.",
+      "file": "fbcnn_color.pth", "graph": "fbcnn_color.graph.onnx", "max_size": 512, "multiple": 8,
+      "license": "Apache-2.0", "license_url": "https://github.com/jiaxi-jiang/FBCNN/blob/main/LICENSE",
+      "url": "https://github.com/jiaxi-jiang/FBCNN/releases/download/v1.0/fbcnn_color.pth",
+      "bytes": 287755111, "sha256": "8b0e4ef23d59cf7ac934a342cb31a17619e4fa4a0b3374a9d78c5174312387e8"
+    },
+    {
+      "id": "nafnet-gopro-width64", "name": "NAFNet, motion blur", "task": "restore",
+      "note": "For blur from a moving camera or subject. It does little for a picture that is out of focus.",
+      "file": "NAFNet-GoPro-width64.pth", "graph": "NAFNet-GoPro-width64.graph.onnx", "max_size": 384, "multiple": 16,
+      "license": "MIT", "license_url": "https://github.com/megvii-research/NAFNet/blob/main/LICENSE",
+      "url": "https://drive.usercontent.google.com/download?id=1S0PVRbyTakYY9a82kujgZLbMihfNBLfC&export=download&confirm=t",
+      "bytes": 271778961, "sha256": "329d3ab4077b8d6b7ff61de376e483714667960bf85be027bf4335cda701196f"
+    },
+    {
+      "id": "pbrify", "name": "PBRify, texture maps", "task": "pbr",
+      "note": "Normal, roughness and height maps of a surface, from a model trained on free textures.",
+      "file": "1x-PBRify_NormalV3.pth", "graph": "PBRify.graph.onnx",
+      "license": "CC0-1.0", "license_url": "https://github.com/Kim2091/PBRify_Remix/blob/main/LICENSE",
+      "url": "https://raw.githubusercontent.com/Kim2091/PBRify_Remix/190db5378909749bdbad0f951b5724ba066ea32d/Models/1x-PBRify_NormalV3.pth",
+      "bytes": 8942931, "sha256": "b0a18270da765f02eaae3c228203bee0677fc28b2854a562515e4aae9c61223b",
+      "more": [
+        {
+          "file": "1x-PBRify_RoughnessV2.pth", "url": "https://raw.githubusercontent.com/Kim2091/PBRify_Remix/190db5378909749bdbad0f951b5724ba066ea32d/Models/1x-PBRify_RoughnessV2.pth",
+          "bytes": 8938652, "sha256": "7003c39041af64cdb77d5120bd560a2878538fbb14a07657d8fd12aac5773679"
+        },
+        {
+          "file": "1x-PBRify_Height.pth", "url": "https://raw.githubusercontent.com/Kim2091/PBRify_Remix/190db5378909749bdbad0f951b5724ba066ea32d/Models/1x-PBRify_Height.pth",
+          "bytes": 8938652, "sha256": "5b973ecb8bae9d96d14d77b8a8f1d88fb6a8580bcc1bb55d2872811acdc4277d"
+        }
+      ]
+    },
+    {
+      "id": "ddcolor-large", "name": "DDColor", "task": "colourise", "note": "The better colours.",
+      "file": "ddcolor_modelscope.pth", "graph": "ddcolor_modelscope.graph.onnx", "size": 512,
+      "license": "Apache-2.0", "license_url": "https://github.com/piddnad/DDColor/blob/master/LICENSE",
+      "url": "https://huggingface.co/piddnad/ddcolor_modelscope/resolve/060f67494e31883a4b13cb27f889f3154847ada4/pytorch_model.bin",
+      "bytes": 911914869, "sha256": "d81711971ec59200da26d5e8a1afae8dd3778d495ea8ad7a7dadc769f403f7e7"
+    },
+    {
+      "id": "ddcolor-tiny", "name": "DDColor small", "task": "colourise", "note": "A quarter of the download, and faster.",
+      "file": "ddcolor_paper_tiny.pth", "graph": "ddcolor_paper_tiny.graph.onnx", "size": 512,
+      "license": "Apache-2.0", "license_url": "https://github.com/piddnad/DDColor/blob/master/LICENSE",
+      "url": "https://huggingface.co/piddnad/ddcolor_paper_tiny/resolve/cf9fd99c1d7472689ec7413441c1b799a51866a3/pytorch_model.bin",
+      "bytes": 220372845, "sha256": "8a1277bc90a1bfbb6d2d83933a9a6bc821931879ca93e26e4fcec12165d41fce"
+    },
+    {
       // Click to select. The picture is read by `file`, clicks are answered by
       // `decoder`; each has its weights in a file beside it.
       "id": "sam2.1-hiera-small", "name": "SAM 2.1 small, click to select", "task": "select",

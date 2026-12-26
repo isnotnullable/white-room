@@ -342,6 +342,26 @@ static void test_runner(void) {
     r.scale = 9;
     CHECK(!ie_run_make_plan(&FAKE_P, NULL, &g_info, &r, &plan, err, sizeof err));
 
+    /* Repairing keeps the size and the transparency; the parts join up. */
+    r.task = IE_TASK_RESTORE;
+    r.wrap = false;
+    r.scale = 0;
+    at(&im, 5, 5)[3] = 40;
+    fake_model(IE_TASK_RESTORE, 128, 0);
+    CHECK(ie_run_make_plan(&FAKE_P, NULL, &g_info, &r, &plan, err, sizeof err) && plan.calls == 8 &&
+          plan.out_w == 300 && plan.out_h == 170);
+    CHECK(ie_run_job(&FAKE_P, NULL, &g_info, &r, NULL, NULL, &res, err, sizeof err) && g_seen.calls == 8 &&
+          g_seen.max_side <= 128);
+    same = res.out[0].image.w == 300 && res.out[0].image.h == 170 && at(&res.out[0].image, 5, 5)[3] == 40;
+    for (int y = 6; same && y < 170; y++)
+        for (int x = 0; same && x < 300; x++) { /* the fake model turns colours round */
+            const uint8_t *s = at(&im, x, y);
+            same = near_px(at(&res.out[0].image, x, y), 255 - s[0], 255 - s[1], 255 - s[2], 1);
+        }
+    CHECK(same);
+    ie_run_result_free(&res);
+    at(&im, 5, 5)[3] = 255;
+
     /* Seamless through inpainting: the borders get repainted, the rest stays. */
     r.scale = 0;
     r.wrap = false;
@@ -652,6 +672,100 @@ static void test_local(char **argv) {
     JOB_OK("onnx_local", set, 3, "midas-v2.1-small", &r);
     CHECK(res.count == 1 && at(&res.out[0].image, 200, 150)[0] > at(&res.out[0].image, 20, 20)[0]);
     ie_run_result_free(&res);
+    /* The repair models are large too. Each has to bring a grainy picture
+     * closer to what it was, or at least leave a clean one as it is. */
+    static const char *const REPAIR[] = { "scunet-real-psnr", "fbcnn-color", "nafnet-gopro-width64" };
+    ie_image grain;
+    CHECK(ie_image_copy(&grain, &im));
+    for (size_t i = 0, seed = 1; i < 400 * 300; i++)
+        for (int c = 0; c < 3; c++) {
+            seed = seed * 1103515245 + 12345;
+            const int v = grain.px[i * 4 + c] + (int)((seed >> 16) % 41) - 20;
+            grain.px[i * 4 + c] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+        }
+    for (int i = 0; i < 3; i++) {
+        plug have;
+        if (!plug_open(&have, "onnx_local", set, 3, REPAIR[i], err, sizeof err)) {
+            fprintf(stderr, "%s skipped: %s\n", REPAIR[i], err);
+            continue;
+        }
+        r.input = i == 0 ? grain : im;
+        r.task = IE_TASK_RESTORE;
+        r.scale = 0;
+        JOB_OK("onnx_local", set, 3, REPAIR[i], &r);
+        CHECK(res.count == 1 && res.out[0].image.w == 400 && res.out[0].image.h == 300);
+        if (res.count == 1) {
+            CHECK(near_px(at(&res.out[0].image, 200, 150), 230, 120, 40, 10));
+            CHECK(near_px(at(&res.out[0].image, 20, 20), 40, 60, 70, 10));
+        }
+        ie_run_result_free(&res);
+    }
+    ie_image_free(&grain);
+    r.input = im;
+    /* Colouring, when it is there: the lightness must stay what it was. */
+    static const char *const COLOUR[] = { "ddcolor-tiny", "ddcolor-large" };
+    for (int i = 0; i < 2; i++) {
+        plug have;
+        if (!plug_open(&have, "onnx_local", set, 3, COLOUR[i], err, sizeof err)) {
+            fprintf(stderr, "%s skipped: %s\n", COLOUR[i], err);
+            continue;
+        }
+        ie_image grey = picture(160, 100);
+        for (int y = 0; y < 100; y++)
+            for (int x = 0; x < 160; x++) memset(at(&grey, x, y), 40 + x, 3);
+        at(&grey, 3, 3)[3] = 0;
+        r.input = grey;
+        r.task = IE_TASK_COLOURISE;
+        r.scale = 0;
+        JOB_OK("onnx_local", set, 3, COLOUR[i], &r);
+        CHECK(res.count == 1 && res.out[0].image.w == 160 && res.out[0].image.h == 100);
+        if (res.count == 1) {
+            CHECK(at(&res.out[0].image, 3, 3)[3] == 0);
+            for (int x = 10; x < 160; x += 35) {
+                const uint8_t *p = at(&res.out[0].image, x, 50);
+                /* The luminance of the pixel, back as a grey value. A colour
+                 * that had to be cut off to fit the screen is left out. */
+                if (p[0] % 255 == 0 || p[1] % 255 == 0 || p[2] % 255 == 0) continue;
+                double l = 0;
+                static const double PART[3] = { 0.2126, 0.7152, 0.0722 };
+                for (int c = 0; c < 3; c++) l += PART[c] * pow((p[c] / 255.0 + 0.055) / 1.055, 2.4);
+                CHECK(fabs((1.055 * pow(l, 1 / 2.4) - 0.055) * 255.0 - (40 + x)) < 8.0);
+            }
+        }
+        ie_run_result_free(&res);
+        ie_image_free(&grey);
+        r.input = im;
+    }
+    /* The texture maps, when they are there: parts must join without a trace. */
+    plug maps;
+    if (plug_open(&maps, "onnx_local", set, 3, "pbrify", err, sizeof err)) {
+        ie_image wide = picture(700, 120);
+        r.input = wide;
+        r.task = IE_TASK_PBR_MAPS;
+        r.wrap = true;
+        JOB_OK("onnx_local", set, 3, "pbrify", &r);
+        CHECK(res.count == 3 && res.out[0].image.w == 700 && res.out[0].image.h == 120);
+        ie_image moved;
+        CHECK(res.count == 3 && ie_image_roll(&moved, &wide, 350, 0));
+        ie_run_result first = res;
+        r.input = moved;
+        JOB_OK("onnx_local", set, 3, "pbrify", &r);
+        bool alike = res.count == 3;
+        for (int i = 0; alike && i < 3; i++)
+            for (int y = 0; y < 120; y++)
+                for (int x = 0; x < 700; x++) {
+                    const uint8_t *p = at(&first.out[i].image, x, y);
+                    alike = alike && near_px(at(&res.out[i].image, (x + 350) % 700, y), p[0], p[1], p[2], 1);
+                }
+        CHECK(alike);
+        ie_run_result_free(&first);
+        ie_run_result_free(&res);
+        ie_image_free(&moved);
+        ie_image_free(&wide);
+        r.input = im;
+        r.wrap = false;
+    } else
+        fprintf(stderr, "PBRify skipped: %s\n", err);
     /* The inpainting model is large, so it is tested only when it is there. */
     plug l;
     if (plug_open(&l, "onnx_local", set, 3, "lama-2025jan", err, sizeof err)) {

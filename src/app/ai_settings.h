@@ -17,7 +17,7 @@ typedef struct ai_task_info {
     const char *name; /* in menus */
     const char *help;
 } ai_task_info;
-enum { AI_TASKS = 9 };
+enum { AI_TASKS = 11 };
 extern const ai_task_info AI_TASK[AI_TASKS];
 
 typedef struct ai_template { /* a kind of connection */
