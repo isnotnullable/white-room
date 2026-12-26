@@ -681,6 +681,26 @@ fail:
     return NULL;
 }
 
+/* A document with this picture as its only layer. Frees the pixels. */
+static ie_doc *whole(fmt_image *im, const char *layer_name, char *err, size_t errlen) {
+    ie_layer_props p;
+    memset(&p, 0, sizeof p);
+    snprintf(p.name, sizeof p.name, "%s", layer_name && layer_name[0] ? layer_name : "Background");
+    p.opacity = 1.0f; p.visible = true;
+    ie_doc *d = ie_doc_new(im->w, im->h);
+    if (!d || !ie_doc_load_format(d, im->fmt) || !ie_doc_load_entry_px(d, IE_LAYER_RASTER, 0, &p, 0, 0, im->w, im->h, im->fmt, im->px)) {
+        ie_doc_free(d);
+        d = NULL;
+        set_err(err, errlen, "Out of memory.");
+    } else {
+        ie_doc_set_dpi(d, im->dpi);
+        ie_doc_set_srgb_blending(d, true);
+        ie_doc_mark_saved(d);
+    }
+    free(im->px);
+    return d;
+}
+
 static const char NO_PDF[] = "PDF files can be exported, but not opened.";
 static bool is_pdf(const uint8_t *data, size_t len) { return len >= 5 && !memcmp(data, "%PDF-", 5); }
 
@@ -697,23 +717,7 @@ ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bo
     if (psd_is(data, len)) {
         const fmt_err e = { err, errlen };
         d = psd_decode(data, len, layer_name, &im.simplified, im.note, sizeof im.note, e);
-    } else if (decode_image(data, len, &im, err, errlen)) {
-        ie_layer_props p;
-        memset(&p, 0, sizeof p);
-        snprintf(p.name, sizeof p.name, "%s", layer_name && layer_name[0] ? layer_name : "Background");
-        p.opacity = 1.0f; p.visible = true;
-        d = ie_doc_new(im.w, im.h);
-        if (!d || !ie_doc_load_format(d, im.fmt) || !ie_doc_load_entry_px(d, IE_LAYER_RASTER, 0, &p, 0, 0, im.w, im.h, im.fmt, im.px)) {
-            ie_doc_free(d);
-            d = NULL;
-            set_err(err, errlen, "Out of memory.");
-        } else {
-            ie_doc_set_dpi(d, im.dpi);
-            ie_doc_set_srgb_blending(d, true);
-            ie_doc_mark_saved(d);
-        }
-        free(im.px);
-    }
+    } else if (decode_image(data, len, &im, err, errlen)) d = whole(&im, layer_name, err, errlen);
     if (d) { *simplified = im.simplified; set_err(err, errlen, "%s", im.note); }
     return d;
 }
@@ -749,6 +753,15 @@ bool ie_io_import_dib(ie_doc *d, const uint8_t *data, size_t len, const char *la
     fmt_image im;
     memset(&im, 0, sizeof im);
     return dib_decode(data, len, &im, e) && place(d, &im, layer_name, err, errlen);
+}
+
+ie_doc *ie_io_decode_dib(const uint8_t *data, size_t len, const char *layer_name, char *err, size_t errlen) {
+    const fmt_err e = { err, errlen };
+    fmt_image im;
+    memset(&im, 0, sizeof im);
+    ie_doc *d = dib_decode(data, len, &im, e) ? whole(&im, layer_name, err, errlen) : NULL;
+    if (d) set_err(err, errlen, "%s", im.note);
+    return d;
 }
 
 /* ---- encoding ---- */

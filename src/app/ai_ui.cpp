@@ -43,7 +43,7 @@ struct Row {                       /* a job in the list */
     SDL_Texture *thumb;
     float        thumb_w, thumb_h;
     bool         local_only, repeats;  /* the document was, so its results are too */
-    bool         hosted, described, accepted, stopped, settled, applied, opened;
+    bool         hosted, described, accepted, stopped, settled, applied, opened, told;
     double       charged;
     char         error[512];
 };
@@ -58,7 +58,8 @@ static struct {
     void         *settle_user;
     Uint32        wake;
     ai_settings   set;
-    int           doc_serial;
+    int           doc_serial, serials;   /* of the document that shows, and the last one given out */
+    ai_ui_doc    *away;                  /* the documents that are open but do not show */
 
     Model   model[MAX_MODELS];
     int     models;
@@ -104,7 +105,15 @@ static struct {
     bool     has_status;
 } g;
 
+struct ai_ui_doc { int serial; uint8_t *mask; int w, h, x0, y0, x1, y1; ai_ui_doc *next; };
+
 /* ---- small helpers ---- */
+
+/* Is this document open, but behind another one? */
+static bool is_away(int serial) {
+    for (const ai_ui_doc *k = g.away; k; k = k->next) if (k->serial == serial) return true;
+    return false;
+}
 
 static void say(const char *fmt, ...) {
     va_list ap;
@@ -716,6 +725,11 @@ static void poll_rows(ie_doc *d, bool idle) {
             r->applied = true;
         }
         if (s != AI_DONE) continue;
+        if (r->shape == SHAPE_LAYERS && is_away(r->doc)) {     /* wait until it shows again */
+            if (!r->told) say("%s finished in another tab. Go there to get the result.", short_name(r));
+            r->told = true;
+            continue;
+        }
         if (r->shape == SHAPE_NEW_IMAGE || r->doc != g.doc_serial) {
             r->settled = true;
             say("%s finished. Open the result from the AI tools window.", short_name(r));
@@ -944,7 +958,7 @@ static void row_list(ie_doc *d, bool idle) {
             char text[64];
             if (s == AI_RUNNING && ai_job_progress(r->job) <= 0.0f) SDL_strlcpy(text, "Working", sizeof text);
             else if (s == AI_RUNNING) SDL_snprintf(text, sizeof text, "%.0f%%", (double)(ai_job_progress(r->job) * 100.0f));
-            else SDL_strlcpy(text, r->stopped ? "Stopping" : s == AI_ASKING ? "Waiting for you" : s == AI_DONE ? "Done, waits for your edit" : "Starting", sizeof text);
+            else SDL_strlcpy(text, r->stopped ? "Stopping" : s == AI_ASKING ? "Waiting for you" : s == AI_DONE ? (is_away(r->doc) ? "Done, for another tab" : "Done, waits for your edit") : "Starting", sizeof text);
             const float full = ImGui::GetContentRegionAvail().x - w - ImGui::GetStyle().ItemSpacing.x;
             /* Models that report no progress get a moving bar. */
             const float p = s == AI_RUNNING && ai_job_progress(r->job) <= 0.0f ? -1.0f * (float)ImGui::GetTime() : ai_job_progress(r->job);
@@ -958,7 +972,7 @@ static void row_list(ie_doc *d, bool idle) {
             const bool result = ai_job_outputs(r->job, &out) > 0 && s == AI_DONE;
             if (r->error[0]) ImGui::TextWrapped("%s", r->error);
             else if (r->applied) ImGui::TextDisabled("%s", r->opened ? "Opened" : "Added as a layer");
-            else if (r->shape == SHAPE_LAYERS) ImGui::TextWrapped("Finished after another image was opened.");
+            else if (r->shape == SHAPE_LAYERS) ImGui::TextWrapped("Finished after its image was closed.");
             else ImGui::Text("Ready: %d x %d", out[0].image.w > r->in_w ? out[0].image.w : r->in_w, out[0].image.h > r->in_h ? out[0].image.h : r->in_h);
             ImGui::BeginDisabled(!idle);
             if (result && (!r->applied || r->shape == SHAPE_NEW_IMAGE)) { if (ImGui::Button("Open as new image")) g.open_row = i; ImGui::SameLine(); }
@@ -1291,7 +1305,38 @@ void ai_ui_textures_lost(SDL_Renderer *r) {
     }
 }
 
-void ai_ui_doc_replaced(void) { g.doc_serial++; g.note[0] = 0; mask_drop(); if (g.ready) refresh(); }
+void ai_ui_doc_replaced(void) { g.doc_serial = ++g.serials; g.note[0] = 0; mask_drop(); if (g.ready) refresh(); }
+
+static void not_away(const ai_ui_doc *k) {
+    for (ai_ui_doc **at = &g.away; *at; at = &(*at)->next) if (*at == k) { *at = k->next; return; }
+}
+
+ai_ui_doc *ai_ui_doc_take(void) {
+    ai_ui_doc *k = (ai_ui_doc *)SDL_malloc(sizeof *k);
+    if (!k) return NULL;
+    *k = ai_ui_doc{ g.doc_serial, g.mask, g.mask_w, g.mask_h, g.mask_x0, g.mask_y0, g.mask_x1, g.mask_y1, g.away };
+    g.away = k;
+    g.mask = NULL;
+    return k;
+}
+
+void ai_ui_doc_back(ai_ui_doc *k) {
+    ai_ui_doc_replaced();
+    if (!k) return;
+    not_away(k);
+    g.doc_serial = k->serial;
+    g.mask = k->mask;
+    g.mask_w = k->w; g.mask_h = k->h;
+    g.mask_x0 = k->x0; g.mask_y0 = k->y0; g.mask_x1 = k->x1; g.mask_y1 = k->y1;
+    SDL_free(k);
+}
+
+void ai_ui_doc_free(ai_ui_doc *k) {
+    if (!k) return;
+    not_away(k);
+    SDL_free(k->mask);
+    SDL_free(k);
+}
 
 void ai_ui_menu(ie_doc *d) {
     if (!ImGui::BeginMenu("AI")) return;

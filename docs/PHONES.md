@@ -15,7 +15,8 @@ and `src/app/phone_files.cpp`.
 | A pen | Draws. From then on one finger moves the view, until you switch on View > Draw with fingers |
 
 Pictures are kept inside the app. File > Open lists them and can also fetch one
-from the system. Export hands a copy to the system: another folder or app, or
+from the system. Several can be open, each in a tab, but the lists let you
+choose one at a time. Export hands a copy to the system: another folder or app, or
 Photos on an iPhone. Unsaved work is kept when the system ends the app.
 
 Local AI models run inside the app. They need a lot of memory, so the large ones

@@ -19,6 +19,8 @@ limits.
 - C11 core with a stable C API. The app layer uses C-style C++, only for the
   Dear ImGui panels.
 - Tile-based documents with copy-on-write undo.
+- Several images open at once, each in a tab with its own undo history, view and
+  recovery copy.
 - Opens and saves PNG, JPEG, PSD, TIFF, WebP, GIF, BMP and TGA, opens SVG
   and raw photos, and exports PDF. See [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md).
 - New images in paper sizes (A0 to A7, B3 to B5, Letter, Legal, Tabloid, photo

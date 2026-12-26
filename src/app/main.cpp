@@ -121,9 +121,29 @@ static const struct { const char *part; ie_blend mode; } BLEND_LIST[] = {
 static_assert(SDL_arraysize(BLEND_LIST) == IE_BLEND_COUNT, "every blend mode is in the list once");
 
 /* What to do once unsaved changes have been dealt with. */
-enum Next { NEXT_NONE, NEXT_NEW, NEXT_OPEN, NEXT_OPEN_PATH, NEXT_INFINITE, NEXT_AI_RESULT, NEXT_RECOVER, NEXT_EXAMPLE, NEXT_QUIT };
+enum Next { NEXT_NONE, NEXT_INFINITE, NEXT_CLOSE, NEXT_QUIT };
 enum Dialog { DIALOG_NONE, DIALOG_OPEN, DIALOG_SAVE, DIALOG_IMPORT };
 enum Popup { POPUP_NONE, POPUP_NEW, POPUP_UNSAVED, POPUP_ERROR, POPUP_PATH, POPUP_OVERWRITE, POPUP_ABOUT, POPUP_RECOVER };
+
+/* An open document. While it shows, App has what is marked with *, and the
+ * modules of the program have the rest. */
+struct Tab {
+    int           id;              /* never used twice */
+    ie_doc       *doc;             /* always right */
+    char         *path;            /* * */
+    bool          simplified;      /* * */
+    bool          fitted, fit_wanted;      /* * */
+    int           number;          /* tells images without a file apart */
+    bool          fresh;           /* nobody asked for it: the empty image of the start */
+    bool          given_up;        /* quitting: its changes are not wanted */
+    bool          material;        /* the material workspace was open */
+    canvas_place  place;
+    ai_ui_doc    *ai;
+    autosave_doc *kept;            /* always right */
+};
+enum { MAX_TABS = 64 };
+
+struct Opening { char *path; bool layer; };        /* a file to open, or to import as a layer */
 
 struct App {
     SDL_Window   *win;
@@ -132,6 +152,12 @@ struct App {
     matws        *material;        /* the 3D and shader workspace */
     ie_doc       *doc;
     Editor       *ed;
+    Tab           tabs[MAX_TABS];
+    int           tab_count, tab;  /* tabs[tab].doc == doc */
+    int           tab_ids;         /* the last one given out */
+    int           tab_drawn;       /* id of the one that the strip has as chosen, 0 = not known */
+    int           example;         /* the one to open after the frame, + 1 */
+    int           go_tab, close_tab;       /* ids that were clicked, dealt with after the frame */
     char         *path;            /* file the document belongs to, or NULL */
     bool          simplified;      /* that file holds more than the document does */
     Uint32        ev_dialog;       /* event type for file dialog results */
@@ -154,13 +180,14 @@ struct App {
     int      cursor;
 
     Next     next;
-    char    *next_path;
-    int      next_copy;            /* for NEXT_RECOVER, see autosave_found_at */
+    Opening *opening;              /* files that wait for their turn */
+    int      opening_count, opening_at;
+    int      opening_failed;
+    char     opening_why[1500];    /* one line for each that failed */
     int      deleting;             /* the copy that Delete was pressed for once, or -1 */
-    int      next_example;
     Dialog   dialog;               /* a system file dialog is showing */
     Popup    want_popup;
-    char     message[512];
+    char     message[1500];
     char     path_input[1024];
     char    *overwrite_path;
     char    *save_path;            /* write this file after the next frame */
@@ -222,14 +249,6 @@ static bool endless(const App *a) { return ie_doc_mode(a->doc) == IE_CANVAS_INFI
 /* The extension that keeps everything there is. */
 static const char *full_ext(const App *a) { return endless(a) ? ".iem" : doc_is_flat(a) ? ".png" : ".ora"; }
 
-static void update_title(App *a) {
-    static char last[1200];
-    char t[1200];
-    SDL_snprintf(t, sizeof t, "%s%s - %s %s", ie_doc_modified(a->doc) ? "*" : "",
-                 a->path ? app_basename(a->path) : "Untitled", APP_NAME, IE_VERSION);
-    if (SDL_strcmp(t, last) != 0) { SDL_SetWindowTitle(a->win, t); SDL_strlcpy(last, t, sizeof last); }
-}
-
 static EditTool edit_tool(Tool t) { return t >= TOOL_EDIT && t != TOOL_MASK ? (EditTool)(t - TOOL_EDIT) : ED_NONE; }
 
 /* Why a tool cannot be used on this document, or NULL. */
@@ -248,22 +267,13 @@ static void pick_tool(App *a, Tool t) {
 
 /* ---- documents and files ---- */
 
-static void use_doc(App *a, ie_doc *d, const char *path) {
-    ed_reset(a->ed, d);
-    ie_doc_free(a->doc);
-    a->doc = d;
-    set_path(&a->path, path);
-    a->simplified = false;
-    a->rename = -1;
-    a->picking = a->panning = a->masking = false;
-    ai_ui_doc_replaced();
-    canvas_reset(a->view);
-    matws_document_changed(a->material, d);
-    if (tool_problem(a, a->tool)) pick_tool(a, TOOL_BRUSH);
-    a->fit_wanted = !endless(a);           /* infinite documents open where they were left */
-    autosave_forget();
-    autosave_file_is(path);
-}
+static void do_next(App *a);
+static void make_infinite(App *a);
+static void write_file(App *a, const char *path);
+static void write_now(App *a);
+static void end_stroke(App *a);
+static void request(App *a, Next n);
+static bool ask_about_rest(App *a);
 
 static bool deep(const App *a) { return ie_doc_format(a->doc) == IE_FMT_RGBA16; }
 static ie_format format_for_new(void) { return settings()->new_bits == 16 ? IE_FMT_RGBA16 : IE_FMT_RGBA8; }
@@ -284,36 +294,325 @@ static ie_doc *make_doc(int w, int h, bool transparent, bool wrap) {
     return d;
 }
 
-static void open_path(App *a, const char *path) {
+static const char *tab_path(const App *a, int i) { return i == a->tab ? a->path : a->tabs[i].path; }
+/* Valid until the next call. */
+static const char *tab_name(const App *a, int i) {
+    static char text[32];
+    if (tab_path(a, i)) return app_basename(tab_path(a, i));
+    if (a->tabs[i].number < 2) return "Untitled";
+    SDL_snprintf(text, sizeof text, "Untitled %d", a->tabs[i].number);
+    return text;
+}
+
+/* The lowest number that no other image without a file has. */
+static int free_number(const App *a, int me) {
+    for (int n = 1;; n++) {
+        bool used = false;
+        for (int i = 0; i < a->tab_count; i++) used = used || (i != me && !tab_path(a, i) && a->tabs[i].number == n);
+        if (!used) return n;
+    }
+}
+
+static void update_title(App *a) {
+    static char last[1200];
+    char t[1200];
+    SDL_snprintf(t, sizeof t, "%s%s - %s %s", ie_doc_modified(a->doc) ? "*" : "",
+                 tab_name(a, a->tab), APP_NAME, IE_VERSION);
+    if (SDL_strcmp(t, last) != 0) { SDL_SetWindowTitle(a->win, t); SDL_strlcpy(last, t, sizeof last); }
+}
+
+/* The modules go on with a->doc, which is another one than before. */
+static void doc_shows(App *a) {
+    a->rename = -1;
+    a->picking = a->panning = a->masking = false;
+    canvas_reset(a->view);
+    matws_document_changed(a->material, a->doc);
+    if (tool_problem(a, a->tool)) pick_tool(a, TOOL_BRUSH);
+}
+
+/* Put this document in the place of the one that shows, which is gone then. */
+static void replace_doc(App *a, ie_doc *d, const char *path) {
+    ed_reset(a->ed, d);
+    ie_doc_free(a->doc);
+    a->doc = a->tabs[a->tab].doc = d;
+    a->tabs[a->tab].fresh = false;
+    if (a->path || !a->tabs[a->tab].number) a->tabs[a->tab].number = free_number(a, a->tab);
+    set_path(&a->path, path);
+    a->simplified = false;
+    ai_ui_doc_replaced();
+    doc_shows(a);
+    a->fit_wanted = !endless(a);           /* infinite documents open where they were left */
+    autosave_forget();
+    autosave_file_is(path);
+}
+
+/* ---- tabs ---- */
+
+static int tab_by_id(const App *a, int id) {
+    for (int i = 0; id && i < a->tab_count; i++) if (a->tabs[i].id == id) return i;
+    return -1;
+}
+
+static int tab_with_path(const App *a, const char *path) {
+    for (int i = 0; i < a->tab_count; i++) {
+        const char *p = tab_path(a, i);
+#if defined(_WIN32)
+        if (p && !SDL_strcasecmp(p, path)) return i;
+#else
+        if (p && !SDL_strcmp(p, path)) return i;
+#endif
+    }
+    return -1;
+}
+
+/* Bring what is in progress to an end, so that another document can show.
+ * False when the user has to deal with something first. */
+static bool leave_doc(App *a) {
+    if (ie_doc_in_stroke(a->doc)) end_stroke(a);
+    ed_settle(a->ed);
+    const bool going = a->save_path && a->next != NEXT_NONE;
+    if (a->save_path) write_now(a);        /* that save is about this document */
+    if (going || !a->running || a->want_popup != POPUP_NONE) return false;
+    matws_flush(a->material, a->doc);
+    return true;
+}
+
+/* Put aside all that belongs to the document that shows. */
+static void put_away(App *a) {
+    Tab *t = &a->tabs[a->tab];
+    ie_doc_commit_preview(a->doc, NULL);
+    t->path = a->path;
+    a->path = NULL;
+    t->simplified = a->simplified;
+    t->fitted = a->fitted;
+    t->fit_wanted = a->fit_wanted;
+    t->material = matws_is_open(a->material);
+    t->place = canvas_get_place(a->view);
+    t->ai = ai_ui_doc_take();
+}
+
+/* The other way round. Nothing shows at the moment. */
+static void bring_back(App *a, int i) {
+    Tab *t = &a->tabs[i];
+    a->tab = i;
+    a->doc = t->doc;
+    a->status[0] = 0;
+    a->path = t->path;
+    t->path = NULL;
+    a->simplified = t->simplified;
+    ed_reset(a->ed, a->doc);
+    ai_ui_doc_back(t->ai);
+    t->ai = NULL;
+    autosave_use(t->kept);
+    doc_shows(a);
+    if (matws_is_open(a->material) != t->material) matws_toggle(a->material);
+    a->canvas_share = matws_canvas_share(a->material);     /* no reason to fit it into the window again */
+    canvas_set_place(a->view, &t->place);
+    a->fitted = t->fitted;
+    a->fit_wanted = t->fit_wanted;
+}
+
+static bool show_tab(App *a, int i) {
+    if (i == a->tab) return true;
+    if (!leave_doc(a)) return false;
+    put_away(a);
+    bring_back(a, i);
+    return true;
+}
+
+/* Show a new document in a tab of its own. Takes it over; false when that is
+ * not possible, and the user has been told. */
+static bool add_doc(App *a, ie_doc *d, const char *path) {
+    if (!leave_doc(a)) { ie_doc_free(d); return false; }
+    const Tab *now = &a->tabs[a->tab];
+    if (now->fresh && !a->path && !ie_doc_modified(a->doc) && !ie_doc_can_undo(a->doc) && !ie_doc_can_redo(a->doc)) {
+        replace_doc(a, d, path);
+        return true;
+    }
+    autosave_doc *kept = a->tab_count < MAX_TABS ? autosave_new() : NULL;
+    if (!kept) {
+        ie_doc_free(d);
+        show_error(a, a->tab_count < MAX_TABS ? "Out of memory." : "Too many images are open. Close one first.");
+        return false;
+    }
+    put_away(a);
+    const int at = a->tab + 1;
+    SDL_memmove(&a->tabs[at + 1], &a->tabs[at], (size_t)(a->tab_count - at) * sizeof a->tabs[0]);
+    a->tab_count++;
+    Tab *t = &a->tabs[at];
+    SDL_zerop(t);
+    t->id = ++a->tab_ids;
+    t->doc = d;
+    t->path = path ? SDL_strdup(path) : NULL;
+    a->tab = at;                           /* the old one has its path itself now */
+    t->number = free_number(a, at);
+    t->kept = kept;
+    t->material = matws_is_open(a->material) && ie_doc_mode(d) != IE_CANVAS_INFINITE;
+    t->material = t->material || ie_doc_attachment_count(d) > 0;
+    t->fit_wanted = ie_doc_mode(d) != IE_CANVAS_INFINITE;
+    t->place = canvas_get_place(a->view);
+    bring_back(a, at);
+    autosave_file_is(path);
+    return true;
+}
+
+/* The tab goes away, and what is not saved with it. */
+static void drop_tab(App *a, int i) {
+    if (a->tab_count == 1) {               /* there is always one */
+        ie_doc *d = make_doc(1920, 1080, false, false);
+        if (!d) { show_error(a, "Out of memory."); return; }
+        replace_doc(a, d, NULL);
+        a->tabs[0].fresh = true;
+        return;
+    }
+    const bool shows = i == a->tab;
+    if (shows) put_away(a);
+    Tab t = a->tabs[i];
+    a->tab_count--;
+    SDL_memmove(&a->tabs[i], &a->tabs[i + 1], (size_t)(a->tab_count - i) * sizeof a->tabs[0]);
+    if (shows) bring_back(a, SDL_min(i, a->tab_count - 1));
+    else if (i < a->tab) a->tab--;
+    ai_ui_doc_free(t.ai);
+    autosave_free(t.kept);
+    ie_doc_free(t.doc);
+    SDL_free(t.path);
+}
+
+static void close_tab(App *a, int i) {
+    if (i != a->tab && !ie_doc_modified(a->tabs[i].doc)) drop_tab(a, i);
+    else if (show_tab(a, i)) request(a, NEXT_CLOSE);
+}
+
+static void step_tab(App *a, int by) { show_tab(a, (a->tab + by + a->tab_count) % a->tab_count); }
+
+#if defined(IE_MOBILE)
+static bool path_taken(void *user, const char *path) { return tab_with_path((const App *)user, path) >= 0; }
+#endif
+
+/* False, with the reason, when the file cannot be opened. */
+static bool open_path(App *a, const char *path, char *why, size_t cap) {
     char err[400] = "";
     bool simplified = false;
+    why[0] = 0;
+    const int there = tab_with_path(a, path);
+    if (there >= 0) {
+        if (show_tab(a, there)) set_status(a, "%s is open already", app_basename(path));
+        return true;
+    }
     ie_doc *d = app_load(path, &simplified, err, sizeof err);
-    if (!d) { show_error(a, err); return; }
+    if (!d) { SDL_strlcpy(why, err, cap); return false; }
 #if defined(IE_MOBILE)
     char home[1400];                       /* a file that was brought in gets a place of its own */
-    phone_files_home(path, home, sizeof home);
+    phone_files_home(path, path_taken, a, home, sizeof home);
     path = home;
 #endif
-    use_doc(a, d, path);
+    if (!add_doc(a, d, path)) return true;           /* the user knows why */
     a->simplified = simplified;
     if (err[0]) set_status(a, "Opened %s. %s", app_basename(path), err);         /* a remark, not an error */
     else if (simplified) set_status(a, "Opened %s, simplified: some of its features are not supported.", app_basename(path));
     else set_status(a, "Opened %s", app_basename(path));
+    return true;
+}
+
+/* ---- several files, one after the other ---- */
+
+static void open_later(App *a, const char *path, bool layer) {
+    Opening *o = (Opening *)SDL_realloc(a->opening, (size_t)(a->opening_count + 1) * sizeof *o);
+    if (!o) return;
+    a->opening = o;
+    char *copy = SDL_strdup(path);
+    if (copy) o[a->opening_count++] = Opening{ copy, layer };
+}
+
+/* True when there is a file to open, and nothing in the way. */
+static bool can_open_next(const App *a) {
+    return a->opening_at < a->opening_count && a->next == NEXT_NONE && a->dialog == DIALOG_NONE && a->want_popup == POPUP_NONE &&
+           !a->popup_open && !a->save_path && !ie_doc_in_stroke(a->doc) && !ed_dragging(a->ed);
+}
+
+static void say_opening(App *a) {
+    const char *name = app_basename(a->opening[a->opening_at].path);
+    if (a->opening_count > 1) set_status(a, "Opening %d of %d: %s...", a->opening_at + 1, a->opening_count, name);
+    else set_status(a, "Opening %s...", name);
+}
+
+static void open_next(App *a) {
+    const Opening o = a->opening[a->opening_at++];
+    char why[400] = "";
+    bool ok;
+    a->status[0] = 0;
+    if (o.layer) {
+        a->rename = -1;                    /* the layers shift */
+        ed_settle(a->ed);
+        ok = app_import_layer(a->doc, o.path, why, sizeof why);
+        if (ok) set_status(a, why[0] ? "Imported %s as a layer. %s" : "Imported %s as a layer", app_basename(o.path), why);
+    } else ok = open_path(a, o.path, why, sizeof why);
+    if (!ok) {
+        a->opening_failed++;
+        if (a->opening_why[0]) SDL_strlcat(a->opening_why, "\n", sizeof a->opening_why);
+        if (a->opening_count > 1 && !SDL_strstr(why, app_basename(o.path))) {
+            SDL_strlcat(a->opening_why, app_basename(o.path), sizeof a->opening_why);
+            SDL_strlcat(a->opening_why, ": ", sizeof a->opening_why);
+        }
+        SDL_strlcat(a->opening_why, why, sizeof a->opening_why);
+    }
+    SDL_free(o.path);
+    if (a->opening_at < a->opening_count) return;
+    if (a->opening_count > 1) set_status(a, o.layer ? "Imported %d of %d files" : "Opened %d of %d files", a->opening_count - a->opening_failed, a->opening_count);
+    if (a->opening_failed && a->want_popup == POPUP_NONE) show_error(a, a->opening_why);
+    a->opening_count = a->opening_at = a->opening_failed = 0;
+    a->opening_why[0] = 0;
 }
 
 /* Go on with work from before a crash. */
-static void open_copy(App *a, int i) {
+static bool open_copy(App *a, int i) {
     char err[400] = "";
-    if (i >= autosave_found_count()) return;
+    if (i >= autosave_found_count()) return false;
     const autosave_found f = *autosave_found_at(i);
     ie_doc *d = autosave_load(i, err, sizeof err);
-    if (!d) { show_error(a, err); return; }
-    /* An update of an iPhone app moves its files. */
-    use_doc(a, d, f.path[0] && app_file_exists(f.path) ? f.path : NULL);
+    if (!d) { show_error(a, err); return false; }
+    /* An update of an iPhone app moves its files. The file may be open too. */
+    const bool there = f.path[0] && app_file_exists(f.path) && tab_with_path(a, f.path) < 0;
+    if (!add_doc(a, d, there ? f.path : NULL)) return false;
     a->simplified = f.simplified;
     ie_doc_mark_unsaved(d);
     autosave_adopt(i, d);
     set_status(a, "Recovered \"%s\". It is not saved yet.", f.name);
+    return true;
+}
+
+/* The newest one comes last, and shows. */
+static void open_copies(App *a) {
+    int done = 0;
+    for (int i = autosave_found_count() - 1; i >= 0; i--) {
+        if (!open_copy(a, i)) break;
+        done++;
+    }
+    if (done > 1) set_status(a, "Recovered %d images. They are not saved yet.", done);
+}
+
+/* ---- pasting ---- */
+
+static void paste_file(void *user, const char *path) { open_later((App *)user, path, false); }
+
+static void paste_new(App *a) {
+    char note[400];
+    ie_doc *d = NULL;
+    if (a->next != NEXT_NONE || !leave_doc(a)) return;
+    switch (clipboard_open(&d, paste_file, a, note, sizeof note)) {
+    case CLIP_FAILED: set_status(a, "%s", note[0] ? note : "The clipboard could not be read."); return;
+    case CLIP_NOTHING:
+        set_status(a, "%s", clipboard_shared() ? "There is no picture on the clipboard."
+                                               : "Nothing was copied in White Room yet. Pasting from other programs is off in Edit > Settings.");
+        return;
+    case CLIP_PASTED: break;
+    }
+    if (!d) return;                        /* files, which open like any others */
+    ie_doc_mark_unsaved(d);
+    if (!add_doc(a, d, NULL)) return;
+    if (note[0]) set_status(a, "%s", note);
+    else if (endless(a)) set_status(a, "Pasted as a new image. It is not saved yet.");
+    else set_status(a, "Pasted as a new image, %d x %d. It is not saved yet.", ie_doc_width(a->doc), ie_doc_height(a->doc));
 }
 
 static const SDL_DialogFileFilter OPEN_FILTERS[] = {
@@ -340,20 +639,26 @@ static const SDL_DialogFileFilter SAVE_FILTERS_ENDLESS[] = {
 static const char *const SAVE_EXT_ENDLESS[] = { ".iem", ".png", ".jpg", ".psd", ".tif", ".webp", ".gif", ".bmp", ".tga", ".pdf" };
 
 /* Dialog results may arrive on another thread, so they travel as events:
- * code = filter index, data1 = path (NULL when cancelled), data2 = failed. */
+ * code = filter index, data1 = path (NULL when cancelled), data2 = failed.
+ * Each file is an event, with windowID = how many more there are. */
 static void SDLCALL dialog_done(void *user, const char *const *files, int filter) {
-    SDL_Event e;
-    SDL_zero(e);
-    e.type = ((App *)user)->ev_dialog;
-    e.user.code = filter;
-    e.user.data1 = files && files[0] ? SDL_strdup(files[0]) : NULL;
-    e.user.data2 = files ? NULL : user;
-    SDL_PushEvent(&e);
+    int n = 0;
+    while (files && files[n]) n++;
+    for (int i = 0; i < SDL_max(n, 1); i++) {
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = ((App *)user)->ev_dialog;
+        e.user.code = filter;
+        e.user.windowID = (Uint32)SDL_max(0, n - 1 - i);
+        e.user.data1 = n ? SDL_strdup(files[i]) : NULL;
+        e.user.data2 = files ? NULL : user;
+        SDL_PushEvent(&e);
+    }
 }
 
 /* The current path, with an extension that keeps everything there is. */
 static void suggest_name(const App *a, char *out, size_t cap) {
-    SDL_strlcpy(out, a->path ? a->path : "Untitled", cap - 10);
+    SDL_strlcpy(out, a->path ? a->path : tab_name(a, a->tab), cap - 10);
     char *dot = SDL_strrchr(out + (app_basename(out) - out), '.');
     if (dot) *dot = 0;
     if (a->simplified) SDL_strlcat(out, " copy", cap);
@@ -373,7 +678,7 @@ static void start_dialog(App *a, Dialog kind) {
     return;
 #endif
     if (kind != DIALOG_SAVE) {
-        SDL_ShowOpenFileDialog(dialog_done, a, a->win, OPEN_FILTERS, SDL_arraysize(OPEN_FILTERS), a->path, false);
+        SDL_ShowOpenFileDialog(dialog_done, a, a->win, OPEN_FILTERS, SDL_arraysize(OPEN_FILTERS), a->path, true);
         return;
     }
     char start[1024];
@@ -381,15 +686,18 @@ static void start_dialog(App *a, Dialog kind) {
     SDL_ShowSaveFileDialog(dialog_done, a, a->win, endless(a) ? SAVE_FILTERS_ENDLESS : SAVE_FILTERS + (doc_is_flat(a) ? 1 : 0), SAVE_TYPES, start);
 }
 
-static void do_next(App *a);
-static void make_infinite(App *a);
-static void write_file(App *a, const char *path);
-static void write_now(App *a);
-
 /* Saving a large image takes seconds, so show a frame that says so first;
  * the main loop then calls write_now. */
 static void save_to(App *a, const char *path) {
     ed_settle(a->ed);
+    const int other = tab_with_path(a, path);
+    if (other >= 0 && other != a->tab) {   /* two of them would overwrite each other */
+        a->next = NEXT_NONE;
+        char text[400];
+        SDL_snprintf(text, sizeof text, "\"%.200s\" is open in another tab. Close it there first, or choose another name.", app_basename(path));
+        show_error(a, text);
+        return;
+    }
     set_path(&a->save_path, path);
     set_status(a, "Saving %s...", app_basename(path));
 }
@@ -459,18 +767,18 @@ static void save_chosen(App *a, const char *chosen, int filter) {
 }
 
 /* Would saving to the document's own file lose nothing? */
-static bool file_keeps_all(const App *a) {
-    const ie_file_kind kind = a->path ? ie_io_kind_from_path(a->path) : IE_FILE_UNKNOWN;
+static bool file_keeps_all(const ie_doc *d, const char *path, bool simplified) {
+    const ie_file_kind kind = path ? ie_io_kind_from_path(path) : IE_FILE_UNKNOWN;
     /* Ctrl+S writes straight to the file only when nothing would be lost. */
-    const bool keeps_flat = kind == IE_FILE_PNG || kind == IE_FILE_TIFF || (kind == IE_FILE_WEBP && !deep(a));
-    const bool keeps = endless(a) ? kind == IE_FILE_IEM : kind == IE_FILE_ORA || kind == IE_FILE_PSD || (keeps_flat && doc_is_flat(a));
-    return !a->simplified && keeps;
+    const bool keeps_flat = kind == IE_FILE_PNG || kind == IE_FILE_TIFF || (kind == IE_FILE_WEBP && ie_doc_format(d) != IE_FMT_RGBA16);
+    const bool keeps = ie_doc_mode(d) == IE_CANVAS_INFINITE ? kind == IE_FILE_IEM : kind == IE_FILE_ORA || kind == IE_FILE_PSD || (keeps_flat && ie_doc_is_flat(d));
+    return !simplified && keeps;
 }
 
 static void save(App *a, bool as) {
     if (ie_doc_in_stroke(a->doc)) return;
     ed_settle(a->ed);
-    if (!as && file_keeps_all(a)) save_to(a, a->path);
+    if (!as && file_keeps_all(a->doc, a->path, a->simplified)) save_to(a, a->path);
     else start_dialog(a, DIALOG_SAVE);
 }
 
@@ -479,55 +787,70 @@ static void start_print(App *a) {
     ed_settle(a->ed);
     ie_doc_commit_preview(a->doc, NULL);
     matws_flush(a->material, a->doc);
-    print_ui_open(a->ren, a->doc, a->path ? app_basename(a->path) : "Untitled");
+    print_ui_open(a->ren, a->doc, tab_name(a, a->tab));
 }
 
 static void do_next(App *a) {
     const Next n = a->next;
     a->next = NEXT_NONE;
     switch (n) {
-    case NEXT_NEW:  a->want_popup = POPUP_NEW; break;
-    case NEXT_OPEN: start_dialog(a, DIALOG_OPEN); break;
-    case NEXT_OPEN_PATH: if (a->next_path) open_path(a, a->next_path); set_path(&a->next_path, NULL); break;
-    case NEXT_AI_RESULT: if (ie_doc *d = ai_ui_take_doc()) { use_doc(a, d, NULL); set_status(a, "Opened the result. It is not saved yet."); } break;
     case NEXT_INFINITE: make_infinite(a); break;
-    case NEXT_RECOVER: open_copy(a, a->next_copy); break;
-    case NEXT_EXAMPLE:
-        if (ie_doc *d = matws_example(a->material, a->next_example)) {
-            use_doc(a, d, NULL);
-            set_status(a, "%s", ie_example_at(a->next_example)->about);
-        } else show_error(a, "Out of memory.");
+    case NEXT_CLOSE: drop_tab(a, a->tab); break;
+    case NEXT_QUIT:
+        if (ask_about_rest(a)) break;
+        for (int i = 0; i < a->tab_count; i++) { autosave_use(a->tabs[i].kept); autosave_forget(); }
+        autosave_use(a->tabs[a->tab].kept);
+        a->running = false;
         break;
-    case NEXT_QUIT: autosave_forget(); a->running = false; break;
     case NEXT_NONE: break;
     }
 }
 
-/* Every action that would drop the document goes through here. */
-static void request(App *a, Next n, const char *path) {
-    if (a->dialog != DIALOG_NONE) return;
-    if (ie_doc_in_stroke(a->doc)) ie_doc_stroke_end(a->doc);
-    ed_settle(a->ed);
-    if (a->save_path) {                    /* finish that save with this document */
-        write_now(a);
-        if (!a->running || a->want_popup != POPUP_NONE) return;
+static bool to_ask(const App *a, int i) { return !a->tabs[i].given_up && ie_doc_modified(a->tabs[i].doc); }
+
+static int unsaved_count(const App *a) {
+    int n = 0;
+    for (int i = 0; i < a->tab_count; i++) n += to_ask(a, i);
+    return n;
+}
+
+/* Quitting: show the next document with unsaved changes and ask about it. */
+static bool ask_about_rest(App *a) {
+    for (int k = 0; k < a->tab_count; k++) {
+        const int i = (a->tab + k) % a->tab_count;         /* the one that shows comes first */
+        if (!to_ask(a, i)) continue;
+        if (!show_tab(a, i)) return true;
+        a->next = NEXT_QUIT;
+        a->want_popup = POPUP_UNSAVED;
+        return true;
     }
+    return false;
+}
+
+/* Every action that would drop a document goes through here. */
+static void request(App *a, Next n) {
+    if (a->dialog != DIALOG_NONE || (a->next != NEXT_NONE && n != NEXT_QUIT) || !leave_doc(a)) return;
     a->next = n;
-    if (path) set_path(&a->next_path, path);
-    matws_flush(a->material, a->doc);
-    if (ie_doc_modified(a->doc)) a->want_popup = POPUP_UNSAVED;
+    for (int i = 0; i < a->tab_count; i++) a->tabs[i].given_up = false;
+    if (n != NEXT_QUIT && ie_doc_modified(a->doc)) a->want_popup = POPUP_UNSAVED;
     else do_next(a);
 }
 
-static void open_example(void *user, int i) {
-    App *a = (App *)user;
-    if (a->next != NEXT_NONE) return;      /* still asking about something else */
-    a->next_example = i;
-    request(a, NEXT_EXAMPLE, NULL);
+/* Windows of the app that lead to another document. */
+static void ask_new(App *a) { if (a->dialog == DIALOG_NONE && leave_doc(a)) a->want_popup = POPUP_NEW; }
+static void ask_open(App *a) { if (a->dialog == DIALOG_NONE && leave_doc(a)) start_dialog(a, DIALOG_OPEN); }
+
+/* After the frame: the material workspace asks for it while it draws the old one. */
+static void want_example(void *user, int i) { ((App *)user)->example = i + 1; }
+
+static void open_example(App *a, int i) {
+    if (a->next != NEXT_NONE || a->dialog != DIALOG_NONE) return;      /* still asking about something else */
+    ie_doc *d = matws_example(a->material, i);
+    if (!d) { show_error(a, "Out of memory."); return; }
+    if (add_doc(a, d, NULL)) set_status(a, "%s", ie_example_at(i)->about);
 }
 
-static void dialog_result(App *a, char *path, int filter, bool failed) {
-    a->rename = -1;                        /* an import shifts the layers */
+static void dialog_result(App *a, char *path, int filter, bool failed, bool more = false) {
     const Dialog kind = a->dialog;
     if (failed) {                          /* no system dialog here: ask in the app */
         SDL_Log("File dialog unavailable: %s", SDL_GetError());
@@ -536,16 +859,12 @@ static void dialog_result(App *a, char *path, int filter, bool failed) {
         a->want_popup = POPUP_PATH;        /* keeps a->dialog until it is answered */
         return;
     }
-    a->dialog = DIALOG_NONE;
+    if (!more) a->dialog = DIALOG_NONE;
     if (!path) { a->next = NEXT_NONE; return; }
-    char err[400] = "";
     switch (kind) {
-    case DIALOG_OPEN: open_path(a, path); break;
+    case DIALOG_OPEN: open_later(a, path, false); break;
     case DIALOG_SAVE: save_chosen(a, path, filter); break;
-    case DIALOG_IMPORT:
-        if (app_import_layer(a->doc, path, err, sizeof err)) set_status(a, err[0] ? "Imported %s as a layer. %s" : "Imported %s as a layer", app_basename(path), err);
-        else show_error(a, err);
-        break;
+    case DIALOG_IMPORT: open_later(a, path, true); break;
     case DIALOG_NONE: break;
     }
 }
@@ -595,7 +914,7 @@ static matws_host material_host(App *a) {
     h.can_paint = a->tool == TOOL_BRUSH || a->tool == TOOL_ERASER;
     h.busy = a->dialog != DIALOG_NONE || a->save_path;
     h.pressure = a->pen_pressure;
-    h.status = host_status; h.error = host_error; h.example = open_example; h.user = a;
+    h.status = host_status; h.error = host_error; h.example = want_example; h.user = a;
     return h;
 }
 
@@ -667,7 +986,7 @@ static void make_infinite(App *a) {
     ie_doc_commit_preview(a->doc, NULL);
     ie_doc *d = ie_doc_to_infinite(a->doc);
     if (!d) { show_error(a, "Out of memory."); return; }
-    use_doc(a, d, NULL);
+    replace_doc(a, d, NULL);
     a->fit_wanted = true;
     set_status(a, "Infinite canvas: scroll to zoom without limit");
 }
@@ -717,14 +1036,17 @@ static void key_down(App *a, const SDL_KeyboardEvent *e) {
     }
     if (ie_doc_in_stroke(a->doc)) return;  /* the document is busy until the button is released */
     if (ed_key(a->ed, e)) { a->rename = -1; return; }
+    if (e->key == SDLK_TAB && (e->mod & SDL_KMOD_CTRL)) { step_tab(a, shift ? -1 : 1); return; }
     if (cmd) {
         if (e->repeat && e->key != SDLK_Z && e->key != SDLK_Y && e->key != SDLK_EQUALS && e->key != SDLK_MINUS) return;
         switch (e->key) {
-        case SDLK_N: if (shift) add_layer(a); else request(a, NEXT_NEW, NULL); break;
-        case SDLK_O: request(a, NEXT_OPEN, NULL); break;
+        case SDLK_N: if (shift) add_layer(a); else ask_new(a); break;
+        case SDLK_O: ask_open(a); break;
+        case SDLK_V: if (shift) paste_new(a); break;
+        case SDLK_W: request(a, NEXT_CLOSE); break;
         case SDLK_S: save(a, shift); break;
         case SDLK_P: start_print(a); break;
-        case SDLK_Q: request(a, NEXT_QUIT, NULL); break;
+        case SDLK_Q: request(a, NEXT_QUIT); break;
         case SDLK_COMMA: ed_settle(a->ed); settings_ui_open(); break;
         case SDLK_Z: if (shift) redo(a); else undo(a); break;
         case SDLK_Y: redo(a); break;
@@ -875,7 +1197,7 @@ static void handle_event(App *a, const SDL_Event *e) {
         return;
     }
     if (e->type == a->ev_dialog) {
-        dialog_result(a, (char *)e->user.data1, e->user.code, e->user.data2 != NULL);
+        dialog_result(a, (char *)e->user.data1, e->user.code, e->user.data2 != NULL, e->user.windowID > 0);
         SDL_free(e->user.data1);
         return;
     }
@@ -887,7 +1209,7 @@ static void handle_event(App *a, const SDL_Event *e) {
     case SDL_EVENT_QUIT:
         if (a->popup_open && a->next == NEXT_QUIT) break;
         if (a->dialog != DIALOG_NONE) { a->quit_wanted = true; break; }    /* ask when it closes */
-        if (a->want_popup == POPUP_NONE) request(a, NEXT_QUIT, NULL);
+        if (a->want_popup == POPUP_NONE) request(a, NEXT_QUIT);
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST:
         /* The button release may never arrive. Keep what was painted. */
@@ -899,7 +1221,7 @@ static void handle_event(App *a, const SDL_Event *e) {
     case SDL_EVENT_DROP_FILE:
         if (e->drop.data && !a->popup_open && a->want_popup == POPUP_NONE && a->dialog == DIALOG_NONE) {
             ed_settle(a->ed);
-            if (!matws_drop(a->material, &host, e->drop.data)) request(a, NEXT_OPEN_PATH, e->drop.data);
+            if (!matws_drop(a->material, &host, e->drop.data)) open_later(a, e->drop.data, false);
         }
         break;
     case SDL_EVENT_KEY_DOWN:
@@ -980,23 +1302,24 @@ static void graphics_menu(App *a) {
 static void menus(App *a) {
     const bool idle = a->dialog == DIALOG_NONE;
     if (ImGui::BeginMenu("File")) {
-        if (ImGui::MenuItem("New...", KEY_CTRL "+N", false, idle)) request(a, NEXT_NEW, NULL);
-        if (ImGui::MenuItem("Open...", KEY_CTRL "+O", false, idle)) request(a, NEXT_OPEN, NULL);
+        if (ImGui::MenuItem("New...", KEY_CTRL "+N", false, idle)) ask_new(a);
+        if (ImGui::MenuItem("Open...", KEY_CTRL "+O", false, idle)) ask_open(a);
         if (ImGui::MenuItem("Recover unsaved work...", NULL, false, idle && autosave_found_count() > 0)) a->want_popup = POPUP_RECOVER;
         if (ImGui::BeginMenu("Example materials", idle)) {
             const int i = matws_example_menu();
-            if (i >= 0) open_example(a, i);
+            if (i >= 0) want_example(a, i);
             ImGui::EndMenu();
         }
         if (ImGui::MenuItem("Import as layer...", NULL, false, idle)) start_dialog(a, DIALOG_IMPORT);
         ImGui::Separator();
         if (ImGui::MenuItem("Save", KEY_CTRL "+S", false, idle)) save(a, false);
         if (ImGui::MenuItem("Save as / Export...", KEY_CTRL "+Shift+S", false, idle)) save(a, true);
+        if (ImGui::MenuItem("Close", KEY_CTRL "+W", false, idle)) a->close_tab = a->tabs[a->tab].id;
 #if !defined(IE_MOBILE)
         ImGui::Separator();
         if (ImGui::MenuItem("Print...", KEY_CTRL "+P", false, idle)) start_print(a);
         ImGui::Separator();
-        if (ImGui::MenuItem("Quit", KEY_CTRL "+Q", false, idle)) request(a, NEXT_QUIT, NULL);
+        if (ImGui::MenuItem("Quit", KEY_CTRL "+Q", false, idle)) request(a, NEXT_QUIT);
 #endif
         ImGui::EndMenu();
     }
@@ -1007,7 +1330,9 @@ static void menus(App *a) {
         if (ImGui::MenuItem(label, KEY_CTRL "+Z", false, idle && ie_doc_can_undo(a->doc))) undo(a);
         if (ImGui::MenuItem("Redo", KEY_CTRL "+Y", false, idle && ie_doc_can_redo(a->doc))) redo(a);
         ImGui::BeginDisabled(!idle);
-        ed_edit_menu(a->ed);
+        bool new_image = false;
+        ed_edit_menu(a->ed, &new_image);
+        if (new_image) paste_new(a);
         ImGui::EndDisabled();
         ImGui::Separator();
         if (ImGui::MenuItem("Settings...", KEY_CTRL "+,", false, idle)) { ed_settle(a->ed); settings_ui_open(); }
@@ -1016,7 +1341,7 @@ static void menus(App *a) {
     if (ImGui::BeginMenu("Image", idle)) {
         if (ImGui::MenuItem("Seamless texture", NULL, ie_doc_mode(a->doc) == IE_CANVAS_WRAP, !endless(a))) toggle_wrap(a);
         ImGui::SetItemTooltip("Join the edges, so that painting and filling carry on across them");
-        if (ImGui::MenuItem("Turn into infinite canvas", NULL, false, !endless(a))) request(a, NEXT_INFINITE, NULL);
+        if (ImGui::MenuItem("Turn into infinite canvas", NULL, false, !endless(a))) request(a, NEXT_INFINITE);
         if (ImGui::BeginMenu("Colour depth")) {
             if (ImGui::MenuItem("8 bits per channel", NULL, !deep(a))) set_depth(a, IE_FMT_RGBA8);
             ImGui::SetItemTooltip("Smaller and faster, and enough for most pictures");
@@ -1315,12 +1640,12 @@ static void recover_popup(App *a, bool esc) {
         a->deleting = -1;
         if (!autosave_delete(drop)) set_status(a, "The copy could not be deleted: %s", SDL_GetError());
     }
-    if (dialog_main("Later") || esc || autosave_found_count() == 0) ImGui::CloseCurrentPopup();
-    if (open >= 0) {
-        ImGui::CloseCurrentPopup();
-        a->next_copy = open;
-        request(a, NEXT_RECOVER, NULL);
-    }
+    bool all = false;
+    if (n > 1) { all = dialog_main("Open all"); ImGui::SameLine(); }
+    const bool later = n > 1 ? dialog_button("Later") : dialog_main("Later");
+    if (all) open_copies(a);
+    else if (open >= 0) open_copy(a, open);          /* the rest stays on offer */
+    if (later || esc || autosave_found_count() == 0 || a->want_popup != POPUP_NONE) ImGui::CloseCurrentPopup();
 }
 
 static void popups(App *a) {
@@ -1382,7 +1707,7 @@ static void popups(App *a) {
             const int bits = a->new_deep ? 16 : 8;
             if (bits != settings()->new_bits) { settings()->new_bits = bits; settings_save(); }     /* the next one starts with it */
             ie_doc *d = sized ? make_doc(a->new_w, a->new_h, a->new_bg == 1, a->new_kind == 1) : make_endless(a->new_bg == 1);
-            if (d) { if (sized) { ie_doc_set_dpi(d, a->new_dpi); ie_doc_mark_saved(d); } use_doc(a, d, NULL); set_status(a, "New image"); }
+            if (d) { if (sized) { ie_doc_set_dpi(d, a->new_dpi); ie_doc_mark_saved(d); } if (add_doc(a, d, NULL)) set_status(a, "New image"); }
             else show_error(a, "There is not enough memory for an image of this size.");
             ImGui::CloseCurrentPopup();
         }
@@ -1393,12 +1718,23 @@ static void popups(App *a) {
     }
     ImGui::SetNextWindowPos(mid, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal(NAMES[POPUP_UNSAVED], NULL, fl)) {
-        ImGui::Text("\"%s\" has changes that are not saved.", a->path ? app_basename(a->path) : "Untitled");
+        ImGui::Text("\"%s\" has changes that are not saved.", tab_name(a, a->tab));
+        const int unsaved = a->next == NEXT_QUIT ? unsaved_count(a) : 1;
+        if (unsaved == 2) ImGui::TextDisabled("So does 1 more image.");
+        else if (unsaved > 2) ImGui::TextDisabled("So do %d more images.", unsaved - 1);
         ImGui::Spacing();
         if (dialog_main("Save")) { ImGui::CloseCurrentPopup(); save(a, false); }
         ImGui::SameLine();
-        if (dialog_button("Don't save")) { ImGui::CloseCurrentPopup(); do_next(a); }
+        if (dialog_button("Don't save")) { ImGui::CloseCurrentPopup(); a->tabs[a->tab].given_up = true; do_next(a); }
         ImGui::SameLine();
+        if (unsaved > 1) {
+            if (dialog_button("Save none")) {
+                ImGui::CloseCurrentPopup();
+                for (int i = 0; i < a->tab_count; i++) a->tabs[i].given_up = true;
+                do_next(a);
+            }
+            ImGui::SameLine();
+        }
         if (dialog_button("Cancel") || esc) { ImGui::CloseCurrentPopup(); a->next = NEXT_NONE; }
         ImGui::EndPopup();
     }
@@ -1467,7 +1803,8 @@ static void popups(App *a) {
             { "B  E  G  I  H", "Brush, eraser, fill, picker, pan" },
             { "R  O  L  W", "Select: rectangle, ellipse, lasso, wand" }, { "V  T  C", "Move, transform, crop" },
             { "D  X  K", "Gradient, text, AI mask" }, { "S  J  M  Y  N", "Clone, heal, smudge, dodge, burn" }, { "Shift, " KEY_CTRL, "Add to, subtract from the selection" },
-            { KEY_CTRL "+A, D, Shift+I", "Select all, none, invert" }, { KEY_CTRL "+C, X, V", "Copy, cut, paste as layer" },
+            { KEY_CTRL "+A, D, Shift+I", "Select all, none, invert" }, { KEY_CTRL "+C, X, V", "Copy, cut, paste as layer" }, { KEY_CTRL "+Shift+V", "Paste as new image" },
+            { "Ctrl+Tab, " KEY_CTRL "+W", "Next image, close image" },
             { KEY_CTRL "+J, " KEY_CTRL "+G", "Copy to new layer, group" }, { KEY_CTRL "+Alt+G", "Clip to layer below, or release" }, { "Enter, Esc", "Apply or drop a transform, crop or filter" }, { "[  and  ]", "Brush size" },
             { "Alt+click", "Pick a colour" }, { "Scroll wheel", "Zoom at the pointer" },
             { "Space+drag", "Move the view (also middle-mouse drag)" }, { KEY_CTRL "+0, " KEY_CTRL "+1", "Fit, actual size" },
@@ -1507,6 +1844,56 @@ static void fill(SDL_Renderer *ren, ImU32 colour, const SDL_FRect *where) {
     if (where) SDL_RenderFillRect(ren, where); else SDL_RenderClear(ren);
 }
 
+/* The open documents, along the top of `room`, which loses that part. Not there
+ * for a single one. What was clicked is dealt with after the frame. */
+static void tab_strip(App *a, SDL_FRect *room) {
+    if (a->tab_count < 2) { a->tab_drawn = 0; return; }
+    const float gap = theme_gap(), h = ImGui::GetFrameHeight();
+    ImGui::SetNextWindowPos(ImVec2(room->x, room->y));
+    ImGui::SetNextWindowSize(ImVec2(SDL_max(1.0f, room->w), h));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+    const bool open = ImGui::Begin("documents", NULL, PANEL | ImGuiWindowFlags_NoScrollbar);
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);                 /* not for the tooltips */
+    ImGui::PushStyleVar(ImGuiStyleVar_TabBarBorderSize, 0.0f);
+    if (open && ImGui::BeginTabBar("##documents", ImGuiTabBarFlags_FittingPolicyScroll | ImGuiTabBarFlags_TabListPopupButton | ImGuiTabBarFlags_NoTooltip)) {
+        ImGui::BeginDisabled(a->dialog != DIALOG_NONE);
+        const int now = a->tabs[a->tab].id;
+        const bool behind = a->tab_drawn != now;     /* the strip learns of a change one frame later */
+        int chosen = 0;
+        for (int i = 0; i < a->tab_count; i++) {
+            const Tab *t = &a->tabs[i];
+            char label[300];
+            bool stay = true;
+            SDL_snprintf(label, sizeof label, "%.200s###%d", tab_name(a, i), t->id);
+            const ImGuiTabItemFlags fl = (ie_doc_modified(t->doc) ? ImGuiTabItemFlags_UnsavedDocument : 0) | (behind && t->id == now ? ImGuiTabItemFlags_SetSelected : 0);
+            if (ImGui::BeginTabItem(label, &stay, fl)) { chosen = t->id; ImGui::EndTabItem(); }
+            if (tab_path(a, i)) ImGui::SetItemTooltip("%s", tab_path(a, i));
+            if (!stay) a->close_tab = t->id;
+        }
+        if (behind) { if (chosen == now) a->tab_drawn = now; }
+        else if (chosen && chosen != now) a->go_tab = chosen;
+        ImGui::EndDisabled();
+        ImGui::EndTabBar();
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+    room->y += h + gap;
+    room->h = SDL_max(1.0f, room->h - h - gap);
+}
+
+/* Between frames: what was clicked in the strip. */
+static void tab_clicks(App *a) {
+    const int go = tab_by_id(a, a->go_tab), close = tab_by_id(a, a->close_tab);
+    a->go_tab = a->close_tab = 0;
+    if (a->dialog != DIALOG_NONE || a->want_popup != POPUP_NONE || a->next != NEXT_NONE) { a->tab_drawn = 0; return; }
+    if (close >= 0) close_tab(a, close);
+    else if (go >= 0) show_tab(a, go);
+    if (go >= 0 && go != a->tab) a->tab_drawn = 0;
+}
+
 static void desk_layout(App *a) {
     menu_bar(a);
     const ImGuiIO &io = ImGui::GetIO();
@@ -1540,6 +1927,7 @@ static void desk_layout(App *a) {
     if (matws_is_open(a->material) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !a->popup_open && !in_canvas(a, io.MousePos.x, io.MousePos.y) &&
         io.MousePos.x < o.x + s.x - rw - gap && io.MousePos.x >= o.x + lw + gap) ed_settle(a->ed);
     a->area = SDL_FRect{ o.x + lw + gap * 2, o.y + gap, across, tall };
+    tab_strip(a, &a->area);
 }
 
 /* ---- the phone layout ---- */
@@ -1712,6 +2100,7 @@ static void phone_layout(App *a) {
         ImGui::End();
         room.h -= line + gap;
     }
+    tab_strip(a, &room);
     if (a->sheet) {
         if (wide) {
             const float w = SDL_roundf(SDL_min(em * 20, room.w * 0.55f));
@@ -1824,8 +2213,18 @@ static bool SDLCALL while_resizing(void *user, SDL_Event *e) {
 
 #if defined(IE_MOBILE)
 static void keep_going(App *a) {
-    autosave_tick(a->doc, a->path, false, a->simplified);
-    if (!autosave_busy()) { a->keeping = false; mobile_kept(); }
+    bool &on = settings()->autosave, more = false;
+    const bool was = on;
+    on = true;
+    for (int i = 0; i < a->tab_count; i++) {
+        const Tab *t = &a->tabs[i];
+        autosave_use(t->kept);
+        autosave_tick(t->doc, tab_path(a, i), false, i == a->tab ? a->simplified : t->simplified);
+        more = autosave_wanted() || more;
+    }
+    autosave_use(a->tabs[a->tab].kept);
+    on = was;
+    if (!more) { a->keeping = false; mobile_kept(); }
 }
 
 /* The system may end the app without a word once it is in the background. So put
@@ -1833,16 +2232,14 @@ static void keep_going(App *a) {
  * takes longer than `ms`, the main loop waits for the rest: an iPhone ends apps
  * that do not let go. */
 static void keep(App *a, Uint64 ms) {
-    bool &on = settings()->autosave;
-    const bool was = on;
     const Uint64 start = SDL_GetTicks();
     mobile_keeping();
-    a->keeping = on = true;
+    a->keeping = true;
     end_stroke(a);
     if (!ed_pending(a->ed)) matws_flush(a->material, a->doc);
-    autosave_hurry();
+    for (int i = 0; i < a->tab_count; i++) { autosave_use(a->tabs[i].kept); autosave_hurry(); }
+    autosave_use(a->tabs[a->tab].kept);
     do { SDL_Delay(1); keep_going(a); } while (a->keeping && SDL_GetTicks() - start < ms);
-    on = was;
 }
 
 /* These have to be dealt with before the system's call returns. */
@@ -1906,13 +2303,21 @@ int main(int argc, char **argv) {
     if (argc > 1 && !SDL_strcmp(argv[1], "--ai-host")) return ie_host_main();
     startup_step("program loaded");
     const char *time_to = NULL;
-    const char *file = NULL, *driver = NULL;
+    const char *driver = NULL;
+    static App app;
     int phone_w = 0, phone_h = 0;          /* a window that looks like a phone, for trying that layout */
     for (int i = 1; i < argc; i++) {
         if (!SDL_strcmp(argv[i], "--renderer") && i + 1 < argc) driver = argv[++i];
         else if (!SDL_strcmp(argv[i], "--startup-time") && i + 1 < argc) time_to = argv[++i];
         else if (!SDL_strcmp(argv[i], "--phone") && i + 2 < argc) { phone_w = SDL_atoi(argv[i + 1]); phone_h = SDL_atoi(argv[i + 2]); i += 2; }
-        else file = argv[i];
+        else if (app_is_absolute(argv[i])) open_later(&app, argv[i], false);
+        else {                             /* so that the same file has the same name later */
+            char *here = SDL_GetCurrentDirectory(), *full = NULL;
+            const bool ok = here && SDL_asprintf(&full, "%s%s", here, argv[i]) >= 0 && full;
+            open_later(&app, ok ? full : argv[i], false);
+            SDL_free(full);
+            SDL_free(here);
+        }
     }
     SDL_SetAppMetadata(APP_NAME, IE_VERSION, APP_ID);
 #if defined(IE_MOBILE)
@@ -1928,7 +2333,6 @@ int main(int argc, char **argv) {
     settings_open(folder);
     clipboard_share(settings()->clipboard_share);
 
-    static App app;
     App *a = &app;
     a->ev_dialog = SDL_RegisterEvents(1);
 #if defined(IE_MOBILE)
@@ -1973,6 +2377,11 @@ int main(int argc, char **argv) {
     a->doc = make_doc(1920, 1080, false, false);
     if (!a->view || !a->doc || !a->material) return fatal("Out of memory.");
     matws_document_changed(a->material, a->doc);
+    a->tabs[0].id = a->tab_ids = 1;
+    a->tabs[0].doc = a->doc;
+    a->tabs[0].fresh = true;
+    a->tabs[0].number = 1;
+    a->tab_count = 1;
     a->canvas_share = 1;
     colour_panel_init(&a->colours);
     a->colour[0] = 0.10f; a->colour[1] = 0.35f; a->colour[2] = 0.85f;
@@ -2009,14 +2418,14 @@ int main(int argc, char **argv) {
     SDL_ShowWindow(a->win);
     startup_step("show window");
     SDL_AddEventWatch(while_resizing, a);
+    const bool file = a->opening_count > 0;
     if (file) {
         /* Something to look at while a large file loads. */
-        set_status(a, "Opening %s...", app_basename(file));
+        say_opening(a);
         frame(a);
         startup_step("empty window");
-        a->status[0] = 0;
         a->fit_wanted = true;
-        open_path(a, file);
+        open_next(a);
         startup_step("open the file");
     }
 #if defined(IE_MOBILE)
@@ -2025,9 +2434,13 @@ int main(int argc, char **argv) {
     if (gfx_note()) set_status(a, "%s Now using %s. See View > Graphics.", gfx_note(), gfx_name(SDL_GetRendererName(a->ren)));
 
     if (!time_to) autosave_start(folder);
+    a->tabs[0].kept = autosave_new();
+    if (!a->tabs[0].kept) return fatal("Out of memory.");
+    autosave_use(a->tabs[0].kept);
+    autosave_file_is(a->path);
     bool offer = autosave_found_count() > 0;
 #if defined(IE_MOBILE)
-    if (offer && !file) { open_copy(a, 0); offer = false; }      /* no question: nobody chose to end the app */
+    if (offer && !file) { open_copies(a); offer = false; }       /* no question: nobody chose to end the app */
 #endif
 
     int frames = 5;                        /* frames to draw before sleeping */
@@ -2068,11 +2481,28 @@ int main(int argc, char **argv) {
             break;
         }
         if (a->save_path) { write_now(a); frames = 3; }
-        if (!time_to && autosave_due() && !ie_doc_in_stroke(a->doc)) {
-            if (!autosave_busy() && !ed_pending(a->ed)) matws_flush(a->material, a->doc);
+        if (a->go_tab || a->close_tab) { tab_clicks(a); frames = 3; }
+        if (a->example) {
+            const int i = a->example - 1;
+            a->example = 0;
+            open_example(a, i);
+            frames = 3;
+        }
+        for (int i = 0; !time_to && i < a->tab_count; i++) {
+            const Tab *t = &a->tabs[i];
+            const bool shows = i == a->tab, simplified = shows ? a->simplified : t->simplified;
+            autosave_use(t->kept);
+            if (!autosave_due() || ie_doc_in_stroke(t->doc)) continue;
+            if (shows && !autosave_busy() && !ed_pending(a->ed)) matws_flush(a->material, a->doc);
             /* While the user is asked whether to save, the file is not touched. */
-            const char *text = autosave_tick(a->doc, a->path, file_keeps_all(a) && a->next == NEXT_NONE, a->simplified);
+            const char *path = tab_path(a, i), *text = autosave_tick(t->doc, path, file_keeps_all(t->doc, path, simplified) && a->next == NEXT_NONE, simplified);
             if (text) { set_status(a, "%s", text); frames = SDL_max(frames, 1); }
+        }
+        autosave_use(a->tabs[a->tab].kept);
+        if (can_open_next(a)) {            /* one, then a frame that shows it and names the next */
+            open_next(a);
+            if (a->opening_at < a->opening_count) say_opening(a);
+            frames = 3;
         }
         if (offer && a->want_popup == POPUP_NONE && !a->popup_open) { offer = false; a->want_popup = POPUP_RECOVER; frames = 3; }
         if (print_ui_ready()) {
@@ -2082,14 +2512,15 @@ int main(int argc, char **argv) {
             frames = 3;
         }
         if (ai_ui_doc_wanted() && a->dialog == DIALOG_NONE && !a->popup_open && a->want_popup == POPUP_NONE) {
-            request(a, NEXT_AI_RESULT, NULL);
+            ie_doc *d = ai_ui_take_doc();
+            if (d && add_doc(a, d, NULL)) set_status(a, "Opened the result. It is not saved yet.");
             frames = 3;
         }
         /* Dear ImGui may hold typed keys back for the next frame. */
         if (ImGui::GetCurrentContext()->InputEventsQueue.Size > 0) frames = SDL_max(frames, 2);
         if (a->quit_wanted && a->dialog == DIALOG_NONE && !a->popup_open && a->want_popup == POPUP_NONE) {
             a->quit_wanted = false;
-            request(a, NEXT_QUIT, NULL);
+            request(a, NEXT_QUIT);
             frames = 3;
         }
     }
@@ -2105,8 +2536,10 @@ int main(int argc, char **argv) {
     ImGui::DestroyContext();
     ed_free(a->ed);
     canvas_free(a->view);
-    ie_doc_free(a->doc);
-    SDL_free(a->path); SDL_free(a->next_path); SDL_free(a->overwrite_path);
+    for (int i = 0; i < a->tab_count; i++) { ie_doc_free(a->tabs[i].doc); SDL_free(a->tabs[i].path); ai_ui_doc_free(a->tabs[i].ai); }
+    for (int i = a->opening_at; i < a->opening_count; i++) SDL_free(a->opening[i].path);
+    SDL_free(a->opening);
+    SDL_free(a->path); SDL_free(a->overwrite_path);
     SDL_DestroyRenderer(a->ren);
     SDL_DestroyWindow(a->win);
     SDL_Quit();

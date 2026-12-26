@@ -35,26 +35,35 @@ typedef struct job {
     SDL_Time      file_time;       /* what the file must have for that, then what it got */
     bool          wrote_file, wrote_copy, file_changed;
     char          err[400];
+    struct job   *next;            /* in the list of those that are gone */
 } job;
 
 typedef struct found { autosave_found pub; slot at; SDL_Time time; bool endless; } found;
 
-static struct {
-    char         usual[1024];
+struct autosave_doc {              /* what is known about one open document */
     slot         now, old;         /* old: in a folder used before, until there is a new copy */
     job         *job;
-    job         *gone;             /* stopped, but its thread has not ended yet */
     Uint64       last;             /* ms of the last look at the document */
     bool         hurry, urgent;
     bool         copied;           /* `state` is in the copy */
     ie_doc_state state;
     bool         file_ok;          /* the file is as we know it */
     SDL_Time     file_time;
+    autosave_doc *next;
+};
+
+static struct {
+    char         usual[1024];
+    autosave_doc *docs;            /* all of them */
+    job         *gone;             /* stopped, but their threads have not ended yet */
     char         said[500];
     char         complaint[500];   /* the last one, so that it is made only once */
     found        found[MAX_FOUND];
     int          nfound;
 } g;
+
+static autosave_doc g_first;       /* for a program with a single document */
+static autosave_doc *me = &g_first;       /* the one that the functions are about */
 
 /* ---- files of a copy ---- */
 
@@ -114,15 +123,15 @@ static void complain(const char *fmt, const char *what) {
 static bool slot_ready(void) {
     char want[1024];
     chosen_folder(want, sizeof want);
-    if (g.now.base[0] && !SDL_strcmp(g.now.folder, want)) return true;
+    if (me->now.base[0] && !SDL_strcmp(me->now.folder, want)) return true;
     slot fresh;
     if (!slot_new(&fresh, want)) {
-        if (g.now.base[0]) { complain("The autosave folder cannot be used: %s", want); return true; }
+        if (me->now.base[0]) { complain("The autosave folder cannot be used: %s", want); return true; }
         if (!slot_new(&fresh, g.usual)) { complain("Autosave does not work: %s", SDL_GetError()); return false; }
         complain("The autosave folder cannot be used, so copies go to %s", g.usual);
     }
-    if (g.now.base[0]) { slot_delete(&g.old); g.old = g.now; }
-    g.now = fresh;
+    if (me->now.base[0]) { slot_delete(&me->old); me->old = me->now; }
+    me->now = fresh;
     return true;
 }
 
@@ -214,45 +223,91 @@ static void job_free(job *j) {
 
 /* ---- the document in use ---- */
 
-bool autosave_busy(void) { return g.job != NULL; }
+/* Stopped: its thread may go on for a moment, but nobody waits for it. */
+static void let_go(autosave_doc *a) {
+    if (!a->job) return;
+    a->job->next = g.gone;
+    g.gone = a->job;
+    a->job = NULL;
+}
+
+static void clear_gone(bool wait) {
+    for (job **at = &g.gone; *at;) {
+        job *j = *at;
+        if (!wait && !SDL_GetAtomicInt(&j->done)) { at = &j->next; continue; }
+        *at = j->next;
+        job_free(j);
+    }
+}
+
+/* Pictures are encoded one at a time, however many are open. */
+static bool others_busy(void) {
+    if (me != &g_first && g_first.job) return true;
+    for (const autosave_doc *a = g.docs; a; a = a->next) if (a != me && a->job) return true;
+    return false;
+}
+
+autosave_doc *autosave_new(void) {
+    autosave_doc *a = (autosave_doc *)SDL_calloc(1, sizeof *a);
+    if (!a) return NULL;
+    a->last = SDL_GetTicks();
+    a->next = g.docs;
+    g.docs = a;
+    return a;
+}
+
+void autosave_use(autosave_doc *a) { me = a ? a : &g_first; }
+
+void autosave_free(autosave_doc *a) {
+    if (!a) return;
+    autosave_doc *was = me == a ? &g_first : me;
+    me = a;
+    autosave_forget();
+    let_go(a);
+    me = was;
+    for (autosave_doc **at = &g.docs; *at; at = &(*at)->next) if (*at == a) { *at = a->next; break; }
+    SDL_free(a);
+}
+
+bool autosave_busy(void) { return me->job != NULL; }
+bool autosave_wanted(void) { return me->job || me->hurry; }
 
 void autosave_hurry(void) {
-    if (g.job && !g.job->urgent && !g.gone) {      /* slow, and older than what is wanted now */
+    if (me->job && !me->job->urgent) {     /* slow, and older than what is wanted now */
         autosave_cancel();
-        g.gone = g.job;
-        g.job = NULL;
+        let_go(me);
     }
-    g.hurry = g.urgent = true;
+    me->hurry = me->urgent = true;
 }
 
 bool autosave_due(void) {
-    return g.job ? SDL_GetAtomicInt(&g.job->done) != 0 :
+    return me->job ? SDL_GetAtomicInt(&me->job->done) != 0 :
            (settings()->autosave || settings()->autosave_file) &&
-           (g.hurry || SDL_GetTicks() - g.last >= (Uint64)settings()->autosave_minutes * 60000);
+           (me->hurry || SDL_GetTicks() - me->last >= (Uint64)settings()->autosave_minutes * 60000);
 }
 
 static void job_ended(ie_doc *d) {
-    job *j = g.job;
-    g.job = NULL;
+    job *j = me->job;
+    me->job = NULL;
     SDL_WaitThread(j->thread, NULL);
     j->thread = NULL;
     if (!j->stop) {
         if (j->wrote_file) {
-            g.file_time = j->file_time;
+            me->file_time = j->file_time;
             ie_doc_mark_saved_as(d, &j->state);
-            slot_delete(&g.now);
-            slot_delete(&g.old);
-            g.copied = false;
+            slot_delete(&me->now);
+            slot_delete(&me->old);
+            me->copied = false;
             g.complaint[0] = 0;
             SDL_snprintf(g.said, sizeof g.said, "Autosaved %s", app_basename(j->path));
         } else if (j->wrote_copy) {
-            slot_delete(&g.old);
-            g.copied = true;
-            g.state = j->state;
+            slot_delete(&me->old);
+            me->copied = true;
+            me->state = j->state;
             if (!j->file_changed && !j->err[0]) g.complaint[0] = 0;
         }
         if (j->file_changed) {
-            g.file_ok = false;
+            me->file_ok = false;
             complain("%s was changed by another program. Autosave leaves it alone until you save.", app_basename(j->path));
         } else if (j->err[0]) complain("Autosave: %s", j->err);
     }
@@ -260,31 +315,31 @@ static void job_ended(ie_doc *d) {
 }
 
 const char *autosave_tick(ie_doc *d, const char *path, bool whole, bool simplified) {
-    if (g.job && SDL_GetAtomicInt(&g.job->done)) job_ended(d);
-    if (g.gone && SDL_GetAtomicInt(&g.gone->done)) { job_free(g.gone); g.gone = NULL; }
-    if (!g.job && autosave_due() && !ie_doc_in_stroke(d)) {
+    if (me->job && SDL_GetAtomicInt(&me->job->done)) job_ended(d);
+    clear_gone(false);
+    if (!me->job && autosave_due() && !ie_doc_in_stroke(d) && !others_busy()) {
         const app_settings *set = settings();
-        const bool urgent = g.urgent;
-        g.hurry = g.urgent = false;
-        g.last = SDL_GetTicks();
+        const bool urgent = me->urgent;
+        me->hurry = me->urgent = false;
+        me->last = SDL_GetTicks();
         const ie_doc_state state = ie_doc_state_now(d);
-        const bool to_file = set->autosave_file && path && whole && g.file_ok && !ie_doc_lifted(d);
+        const bool to_file = set->autosave_file && path && whole && me->file_ok && !ie_doc_lifted(d);
         if (!ie_doc_modified(d)) {         /* undone back to what the file holds */
             if (set->autosave) autosave_forget();
-        } else if (to_file || (set->autosave && !(g.copied && ie_doc_state_is(d, &g.state)))) {
+        } else if (to_file || (set->autosave && !(me->copied && ie_doc_state_is(d, &me->state)))) {
             job *j = (job *)SDL_calloc(1, sizeof *j);
             if (j) {
-                if (set->autosave && slot_ready()) SDL_strlcpy(j->base, g.now.base, sizeof j->base);
+                if (set->autosave && slot_ready()) SDL_strlcpy(j->base, me->now.base, sizeof j->base);
                 j->writing = SDL_CreateMutex();
                 j->path = path ? SDL_strdup(path) : NULL;
                 j->to_file = to_file;
                 j->urgent = urgent;
                 j->simplified = simplified;
-                j->file_time = g.file_time;
+                j->file_time = me->file_time;
                 j->state = state;
                 if ((j->base[0] || to_file) && j->writing && (j->path || !path)) j->shot = ie_doc_snapshot(d);
                 if (j->shot) j->thread = SDL_CreateThread(work, "autosave", j);
-                if (j->thread) g.job = j;
+                if (j->thread) me->job = j;
                 else { if (j->base[0] || to_file) complain("Autosave: %s", "out of memory."); job_free(j); }
             }
         }
@@ -297,24 +352,24 @@ const char *autosave_tick(ie_doc *d, const char *path, bool whole, bool simplifi
 }
 
 void autosave_cancel(void) {
-    if (!g.job) return;
-    SDL_LockMutex(g.job->writing);         /* waits for a write, not for the encoding */
-    if (!g.job->stop && g.job->wrote_file) g.file_time = g.job->file_time;
-    g.job->stop = true;
-    SDL_UnlockMutex(g.job->writing);
-    g.hurry = true;                        /* what it was making is still missing */
+    if (!me->job) return;
+    SDL_LockMutex(me->job->writing);         /* waits for a write, not for the encoding */
+    if (!me->job->stop && me->job->wrote_file) me->file_time = me->job->file_time;
+    me->job->stop = true;
+    SDL_UnlockMutex(me->job->writing);
+    me->hurry = true;                        /* what it was making is still missing */
 }
 
 void autosave_forget(void) {
     autosave_cancel();
-    slot_delete(&g.now);
-    slot_delete(&g.old);
-    g.copied = g.hurry = g.urgent = false;
-    g.last = SDL_GetTicks();
+    slot_delete(&me->now);
+    slot_delete(&me->old);
+    me->copied = me->hurry = me->urgent = false;
+    me->last = SDL_GetTicks();
 }
 
 void autosave_file_is(const char *path) {
-    g.file_ok = path && modify_time(path, &g.file_time);
+    me->file_ok = path && modify_time(path, &me->file_time);
 }
 
 /* ---- what was left behind ---- */
@@ -402,19 +457,26 @@ static void look_in(const char *folder) {
 void autosave_start(const char *folder) {
     char chosen[1024];
     SDL_snprintf(g.usual, sizeof g.usual, "%srecovery/", folder);
-    g.last = SDL_GetTicks();
+    me->last = SDL_GetTicks();
     look_in(g.usual);
     chosen_folder(chosen, sizeof chosen);
     if (SDL_strcmp(chosen, g.usual) != 0) look_in(chosen);
 }
 
 void autosave_end(void) {
-    if (g.job) { autosave_cancel(); job_free(g.job); g.job = NULL; }
-    if (g.gone) { job_free(g.gone); g.gone = NULL; }
+    for (autosave_doc *a = &g_first, *next = g.docs; a; a = next, next = a ? a->next : NULL) {
+        me = a;
+        autosave_cancel();
+        let_go(a);
+        ie_lock_drop(a->now.lock, false);  /* there only when the document was not dealt with */
+        ie_lock_drop(a->old.lock, false);
+        if (a != &g_first) SDL_free(a);
+    }
+    clear_gone(true);
     for (int i = 0; i < g.nfound; i++) ie_lock_drop(g.found[i].at.lock, false);
-    ie_lock_drop(g.now.lock, false);       /* there only when the document was not dealt with */
-    ie_lock_drop(g.old.lock, false);
     SDL_zero(g);
+    SDL_zero(g_first);
+    me = &g_first;
 }
 
 int autosave_found_count(void) { return g.nfound; }
@@ -433,10 +495,10 @@ static void take_off(int i) {
 
 void autosave_adopt(int i, const ie_doc *d) {
     autosave_forget();
-    g.now = g.found[i].at;
-    g.state = ie_doc_state_now(d);
-    g.copied = true;
-    g.file_ok = false;                     /* the user has not agreed to replace that file */
+    me->now = g.found[i].at;
+    me->state = ie_doc_state_now(d);
+    me->copied = true;
+    me->file_ok = false;                     /* the user has not agreed to replace that file */
     take_off(i);
 }
 

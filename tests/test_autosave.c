@@ -256,6 +256,75 @@ static void test_hurry(void) {
     autosave_end();
 }
 
+/* Several documents at a time, each with a copy of its own. */
+static void test_several(void) {
+    enum { N = 3 };
+    char err[300] = "", path[1200], folder[1200];
+    bool whole = false;
+    autosave_doc *rec[N];
+    ie_doc *d[N];
+    SDL_strlcpy(folder, in_dir("recovery/"), sizeof folder);
+    SDL_strlcpy(path, in_dir("several.ora"), sizeof path);
+    autosave_start(g_dir);
+    for (int i = 0; i < N; i++) {
+        rec[i] = autosave_new();
+        d[i] = picture();
+        paint(d[i], (uint8_t)(100 + i));
+    }
+    /* All want one at once. They take turns, and nobody is forgotten. */
+    for (int i = 0; i < N; i++) { autosave_use(rec[i]); autosave_hurry(); CHECK(autosave_wanted()); }
+    bool more = true;
+    for (int k = 0; more && k < 2000; k++) {
+        int busy = 0;
+        more = false;
+        for (int i = 0; i < N; i++) {
+            autosave_use(rec[i]);
+            autosave_tick(d[i], NULL, false, false);
+            busy += autosave_busy();
+            more = autosave_wanted() || more;
+        }
+        CHECK(busy <= 1);
+        SDL_Delay(2);
+    }
+    CHECK(!more && count(folder, "whiteroom-*.ora") == N);
+    /* Saving one leaves the copies of the others alone, */
+    autosave_use(rec[0]);
+    CHECK(app_save(d[0], path, IE_FILE_ORA, &whole, err, sizeof err) && whole);
+    ie_doc_mark_saved(d[0]);
+    autosave_forget();
+    autosave_file_is(path);
+    CHECK(count(folder, "whiteroom-*.ora") == N - 1);
+    /* and only the one with a file is written to it. */
+    settings()->autosave_file = true;
+    paint(d[0], 110);
+    paint(d[1], 111);
+    CHECK(SDL_strstr(run(d[0], path, true), "Autosaved several.ora") != NULL && !ie_doc_modified(d[0]));
+    autosave_use(rec[1]);
+    CHECK(run(d[1], NULL, false)[0] == 0 && ie_doc_modified(d[1]));
+    settings_reset();
+    /* Closing one while its copy is being made: no copy, and no waiting. */
+    paint(d[1], 112);
+    autosave_hurry();
+    autosave_tick(d[1], NULL, false, false);
+    CHECK(autosave_busy());
+    autosave_free(rec[1]);
+    ie_doc_free(d[1]);
+    CHECK(count(folder, "whiteroom-*.ora") == 1);
+    autosave_use(rec[2]);
+    paint(d[2], 113);
+    run(d[2], NULL, false);
+    ie_doc_free(d[0]);
+    ie_doc_free(d[2]);
+    autosave_end();
+    autosave_start(g_dir);
+    CHECK(autosave_found_count() == 1);
+    ie_doc *r = autosave_load(0, err, sizeof err);
+    CHECK(shows(r, 113));
+    ie_doc_free(r);
+    CHECK(autosave_delete(0));
+    autosave_end();
+}
+
 int main(int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[1], "--child")) return child(argv[2]);
     char *here = SDL_GetCurrentDirectory();
@@ -267,6 +336,7 @@ int main(int argc, char **argv) {
     test_copies();
     test_own_file();
     test_hurry();
+    test_several();
     test_killed(argv[0]);
     clear(g_dir);
     CHECK(ie_tile_live_count() == 0);
