@@ -6,6 +6,7 @@
  * was copied last, here or elsewhere. */
 #ifndef APP_CLIPBOARD_H
 #define APP_CLIPBOARD_H
+#include "ie/ie_colour.h"
 #include "ie/ie_doc.h"
 #ifdef __cplusplus
 extern "C" {
@@ -13,14 +14,15 @@ extern "C" {
 
 typedef struct clip_image {
     void *px;       /* straight alpha */
-    ie_format fmt;  /* IE_FMT_RGBA8 or IE_FMT_RGBA16; other programs get 8 bits */
+    ie_format fmt;  /* other programs get 8 bits and sRGB */
     int x, y, w, h; /* where in its document it was */
+    ie_profile *profile;
 } clip_image;
 
 /* Takes over px, which was malloc'd. `keep_here`: ask the system not to send
  * it to other computers. Returns false when other programs should have got it
  * but cannot; pasting in this program works all the same. */
-bool clipboard_put(void *px, ie_format fmt, int x, int y, int w, int h, bool keep_here);
+bool clipboard_put(void *px, ie_format fmt, int x, int y, int w, int h, const ie_profile *profile, bool keep_here);
 /* What was copied in this program, or NULL. */
 const clip_image *clipboard_image(void);
 

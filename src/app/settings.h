@@ -20,7 +20,9 @@ typedef struct app_settings {
     char autosave_folder[1024]; /* "" = the usual one */
     /* clipboard.h */
     bool clipboard_share; /* copy and paste with other programs */
-    int new_bits;         /* bits per channel of new images: 8 or 16 */
+    int new_bits;         /* bits per channel of new images: 8, 16 or 32 */
+    /* colour_ui.h */
+    bool screen_profile; /* fit the colours of pictures to the profile of the screen */
 } app_settings;
 
 /* Read settings.json in this folder, which ends with a separator. What is

@@ -276,7 +276,7 @@ if(IE_BUILD_APP)
       add_executable(whiteroom WIN32)
     endif()
     target_sources(whiteroom PRIVATE src/app/main.cpp src/app/files.c src/app/clipboard.c src/app/canvas.c src/app/gfx.c
-      src/app/colour_panel.cpp src/app/theme.cpp src/app/titlebar.cpp
+      src/app/colour_panel.cpp src/app/colour_ui.cpp src/app/theme.cpp src/app/titlebar.cpp
       src/app/edit_tools.cpp src/app/effects_ui.cpp src/app/effect_job.c src/app/fonts.c src/app/font_list.cpp src/app/material_ws.cpp src/app/bake_job.c
       src/app/ai_ui.cpp src/app/ai_jobs.c src/app/ai_settings.c src/app/secrets.c
       src/app/print_ui.cpp src/app/print_job.c src/app/startup.c src/app/gpu_warm.c src/app/touch.c

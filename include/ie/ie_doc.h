@@ -87,6 +87,9 @@ const ie_profile *ie_doc_profile(const ie_doc *d);
  * different; converting changes the numbers and keeps the look. */
 bool ie_doc_assign_profile(ie_doc *d, const ie_profile *p);
 bool ie_doc_convert_profile(ie_doc *d, const ie_profile *p, ie_intent intent, bool black_point);
+/* As ie_doc_add_image_layer_px, for pixels with the profile `from`. */
+bool ie_doc_add_image_layer_from(ie_doc *d, const char *name, int x, int y, int w, int h, ie_format fmt, const void *px,
+                                 const ie_profile *from);
 bool ie_doc_load_profile(ie_doc *d, const ie_profile *p); /* without history or converting, for file loaders */
 /* How the view shows the document. NULL for as it is. Not saved. */
 void ie_doc_set_look(ie_doc *d, const ie_look *look);

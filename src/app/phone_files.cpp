@@ -52,14 +52,12 @@ void phone_files_init(SDL_Window *win) {
 bool phone_files_is_export(const char *path) { return SDL_strncmp(path, g.out, SDL_strlen(g.out)) == 0; }
 
 bool phone_files_export(const char *path) {
-    static const char *const MIME[][2] = { { ".png", "image/png" },
-                                           { ".jpg", "image/jpeg" },
-                                           { ".webp", "image/webp" },
-                                           { ".tif", "image/tiff" },
-                                           { ".gif", "image/gif" },
-                                           { ".bmp", "image/bmp" },
-                                           { ".psd", "image/vnd.adobe.photoshop" },
-                                           { ".ora", "image/openraster" } };
+    static const char *const MIME[][2] = {
+        { ".png", "image/png" },       { ".jpg", "image/jpeg" },  { ".webp", "image/webp" },
+        { ".tif", "image/tiff" },      { ".exr", "image/x-exr" }, { ".hdr", "image/vnd.radiance" },
+        { ".gif", "image/gif" },       { ".bmp", "image/bmp" },   { ".psd", "image/vnd.adobe.photoshop" },
+        { ".ora", "image/openraster" }
+    };
     const char *dot = SDL_strrchr(path, '.'), *mime = "application/octet-stream";
     for (size_t i = 0; dot && i < SDL_arraysize(MIME); i++)
         if (!SDL_strcasecmp(dot, MIME[i][0])) mime = MIME[i][1];

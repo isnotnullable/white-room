@@ -1089,22 +1089,6 @@ ie_doc *ie_io_decode(const uint8_t *data, size_t len, const char *layer_name, bo
     return d;
 }
 
-/* Makes the pixels fit the document's profile. */
-static bool match_profile(const ie_doc *d, fmt_image *im) {
-    if (ie_profile_same(ie_doc_profile(d), im->profile)) return true;
-    const ie_format to = im->fmt == IE_FMT_RGBA8 ? ie_doc_format(d) : im->fmt; /* no more rounding than needed */
-    const size_t w = (size_t)im->w, sb = ie_format_bpp(im->fmt), db = ie_format_bpp(to);
-    ie_convert *c = ie_convert_new(im->profile, im->fmt, ie_doc_profile(d), to, IE_INTENT_RELATIVE, true);
-    uint8_t *px = c ? (uint8_t *)malloc(w * (size_t)im->h * db) : NULL;
-    for (size_t y = 0; px && y < (size_t)im->h; y++) ie_convert_row(c, px + y * w * db, im->px + y * w * sb, w);
-    ie_convert_free(c);
-    if (!px) return false;
-    free(im->px);
-    im->px = px;
-    im->fmt = to;
-    return true;
-}
-
 /* Frees the pixels. */
 static bool place(ie_doc *d, fmt_image *im, const char *layer_name, char *err, size_t errlen) {
     int x = (ie_doc_width(d) - im->w) / 2, y = (ie_doc_height(d) - im->h) / 2;
@@ -1113,8 +1097,7 @@ static bool place(ie_doc *d, fmt_image *im, const char *layer_name, char *err, s
         x = (int)floor(v->x + (v->w / v->zoom - im->w) * 0.5);
         y = (int)floor(v->y + (v->h / v->zoom - im->h) * 0.5);
     }
-    const bool ok = match_profile(d, im) &&
-                    ie_doc_add_image_layer_px(d, layer_name, x, y, im->w, im->h, im->fmt, im->px);
+    const bool ok = ie_doc_add_image_layer_from(d, layer_name, x, y, im->w, im->h, im->fmt, im->px, im->profile);
     free(im->px);
     ie_profile_unref(im->profile);
     if (!ok)

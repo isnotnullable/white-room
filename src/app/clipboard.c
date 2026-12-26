@@ -24,9 +24,19 @@ bool clipboard_shared(void) { return !g.off; }
  * when there is none or no memory. free() it unless it is g.im.px itself. */
 static uint8_t *plain_pixels(void) {
     const size_t n = (size_t)g.im.w * (size_t)g.im.h;
-    if (!g.im.px || g.im.fmt == IE_FMT_RGBA8) return (uint8_t *)g.im.px;
+    if (!g.im.px || (g.im.fmt == IE_FMT_RGBA8 && !g.im.profile)) return (uint8_t *)g.im.px;
     uint8_t *p = (uint8_t *)malloc(n * 4);
-    if (p) ie_rgba_convert(IE_FMT_RGBA8, p, g.im.fmt, g.im.px, n);
+    if (p && g.im.profile) {
+        ie_convert *c = ie_convert_new(g.im.profile, g.im.fmt, NULL, IE_FMT_RGBA8, IE_INTENT_RELATIVE, true);
+        if (c)
+            ie_convert_row(c, p, g.im.px, n);
+        else {
+            free(p);
+            p = NULL;
+        }
+        ie_convert_free(c);
+    } else if (p)
+        ie_rgba_convert(IE_FMT_RGBA8, p, g.im.fmt, g.im.px, n);
     return p;
 }
 
@@ -361,9 +371,10 @@ static void sys_quit(void) { sys_withdraw(); }
 
 /* ---- both sides together ---- */
 
-bool clipboard_put(void *px, ie_format fmt, int x, int y, int w, int h, bool keep_here) {
+bool clipboard_put(void *px, ie_format fmt, int x, int y, int w, int h, const ie_profile *profile, bool keep_here) {
     void *old = g.im.px;
-    g.im = (clip_image){ px, fmt, x, y, w, h };
+    ie_profile_unref(g.im.profile);
+    g.im = (clip_image){ px, fmt, x, y, w, h, ie_profile_ref(profile) };
     free(old);
     return g.off || sys_offer(keep_here);
 }
@@ -384,5 +395,6 @@ void clipboard_share(bool on) {
 void clipboard_quit(void) {
     sys_quit();
     free(g.im.px);
+    ie_profile_unref(g.im.profile);
     SDL_zero(g);
 }

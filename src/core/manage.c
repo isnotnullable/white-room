@@ -272,3 +272,20 @@ bool ie_doc_convert_profile(ie_doc *d, const ie_profile *p, ie_intent intent, bo
     doc_invalidate_all(d);
     return doc_edit_commit(d);
 }
+
+bool ie_doc_add_image_layer_from(ie_doc *d, const char *name, int x, int y, int w, int h, ie_format fmt, const void *px,
+                                 const ie_profile *from) {
+    /* Layers for normals, roughness and the like hold no colours. */
+    if (ie_profile_same(d->profile, from) || !ie_channel_is_colour(ie_doc_view_channel(d)))
+        return ie_doc_add_image_layer_px(d, name, x, y, w, h, fmt, px);
+    if (!ie_doc_size_ok(w, h)) return false;
+    const ie_format to = fmt == IE_FMT_RGBA8 ? d->fmt : fmt; /* no more rounding than needed */
+    const size_t W = (size_t)w, sb = ie_format_bpp(fmt), db = ie_format_bpp(to);
+    ie_convert *c = ie_convert_new(from, fmt, d->profile, to, IE_INTENT_RELATIVE, true);
+    uint8_t *o = c ? (uint8_t *)malloc(W * (size_t)h * db) : NULL;
+    for (size_t r = 0; o && r < (size_t)h; r++) ie_convert_row(c, o + r * W * db, (const uint8_t *)px + r * W * sb, W);
+    ie_convert_free(c);
+    const bool ok = o && ie_doc_add_image_layer_px(d, name, x, y, w, h, to, o);
+    free(o);
+    return ok;
+}

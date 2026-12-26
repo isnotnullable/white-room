@@ -891,15 +891,17 @@ static void poll_rows(ie_doc *d, bool idle) {
 /* ---- running a layer's recipe again ---- */
 
 static void mask_from_tile(ie_tile_key k, const ie_tile *t, void *) {
-    const bool deep = ie_tile_format(t) == IE_FMT_RGBA16;
-    if (k.level != 0 || (!deep && ie_tile_format(t) != IE_FMT_RGBA8)) return;
+    const ie_format fmt = ie_tile_format(t);
+    if (k.level != 0 || fmt == IE_FMT_A8) return;
     const uint8_t *px = (const uint8_t *)ie_tile_data(t);
     for (int y = 0; y < IE_TILE_SIZE; y++)
         for (int x = 0; x < IE_TILE_SIZE; x++) {
             const int64_t mx = (int64_t)k.tx * IE_TILE_SIZE + x, my = (int64_t)k.ty * IE_TILE_SIZE + y;
             if (mx < 0 || my < 0 || mx >= g.mask_w || my >= g.mask_h) continue;
             const int i = (y * IE_TILE_SIZE + x) * 4 + 3;
-            if ((deep ? ((const uint16_t *)px)[i] >> 8 : px[i]) >= 8)
+            if (fmt == IE_FMT_RGBA32F  ? ((const float *)(const void *)px)[i] >= 8 / 255.0f
+                : fmt == IE_FMT_RGBA16 ? ((const uint16_t *)px)[i] >> 8 >= 8
+                                       : px[i] >= 8)
                 g.mask[(size_t)my * (size_t)g.mask_w + (size_t)mx] = 255;
         }
 }
