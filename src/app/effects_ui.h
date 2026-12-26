@@ -13,6 +13,10 @@ bool fx_ui_menu(int *type, bool *again);
 /* `again` applies the last settings at once. (x, y) is where the user looks. */
 void fx_ui_open(EdHost *h, int type, bool again, double x, double y);
 int fx_ui_last(void); /* the filter used last, or -1 */
+/* Change a filter that a layer keeps. */
+void fx_ui_edit(EdHost *h, int layer, int index);
+/* The layer's filters, under its row in the layer list. */
+void fx_ui_rows(EdHost *h, int layer);
 
 bool fx_ui_is_open(void);
 void fx_ui_frame(EdHost *h, double x, double y); /* the window; once per frame */
